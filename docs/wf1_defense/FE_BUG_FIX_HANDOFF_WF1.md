@@ -19,6 +19,7 @@ Trước khi sửa FE, lưu ý các lỗi sau **đã được vá trực tiếp 
 | Tài khoản bị khóa / tốt nghiệp đăng nhập báo `"Bạn cần đăng nhập để truy cập tài nguyên này"` (`401`) | `AuthServiceImpl.login` bắt `DisabledException` / `LockedException` và trả `ACCOUNT_DEACTIVATED: Tài khoản đã bị vô hiệu hóa` | **FE vẫn cần sửa `AuthForm.tsx:233`** (xem mục **P0-4** bên dưới). |
 | `POST /api/v1/auth/logout-all` xóa nhầm cờ `mustChangePassword` | Đã xóa `user.setMustChangePassword(false)` khỏi `logoutAll` | An toàn luồng đổi mật khẩu lần đầu. |
 | School Admin bị chặn tự gia hạn khi trường `EXPIRED` | `SchoolSubscriptionGuardInterceptor` đã mở ngoại lệ cho `SCHOOL_ADMIN` gọi `/school-admin/subscription/renew`, `/my-school`, `/users/me`, `/users/me/password` | Không thay đổi flow FE. |
+| Tạo/sửa lớp cho phép lệch khối (`10A3` chọn `Khối 12`) hoặc `gradeLevel` ngoài `1..12` | `ClassroomServiceImpl`, `CreateClassroomRequest`, `UpdateClassroomRequest` đã chặn và trả HTTP `400` (`InvalidRequestException`) với thông báo tiếng Việt | `ClassFormDialog` đã hiển thị được lỗi BE trả về qua `formError`, nhưng vẫn nên sửa `[FE-WF1-11]` để chặn ngay ở client trước khi bấm submit. |
 
 ---
 
@@ -113,13 +114,21 @@ Trước khi sửa FE, lưu ý các lỗi sau **đã được vá trực tiếp 
 - **Hiện trạng:** Thẻ `"Doanh thu tổng gói: 912.800 ₫"` thực chất đang cộng giá niêm yết của 5 tier (`0 + 29.500 + 52.000 + 300.900 + 530.400`), còn `"Tổng token pool: 31,500"` đang cộng hạn mức token/ngày của 5 tier — dễ làm hội đồng tưởng nhầm là doanh thu thực tế (`1.235.000 ₫`) hoặc pool B2B.
 - **Cách sửa đề xuất:** Đổi nhãn thành `"Tổng giá niêm yết các gói"` / `"Tổng hạn mức ngày các gói"` hoặc lấy số liệu doanh thu thực từ `/system-admin/dashboard/revenue?scope=B2C`.
 
+#### [FE-WF1-11] Tạo/Sửa lớp không khớp khối (`10A3` chọn `Khối 12`) chỉ hiện cảnh báo vàng, vẫn bấm `Tạo lớp` gửi lên được
+- **File liên quan:** `src/components/saas/class-form-dialog.tsx` (dòng `58`, `61-64`, `136-138`, `172-178`, `233`, `244-252`)
+- **Hiện trạng thực tế:** Form đã tính `gradeMismatch = nameGrade !== null && CLASS_GRADES.includes(nameGrade) && nameGrade !== Number(form.gradeLevel)`, nhưng chỉ hiển thị ở `hint` dưới ô `Tên lớp` (`"Tên lớp gợi ý khối 10, đang chọn khối 12"`), không gán vào `errors`, nên `save()` vẫn cho submit bình thường (lỗi này có nguy cơ làm học sinh lớp 10 bị tốt nghiệp/khóa nhầm khi kết thúc năm học nếu gắn nhầm `Khối 12`).
+- **Cách sửa đề xuất:**
+  1. Thêm `"gradeLevel"` vào type `Errors` (dòng `58`) và map `gradeLevel: fields.gradeLevel` trong `onError` (dòng `172`).
+  2. Chuẩn hóa `gradeInName` (dòng `61-64`) để nhận diện tiền tố `"Lớp "` / `"Class "` / `"Khối "` và kiểm tra `(?!\d)` để tránh bắt nhầm số nhiều chữ số như `"100A"`.
+  3. Khi `gradeMismatch === true`, gán `errors.gradeLevel = \`Tên lớp "${name}" thuộc khối ${nameGrade}, không khớp với khối ${form.gradeLevel} đã chọn\`` (dòng `137`), bỏ `hint` chỉ cảnh báo và truyền `error={shown.gradeLevel}` vào `<Field label="Khối" required>` (dòng `244`) để chặn submit ngay trên UI.
+- **Tiêu chí kiểm tra xong:** Nhập tên lớp `10A3`, chọn `Khối 12`, bấm `Tạo lớp` → form chặn lại ngay, tô đỏ lỗi ở trường `Khối` và không gọi API.
+
 ---
 
 ### P2 — Cải thiện UX/UI & Validation phụ
 
 1. **Ẩn cột `phoneNumber` trong Preview Grid dù có validate lỗi (`student-import-preview.tsx:106-112` vs `student-import.ts:296`):** Nếu SĐT > 20 ký tự, dòng bị đánh dấu lỗi và khóa checkbox nhưng người dùng không thấy cột SĐT để sửa trực tiếp. Cần thêm cột `phoneNumber` vào `PREVIEW_FIELDS` (hoặc hiển thị inline).
-2. **Tạo lớp không khớp khối (`11A9` với `Khối 10`) vẫn lưu được (`src/components/saas/class-form-dialog.tsx:136-138, 233`):** Hiện chỉ hiện `hint` cảnh báo vàng chứ không chặn submit. Nếu muốn chặt theo `System Testing.docx`, chuyển `gradeMismatch` thành `errors.gradeLevel` (hoặc yêu cầu tick xác nhận).
-3. **Trang `/staff/admin/payment/history` (`src/components/payment/payment-history.tsx:331-341, 389-404`):** Ô tìm kiếm chỉ lọc trên 20 dòng của trang hiện tại; thẻ tổng doanh thu gọi `/revenue` & `/payments` không truyền `?scope=B2C` trong khi bảng bên dưới chỉ chứa B2C PayOS; mép phải cột thời gian hơi bị cắt ở `1440px`.
-4. **Modal gửi báo giá `/for-schools`:** Sau khi gửi thành công, modal xác nhận (`QT-...`) đang mở chồng lên modal form đã xóa trắng thay vì đóng form trước.
-5. **Modal `Kết thúc năm học` (`/school/classes`):** Mặc định chọn `Năm học 2025–2026`; nếu đang test/demo năm `2026–2027` dễ bị bấm nhầm nếu không chọn lại. Nên mặc định chọn năm học đang có lớp `ACTIVE` nhiều nhất hoặc năm học hiện tại (`currentAcademicYear()`).
-6. **Trang `/pricing` (viewport `1440px`):** Lưới 2 cột đặt `Free` + `Plus` hàng 1 và đẩy `Pro` xuống hàng 2; hiệu ứng scroll-reveal giữ `opacity: 0` nếu cuộn nhảy nhanh qua section.
+2. **Trang `/staff/admin/payment/history` (`src/components/payment/payment-history.tsx:331-341, 389-404`):** Ô tìm kiếm chỉ lọc trên 20 dòng của trang hiện tại; thẻ tổng doanh thu gọi `/revenue` & `/payments` không truyền `?scope=B2C` trong khi bảng bên dưới chỉ chứa B2C PayOS; mép phải cột thời gian hơi bị cắt ở `1440px`.
+3. **Modal gửi báo giá `/for-schools`:** Sau khi gửi thành công, modal xác nhận (`QT-...`) đang mở chồng lên modal form đã xóa trắng thay vì đóng form trước.
+4. **Modal `Kết thúc năm học` (`/school/classes`):** Mặc định chọn `Năm học 2025–2026`; nếu đang test/demo năm `2026–2027` dễ bị bấm nhầm nếu không chọn lại. Nên mặc định chọn năm học đang có lớp `ACTIVE` nhiều nhất hoặc năm học hiện tại (`currentAcademicYear()`).
+5. **Trang `/pricing` (viewport `1440px`):** Lưới 2 cột đặt `Free` + `Plus` hàng 1 và đẩy `Pro` xuống hàng 2; hiệu ứng scroll-reveal giữ `opacity: 0` nếu cuộn nhảy nhanh qua section.

@@ -144,6 +144,22 @@ class ClassroomControllerTest {
     }
 
     @Test
+    @DisplayName("POST /api/v1/classrooms - Grade level out of range returns 400 with field error")
+    void createClassroom_GradeOutOfRange_Returns400() throws Exception {
+        CreateClassroomRequest invalidRequest = CreateClassroomRequest.builder()
+                .className("10A3")
+                .gradeLevel(13)
+                .academicYear(2026)
+                .build();
+
+        mockMvc.perform(post("/api/v1/classrooms")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalidRequest)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.gradeLevel").exists());
+    }
+
+    @Test
     @DisplayName("GET /api/v1/classrooms/{id} - Success returns classroom details")
     void getClassroomById_Success() throws Exception {
         ClassroomResponse response = ClassroomResponse.builder()

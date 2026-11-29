@@ -334,4 +334,168 @@ class ClassroomServiceImplTest {
         assertEquals(1, list.size());
         assertEquals("10A1", list.get(0).getClassName());
     }
+
+    @Test
+    @DisplayName("Create classroom throws InvalidRequestException when class name grade mismatches selected gradeLevel")
+    void createClassroom_Throws_WhenClassNameGradeMismatchesGradeLevel() {
+        CreateClassroomRequest shortNameRequest = CreateClassroomRequest.builder()
+                .className("10A3")
+                .gradeLevel(12)
+                .academicYear(2026)
+                .build();
+
+        InvalidRequestException ex1 = assertThrows(InvalidRequestException.class, () ->
+                classroomService.createClassroom(shortNameRequest, adminPrincipal));
+        assertTrue(ex1.getMessage().contains("10"));
+        assertTrue(ex1.getMessage().contains("12"));
+
+        CreateClassroomRequest prefixedNameRequest = CreateClassroomRequest.builder()
+                .className("Lớp 10A3")
+                .gradeLevel(12)
+                .academicYear(2026)
+                .build();
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.createClassroom(prefixedNameRequest, adminPrincipal));
+
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Create classroom throws InvalidRequestException when gradeLevel is outside 1..12")
+    void createClassroom_Throws_WhenGradeLevelOutOfRange() {
+        CreateClassroomRequest highGradeRequest = CreateClassroomRequest.builder()
+                .className("10A3")
+                .gradeLevel(13)
+                .academicYear(2026)
+                .build();
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.createClassroom(highGradeRequest, adminPrincipal));
+
+        CreateClassroomRequest zeroGradeRequest = CreateClassroomRequest.builder()
+                .className("Chuyên Sử")
+                .gradeLevel(0)
+                .academicYear(2026)
+                .build();
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.createClassroom(zeroGradeRequest, adminPrincipal));
+
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Create classroom succeeds when class name has no leading grade prefix")
+    void createClassroom_Success_WhenClassNameHasNoLeadingGrade() {
+        CreateClassroomRequest request = CreateClassroomRequest.builder()
+                .className("Lớp Chuyên Sử")
+                .gradeLevel(12)
+                .academicYear(2026)
+                .build();
+
+        when(schoolRepository.findById(schoolId)).thenReturn(Optional.of(school));
+        when(classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndDeletedAtIsNull(
+                schoolId, "Lớp Chuyên Sử", 2026)).thenReturn(false);
+        when(smartClassCodeGenerator.generateClassCode("CVA", "Lớp Chuyên Sử", 2026)).thenReturn("CVA-CHUYENSU-2026");
+
+        Classroom savedClassroom = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .className("Lớp Chuyên Sử")
+                .classCode("CVA-CHUYENSU-2026")
+                .gradeLevel(12)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .build();
+        when(classroomRepository.save(any(Classroom.class))).thenReturn(savedClassroom);
+
+        ClassroomResponse response = classroomService.createClassroom(request, adminPrincipal);
+
+        assertNotNull(response);
+        assertEquals("Lớp Chuyên Sử", response.getClassName());
+        assertEquals(12, response.getGradeLevel());
+    }
+
+    @Test
+    @DisplayName("Update classroom throws InvalidRequestException when gradeLevel changed to mismatch className")
+    void updateClassroom_Throws_WhenGradeLevelChangedToMismatchClassName() {
+        UUID classroomId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classroomId)
+                .school(school)
+                .className("10A3")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .build();
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .gradeLevel(12)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId))
+                .thenReturn(Optional.of(classroom));
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.updateClassroom(classroomId, request, adminPrincipal));
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Update classroom throws InvalidRequestException when className changed to mismatch gradeLevel")
+    void updateClassroom_Throws_WhenClassNameChangedToMismatchGradeLevel() {
+        UUID classroomId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classroomId)
+                .school(school)
+                .className("10A3")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .build();
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .className("12A3")
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId))
+                .thenReturn(Optional.of(classroom));
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.updateClassroom(classroomId, request, adminPrincipal));
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Update classroom succeeds when both className and gradeLevel updated together")
+    void updateClassroom_Success_WhenBothClassNameAndGradeLevelUpdatedTogether() {
+        UUID classroomId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classroomId)
+                .school(school)
+                .className("10A3")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .build();
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .className("12A3")
+                .gradeLevel(12)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndIdNotAndDeletedAtIsNull(
+                schoolId, "12A3", 2026, classroomId)).thenReturn(false);
+        when(classroomRepository.save(any(Classroom.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(classStudentRepository.countByClassroomIdAndStatus(classroomId, "ACTIVE")).thenReturn(0L);
+
+        ClassroomResponse response = classroomService.updateClassroom(classroomId, request, adminPrincipal);
+
+        assertNotNull(response);
+        assertEquals("12A3", response.getClassName());
+        assertEquals(12, response.getGradeLevel());
+    }
 }

@@ -27,16 +27,25 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ClassroomServiceImpl implements ClassroomService {
+
+    private static final int MIN_GRADE_LEVEL = 1;
+    private static final int MAX_GRADE_LEVEL = 12;
+    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
+    private static final Pattern LEADING_GRADE_PATTERN = Pattern.compile("^(?:(?:LOP|CLASS|KHOI)\\s*)?(1[0-2]|[1-9])(?!\\d)");
 
     private final ClassroomRepository classroomRepository;
     private final ClassStudentRepository classStudentRepository;
@@ -53,10 +62,14 @@ public class ClassroomServiceImpl implements ClassroomService {
             throw new AccessDeniedException("Người dùng không thuộc trường học nào");
         }
 
+        String trimmedClassName = request.getClassName() != null ? request.getClassName().trim() : "";
+        if (trimmedClassName.isEmpty()) {
+            throw new InvalidRequestException("Tên lớp không được để trống");
+        }
+        validateClassNameAndGradeLevel(trimmedClassName, request.getGradeLevel());
+
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
-
-        String trimmedClassName = request.getClassName().trim();
 
         // 1. Kiểm tra chống trùng tên lớp trong cùng trường và năm học
         if (classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndDeletedAtIsNull(
@@ -123,7 +136,15 @@ public class ClassroomServiceImpl implements ClassroomService {
 
         // Cập nhật tên lớp / năm học nếu có
         String newClassName = request.getClassName() != null ? request.getClassName().trim() : classroom.getClassName();
+        if (request.getClassName() != null && newClassName.isEmpty()) {
+            throw new InvalidRequestException("Tên lớp không được để trống");
+        }
         Integer newAcademicYear = request.getAcademicYear() != null ? request.getAcademicYear() : classroom.getAcademicYear();
+        Integer newGradeLevel = request.getGradeLevel() != null ? request.getGradeLevel() : classroom.getGradeLevel();
+
+        if (request.getClassName() != null || request.getGradeLevel() != null) {
+            validateClassNameAndGradeLevel(newClassName, newGradeLevel);
+        }
 
         if (!newClassName.equalsIgnoreCase(classroom.getClassName()) || !newAcademicYear.equals(classroom.getAcademicYear())) {
             if (classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndIdNotAndDeletedAtIsNull(
@@ -379,5 +400,41 @@ public class ClassroomServiceImpl implements ClassroomService {
                 .createdAt(classroom.getCreatedAt())
                 .updatedAt(classroom.getUpdatedAt())
                 .build();
+    }
+
+    /**
+     * Validates grade level bounds (1..12) and rejects class names whose explicit grade prefix
+     * conflicts with the selected grade level (e.g., "10A3" assigned to grade 12).
+     */
+    private void validateClassNameAndGradeLevel(String className, Integer gradeLevel) {
+        if (gradeLevel == null) {
+            return;
+        }
+        if (gradeLevel < MIN_GRADE_LEVEL || gradeLevel > MAX_GRADE_LEVEL) {
+            throw new InvalidRequestException("Khối lớp phải nằm trong khoảng từ 1 đến 12");
+        }
+        Integer detectedGrade = extractGradeFromClassName(className);
+        if (detectedGrade != null && !detectedGrade.equals(gradeLevel)) {
+            throw new InvalidRequestException(String.format(
+                    "Tên lớp \"%s\" thuộc khối %d, không khớp với khối %d đã chọn",
+                    className, detectedGrade, gradeLevel));
+        }
+    }
+
+    private Integer extractGradeFromClassName(String className) {
+        if (className == null || className.isBlank()) {
+            return null;
+        }
+        String normalized = Normalizer.normalize(className.trim(), Normalizer.Form.NFD);
+        String noAccent = COMBINING_MARKS.matcher(normalized)
+                .replaceAll("")
+                .replace("đ", "d")
+                .replace("Đ", "D")
+                .toUpperCase(Locale.ROOT);
+        Matcher matcher = LEADING_GRADE_PATTERN.matcher(noAccent);
+        if (matcher.find()) {
+            return Integer.parseInt(matcher.group(1));
+        }
+        return null;
     }
 }
