@@ -151,6 +151,111 @@ class MapPinServiceImplTest {
         assertThat(response.getLabel()).isEqualTo("New");
     }
 
+    // ── Publish rule (2026-11-30): unpublished blocks CUSTOMER / SCHOOL_STUDENT, not TEACHER ──
+
+    @Test
+    void getPins_teacherOnUnpublishedContext_returnsPins() {
+        UUID callerUuid = UUID.randomUUID();
+        HistoricalContext context = context(false, null);
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+        when(mapPinRepository.findVisiblePinsForUser(context.getContextId(), null, callerUuid))
+                .thenReturn(List.of(pin(context, callerUuid, "USER")));
+
+        List<MapPinResponse> pins = mapPinService.getPins(
+                context.getContextId().toString(), null, callerUuid.toString(), "TEACHER");
+
+        assertThat(pins).hasSize(1);
+    }
+
+    @Test
+    void getPins_schoolStudentOnUnpublishedContext_throwsNotFound() {
+        HistoricalContext context = context(false, null);
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+
+        assertThatThrownBy(() -> mapPinService.getPins(
+                context.getContextId().toString(), null, UUID.randomUUID().toString(), "SCHOOL_STUDENT"))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void getPins_guestOnUnpublishedContext_throwsNotFound() {
+        HistoricalContext context = context(false, null);
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+
+        assertThatThrownBy(() -> mapPinService.getPins(context.getContextId().toString(), null, null, null))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).findAdminPinsByContextAndYear(any(), any());
+    }
+
+    @Test
+    void createPin_teacherOnUnpublishedContext_savesUserPin() {
+        UUID callerUuid = UUID.randomUUID();
+        HistoricalContext context = context(false, null);
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+        when(userRepository.findById(callerUuid)).thenReturn(Optional.of(User.builder().uid(callerUuid).build()));
+        when(mapPinRepository.save(any(MapPin.class))).thenAnswer(inv -> {
+            MapPin p = inv.getArgument(0);
+            p.setPinId(UUID.randomUUID());
+            return p;
+        });
+
+        MapPinResponse response = mapPinService.createPin(
+                context.getContextId().toString(), createRequest(), callerUuid.toString(), "TEACHER");
+
+        assertThat(response.getPinOwnerType()).isEqualTo("USER");
+    }
+
+    @Test
+    void createPin_schoolStudentOnUnpublishedContext_throwsNotFound() {
+        UUID callerUuid = UUID.randomUUID();
+        HistoricalContext context = context(false, null);
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+        when(userRepository.findById(callerUuid)).thenReturn(Optional.of(User.builder().uid(callerUuid).build()));
+
+        assertThatThrownBy(() -> mapPinService.createPin(
+                context.getContextId().toString(), createRequest(), callerUuid.toString(), "SCHOOL_STUDENT"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).save(any());
+    }
+
+    @Test
+    void updatePin_teacherOwnPinOnUnpublishedContext_updates() {
+        UUID callerUuid = UUID.randomUUID();
+        HistoricalContext context = context(false, null);
+        MapPin pin = pin(context, callerUuid, "USER");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+        when(mapPinRepository.save(any(MapPin.class))).thenAnswer(inv -> inv.getArgument(0));
+        UpdateMapPinRequest request = new UpdateMapPinRequest();
+        request.setLabel("New");
+
+        MapPinResponse response = mapPinService.updatePin(context.getContextId().toString(),
+                pin.getPinId().toString(), request, callerUuid.toString(), "TEACHER");
+
+        assertThat(response.getLabel()).isEqualTo("New");
+    }
+
+    @Test
+    void deletePin_teacherOwnPinOnSoftDeletedContext_throwsNotFound() {
+        UUID callerUuid = UUID.randomUUID();
+        HistoricalContext context = context(true, LocalDateTime.now(ZoneOffset.UTC));
+        MapPin pin = pin(context, callerUuid, "USER");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+
+        assertThatThrownBy(() -> mapPinService.deletePin(context.getContextId().toString(),
+                pin.getPinId().toString(), callerUuid.toString(), "TEACHER"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).delete(any());
+    }
+
+    private CreateMapPinRequest createRequest() {
+        CreateMapPinRequest request = new CreateMapPinRequest();
+        request.setLabel("Study pin");
+        request.setLatitude(21.0);
+        request.setLongitude(105.0);
+        request.setPinYear(1954);
+        return request;
+    }
+
     @Test
     void softDeleteAllPinsForContext_stampsGivenTimestamp() {
         HistoricalContext context = context(true, null);
