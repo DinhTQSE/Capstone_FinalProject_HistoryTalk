@@ -4,15 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.historicalContext.HistoricalContextResponse;
 import com.historytalk.entity.historicalContext.HistoricalContext;
-import com.historytalk.entity.quiz.Question;
-import com.historytalk.entity.quiz.Quiz;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.ResourceNotFoundException;
-import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.DocumentRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
-import com.historytalk.service.map.MapPinService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -48,10 +44,7 @@ class HistoricalContextServiceImplTest {
     private DocumentRepository documentRepository;
 
     @Mock
-    private ChatSessionRepository chatSessionRepository;
-
-    @Mock
-    private MapPinService mapPinService;
+    private ContextCascadeSoftDeleter contextCascadeSoftDeleter;
 
     @Mock
     private com.historytalk.security.ContentAccessPolicy contentAccessPolicy;
@@ -126,69 +119,17 @@ class HistoricalContextServiceImplTest {
     }
 
     @Test
-    void softDeleteContext_softDeletesQuizzesButKeepsQuestions() {
-        Question question = Question.builder().questionId(UUID.randomUUID()).build();
-        Quiz quiz = Quiz.builder()
-                .quizId(UUID.randomUUID())
-                .questions(new java.util.ArrayList<>(List.of(question)))
-                .build();
+    void softDeleteContext_delegatesChildrenWithContextMicrosecondTimestamp() {
         HistoricalContext context = activeContext();
-        context.setQuizzes(new java.util.ArrayList<>(List.of(quiz)));
         when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
 
         historicalContextService.softDeleteContext(
                 context.getContextId().toString(), UUID.randomUUID().toString(), "CONTENT_ADMIN");
-
-        assertThat(quiz.getDeletedAt()).isNotNull();
-        assertThat(question.getDeletedAt()).isNull();
-    }
-
-    @Test
-    void softDeleteContext_stampsChildrenWithOneMicrosecondTimestamp() {
-        Quiz quiz = Quiz.builder().quizId(UUID.randomUUID()).build();
-        HistoricalContext context = activeContext();
-        context.setQuizzes(new java.util.ArrayList<>(List.of(quiz)));
-        String contextId = context.getContextId().toString();
-        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
-
-        historicalContextService.softDeleteContext(contextId, UUID.randomUUID().toString(), "CONTENT_ADMIN");
 
         ArgumentCaptor<LocalDateTime> ts = ArgumentCaptor.forClass(LocalDateTime.class);
-        verify(mapPinService).softDeleteAllPinsForContext(eq(contextId), ts.capture());
-        assertThat(ts.getValue()).isEqualTo(context.getDeletedAt()).isEqualTo(quiz.getDeletedAt());
+        verify(contextCascadeSoftDeleter).softDeleteChildren(eq(context), ts.capture());
+        assertThat(ts.getValue()).isEqualTo(context.getDeletedAt());
         assertThat(ts.getValue().getNano() % 1_000).isZero();
-    }
-
-    @Test
-    void softDeleteContext_keepsTimestampOfChildrenDeletedEarlier() {
-        LocalDateTime earlier = LocalDateTime.of(2026, 1, 1, 8, 0);
-        Quiz trashedQuiz = Quiz.builder().quizId(UUID.randomUUID()).deletedAt(earlier).build();
-        Quiz liveQuiz = Quiz.builder().quizId(UUID.randomUUID()).build();
-        com.historytalk.entity.chat.Message oldMsg = com.historytalk.entity.chat.Message.builder()
-                .messageId(UUID.randomUUID()).deletedAt(earlier).build();
-        com.historytalk.entity.chat.ChatSession userDeletedSession = com.historytalk.entity.chat.ChatSession.builder()
-                .sessionId(UUID.randomUUID()).deletedAt(earlier)
-                .messages(new java.util.ArrayList<>(List.of(oldMsg))).build();
-        com.historytalk.entity.chat.Message liveMsg = com.historytalk.entity.chat.Message.builder()
-                .messageId(UUID.randomUUID()).build();
-        com.historytalk.entity.chat.ChatSession liveSession = com.historytalk.entity.chat.ChatSession.builder()
-                .sessionId(UUID.randomUUID())
-                .messages(new java.util.ArrayList<>(List.of(liveMsg))).build();
-        HistoricalContext context = activeContext();
-        context.setQuizzes(new java.util.ArrayList<>(List.of(trashedQuiz, liveQuiz)));
-        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
-        when(chatSessionRepository.findByHistoricalContextContextId(context.getContextId()))
-                .thenReturn(List.of(userDeletedSession, liveSession));
-
-        historicalContextService.softDeleteContext(
-                context.getContextId().toString(), UUID.randomUUID().toString(), "CONTENT_ADMIN");
-
-        assertThat(trashedQuiz.getDeletedAt()).isEqualTo(earlier);
-        assertThat(userDeletedSession.getDeletedAt()).isEqualTo(earlier);
-        assertThat(oldMsg.getDeletedAt()).isEqualTo(earlier);
-        assertThat(liveQuiz.getDeletedAt()).isEqualTo(context.getDeletedAt());
-        assertThat(liveSession.getDeletedAt()).isEqualTo(context.getDeletedAt());
-        assertThat(liveMsg.getDeletedAt()).isEqualTo(context.getDeletedAt());
     }
 
     @Test

@@ -14,6 +14,10 @@ import com.historytalk.repository.DocumentMediaMetadataRepository;
 import com.historytalk.repository.LocalCharacterRepository;
 import com.historytalk.repository.LocalContextRepository;
 import com.historytalk.security.UserPrincipal;
+import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.school.SchoolRepository;
+import com.historytalk.service.historicalContext.ContextCascadeRestorer;
+import com.historytalk.service.historicalContext.ContextCascadeSoftDeleter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** School trash: a teacher only sees, restores and purges content they authored. */
@@ -52,6 +57,18 @@ class LocalContentTrashTest {
 
     @Mock
     private DocumentMediaMetadataRepository mediaMetadataRepository;
+
+    @Mock
+    private SchoolRepository schoolRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private ContextCascadeSoftDeleter contextCascadeSoftDeleter;
+
+    @Mock
+    private ContextCascadeRestorer contextCascadeRestorer;
 
     @InjectMocks
     private LocalContentServiceImpl localContentService;
@@ -146,5 +163,52 @@ class LocalContentTrashTest {
         assertThatThrownBy(() -> localContentService.restoreLocalCharacter(
                 trashedCharacter.getCharacterId().toString(), otherTeacherPrincipal))
                 .isInstanceOf(ForbiddenException.class);
+    }
+
+    // ── Cascade like global contexts (BUS-SPEC §2.9) ───────────────────────────
+
+    @Test
+    void deleteLocalContext_cascadesChildrenWithContextMicrosecondTimestamp() {
+        HistoricalContext liveContext = HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .name("Chien thang Bach Dang")
+                .school(school)
+                .createdBy(author)
+                .build();
+        when(schoolRepository.findById(school.getId())).thenReturn(Optional.of(school));
+        when(userRepository.findById(author.getUid())).thenReturn(Optional.of(author));
+        when(localContextRepo.findByIdAndSchool(liveContext.getContextId(), school.getId()))
+                .thenReturn(Optional.of(liveContext));
+
+        localContentService.deleteLocalContext(liveContext.getContextId().toString(), authorPrincipal);
+
+        assertThat(liveContext.getDeletedAt()).isNotNull();
+        assertThat(liveContext.getDeletedAt().getNano() % 1_000).isZero();
+        verify(contextCascadeSoftDeleter).softDeleteChildren(liveContext, liveContext.getDeletedAt());
+    }
+
+    @Test
+    void restoreLocalContext_restoresChildrenWithTheTrashedTimestamp() {
+        LocalDateTime trashedAt = LocalDateTime.of(2026, 11, 30, 8, 0, 0, 123_456_000);
+        trashedContext.setDeletedAt(trashedAt);
+        when(localContextRepo.findTrashedByIdAndSchool(trashedContext.getContextId(), school.getId()))
+                .thenReturn(Optional.of(trashedContext));
+        when(localContextRepo.save(any(HistoricalContext.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        localContentService.restoreLocalContext(trashedContext.getContextId().toString(), authorPrincipal);
+
+        assertThat(trashedContext.getDeletedAt()).isNull();
+        verify(contextCascadeRestorer).restoreChildren(trashedContext.getContextId(), trashedAt);
+    }
+
+    @Test
+    void restoreLocalContext_otherTeacher_restoresNothing() {
+        when(localContextRepo.findTrashedByIdAndSchool(trashedContext.getContextId(), school.getId()))
+                .thenReturn(Optional.of(trashedContext));
+
+        assertThatThrownBy(() -> localContentService.restoreLocalContext(
+                trashedContext.getContextId().toString(), otherTeacherPrincipal))
+                .isInstanceOf(ForbiddenException.class);
+        verifyNoInteractions(contextCascadeRestorer);
     }
 }

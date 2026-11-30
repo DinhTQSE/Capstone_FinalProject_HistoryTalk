@@ -48,6 +48,7 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -96,6 +97,8 @@ public class LocalContentServiceImpl implements LocalContentService {
     private final com.historytalk.repository.classroom.ClassStudentRepository classStudentRepository;
     private final com.historytalk.repository.classroom.ClassroomRepository classroomRepository;
     private final com.historytalk.repository.DocumentMediaMetadataRepository mediaMetadataRepository;
+    private final com.historytalk.service.historicalContext.ContextCascadeSoftDeleter contextCascadeSoftDeleter;
+    private final com.historytalk.service.historicalContext.ContextCascadeRestorer contextCascadeRestorer;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.historytalk.repository.assignment.AssignmentRepository assignmentRepository;
@@ -340,8 +343,11 @@ public class LocalContentServiceImpl implements LocalContentService {
                 com.historytalk.entity.enums.AssignmentType.CONTEXT_READING,
                 ctx.getContextId(),
                 "Không thể xóa bối cảnh vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
-        ctx.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        // One micro-precision timestamp for the context and its children, so restore can match them exactly
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        ctx.setDeletedAt(now);
         localContextRepo.save(ctx);
+        contextCascadeSoftDeleter.softDeleteChildren(ctx, now);
         log.info("Teacher {} soft-deleted local context {}", teacher.getUid(), ctx.getContextId());
     }
 
@@ -1587,9 +1593,12 @@ public class LocalContentServiceImpl implements LocalContentService {
         HistoricalContext ctx = localContextRepo.findTrashedByIdAndSchool(UUID.fromString(contextId), schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh trong thùng rác"));
         assertCreatedBy(ctx.getCreatedBy(), resolveUserId(principal));
+        // Read before clearing it: the cascade restore matches children on this exact value
+        LocalDateTime deletedAt = ctx.getDeletedAt();
         ctx.setDeletedAt(null);
         ctx.setContentStatus(Boolean.TRUE.equals(ctx.getIsPublished()) ? ContentStatus.ACTIVE : ContentStatus.DRAFT);
         ctx = localContextRepo.save(ctx);
+        contextCascadeRestorer.restoreChildren(ctx.getContextId(), deletedAt);
         log.info("Restored local context {} for school {}", contextId, schoolId);
         return mapContextToResponse(ctx);
     }
