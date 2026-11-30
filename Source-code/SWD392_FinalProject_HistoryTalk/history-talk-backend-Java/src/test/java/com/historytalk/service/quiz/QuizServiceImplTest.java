@@ -239,6 +239,21 @@ class QuizServiceImplTest {
     }
 
     @Test
+    void updateQuestion_softDeletedQuestion_throwsNotFoundAndSavesNothing() {
+        Quiz quiz = activeQuiz();
+        Question question = Question.builder().questionId(UUID.randomUUID()).content("Câu đã xóa")
+                .deletedAt(LocalDateTime.now()).build();
+        when(quizRepository.findById(quiz.getQuizId())).thenReturn(Optional.of(quiz));
+        when(questionRepository.findById(question.getQuestionId())).thenReturn(Optional.of(question));
+
+        assertThatThrownBy(() -> quizService.updateQuestion(
+                quiz.getQuizId().toString(), question.getQuestionId().toString(), questionRequest("Sửa")))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Không tìm thấy câu hỏi: " + question.getQuestionId());
+        verify(questionRepository, never()).save(any());
+    }
+
+    @Test
     void deleteQuestion_unlinksWithoutDeletingQuestion() {
         Quiz quiz = activeQuiz();
         Question question = Question.builder().questionId(UUID.randomUUID()).build();

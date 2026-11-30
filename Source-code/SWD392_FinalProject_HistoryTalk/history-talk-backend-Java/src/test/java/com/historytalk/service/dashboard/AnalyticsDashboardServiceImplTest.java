@@ -510,7 +510,7 @@ class AnalyticsDashboardServiceImplTest {
         UUID userUid = customerUser.getUid();
         when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
 
-        Tier tier = Tier.builder().title("PLUS").build();
+        Tier tier = Tier.builder().title("PLUS").amount(49_000).build();
         UserTier userTier = UserTier.builder()
                 .tier(tier)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusMonths(1))
@@ -560,6 +560,24 @@ class AnalyticsDashboardServiceImplTest {
         assertEquals(1, response.getPaymentHistory().size());
         assertEquals(123456L, response.getPaymentHistory().get(0).getOrderCode());
         assertEquals("PAID", response.getPaymentHistory().get(0).getStatus());
+    }
+
+    @Test
+    @DisplayName("P1: a free plan never expires, so the dashboard shows no expiry date even when its row's endTime passed")
+    void getCustomerDashboard_freePlan_hasNoExpiry() {
+        UUID userUid = customerUser.getUid();
+        when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
+        Tier free = Tier.builder().title("free").amount(0).build();
+        UserTier freeRow = UserTier.builder()
+                .tier(free)
+                .endTime(LocalDateTime.now(ZoneOffset.UTC).minusMonths(2))
+                .build();
+        when(userTierRepository.findCurrentActiveByUid(eq(userUid), any())).thenReturn(Optional.of(freeRow));
+
+        CustomerPersonalDashboardResponse response = dashboardService.getCustomerDashboard(customerPrincipal);
+
+        assertEquals("free", response.getCurrentTier());
+        assertNull(response.getTierExpiresAt());
     }
 
     @Test

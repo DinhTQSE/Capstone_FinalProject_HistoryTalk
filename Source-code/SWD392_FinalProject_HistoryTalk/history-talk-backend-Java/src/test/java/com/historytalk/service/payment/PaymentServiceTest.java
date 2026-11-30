@@ -27,6 +27,7 @@ import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.PaymentOrderRepository;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Answers;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -44,6 +46,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import vn.payos.PayOS;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkRequest;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkResponse;
+import vn.payos.model.v2.paymentRequests.PaymentLink;
+import vn.payos.model.v2.paymentRequests.PaymentLinkStatus;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -52,8 +57,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -141,7 +149,8 @@ class PaymentServiceTest {
         assertThat(response.getAmount()).isEqualTo(49_000);
         assertThat(response.getCheckoutUrl()).isEqualTo("https://pay.payos.vn/web/plink_123456");
         assertThat(response.getPaymentLinkId()).isEqualTo("plink_123456");
-        verify(paymentOrderRepository, times(2)).save(any(PaymentOrder.class));
+        verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
+        verify(paymentOrderRepository).save(any(PaymentOrder.class));
     }
 
     @Test
@@ -175,6 +184,154 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class)
                 .hasMessageContaining("Gói miễn phí không cần thanh toán");
+    }
+
+    // ── P2: at most one open tier checkout per user ─────────────────────────────
+
+    private static final long OLD_CODE = 111L;
+    private static final String CANCEL_REASON = "Thay bằng phiên thanh toán mới";
+
+    /** Stubs a valid full-price Plus checkout; returns nothing about the old order. */
+    private void stubValidCheckout() throws Exception {
+        CreatePaymentLinkResponse linkResponse = mock(CreatePaymentLinkResponse.class);
+        lenient().when(linkResponse.getPaymentLinkId()).thenReturn("plink_new");
+        lenient().when(linkResponse.getCheckoutUrl()).thenReturn("https://pay.payos.vn/web/plink_new");
+        when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
+        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(Optional.empty());
+        lenient().when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
+        lenient().when(payOSConfig.getCancelUrl()).thenReturn("https://historytalk.vn/payment/cancel");
+        lenient().when(payOS.paymentRequests().create(any(CreatePaymentLinkRequest.class))).thenReturn(linkResponse);
+        lenient().when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(inv -> {
+            PaymentOrder o = inv.getArgument(0);
+            if (o.getOrderId() == null) {
+                o.setOrderId(UUID.randomUUID());
+            }
+            return o;
+        });
+    }
+
+    private PaymentOrder stubOpenOrder(LocalDateTime expiredAt, PaymentOrderStatus statusUnderLock) {
+        PaymentOrder old = PaymentOrder.builder()
+                .orderId(UUID.randomUUID())
+                .user(customer)
+                .tier(plusTier)
+                .orderCode(OLD_CODE)
+                .amount(49_000)
+                .status(statusUnderLock)
+                .expiredAt(expiredAt)
+                .build();
+        when(paymentOrderRepository.findOrderCodesByUserAndStatusAndType(
+                userId, PaymentOrderStatus.PENDING, PaymentOrderType.TIER_SUBSCRIPTION)).thenReturn(List.of(OLD_CODE));
+        when(paymentOrderRepository.findByOrderCodeForUpdate(OLD_CODE)).thenReturn(Optional.of(old));
+        return old;
+    }
+
+    @Test
+    void createPayOSCheckout_openOrderExists_cancelsItAtPayOSThenCreatesNew() throws Exception {
+        stubValidCheckout();
+        PaymentOrder old = stubOpenOrder(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(10), PaymentOrderStatus.PENDING);
+
+        CreatePaymentResponse response = paymentService.createPayOSCheckout(userId, tierId.toString());
+
+        verify(payOS.paymentRequests()).cancel(OLD_CODE, CANCEL_REASON);
+        assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
+        InOrder flushOrder = inOrder(paymentOrderRepository);
+        flushOrder.verify(paymentOrderRepository).saveAndFlush(old);
+        flushOrder.verify(paymentOrderRepository).saveAndFlush(argThat(o -> o != old));
+        assertThat(response.getStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void createPayOSCheckout_openOrderPastExpiry_marksExpiredWithoutPayOSCall() throws Exception {
+        stubValidCheckout();
+        PaymentOrder old = stubOpenOrder(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1), PaymentOrderStatus.PENDING);
+
+        paymentService.createPayOSCheckout(userId, tierId.toString());
+
+        assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.EXPIRED);
+        verify(payOS.paymentRequests(), never()).cancel(anyLong(), anyString());
+        verify(paymentOrderRepository).saveAndFlush(old);
+        verify(paymentOrderRepository).saveAndFlush(argThat(o -> o != old));
+    }
+
+    @Test
+    void createPayOSCheckout_openOrderAlreadyClosedMeanwhile_isSkipped() throws Exception {
+        stubValidCheckout();
+        PaymentOrder old = stubOpenOrder(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(10), PaymentOrderStatus.PAID);
+
+        paymentService.createPayOSCheckout(userId, tierId.toString());
+
+        assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.PAID);
+        verify(payOS.paymentRequests(), never()).cancel(anyLong(), anyString());
+        verify(paymentOrderRepository, never()).saveAndFlush(old);
+        verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
+    }
+
+    @Test
+    void createPayOSCheckout_cancelRefused_linkAlreadyCancelled_marksCancelledAndProceeds() throws Exception {
+        stubValidCheckout();
+        PaymentOrder old = stubOpenOrder(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(10), PaymentOrderStatus.PENDING);
+        when(payOS.paymentRequests().cancel(OLD_CODE, CANCEL_REASON)).thenThrow(new RuntimeException("link not pending"));
+        PaymentLink link = mock(PaymentLink.class);
+        when(link.getStatus()).thenReturn(PaymentLinkStatus.CANCELLED);
+        when(payOS.paymentRequests().get(OLD_CODE)).thenReturn(link);
+
+        paymentService.createPayOSCheckout(userId, tierId.toString());
+
+        verify(paymentOrderRepository).saveAndFlush(old);
+        verify(paymentOrderRepository).saveAndFlush(argThat(o -> o != old));
+        assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
+    }
+
+    @Test
+    void createPayOSCheckout_cancelRefused_linkPaid_throwsConflictAndCreatesNothing() {
+        assertThatCode(this::stubValidCheckout).doesNotThrowAnyException();
+        PaymentOrder old = stubOpenOrder(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(10), PaymentOrderStatus.PENDING);
+        when(payOS.paymentRequests().cancel(OLD_CODE, CANCEL_REASON)).thenThrow(new RuntimeException("already paid"));
+        PaymentLink link = mock(PaymentLink.class);
+        when(link.getStatus()).thenReturn(PaymentLinkStatus.PAID);
+        when(payOS.paymentRequests().get(OLD_CODE)).thenReturn(link);
+
+        assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
+                .isInstanceOf(DataConflictException.class)
+                .hasMessage("Phiên thanh toán trước của bạn đang được xử lý. Vui lòng thử lại sau ít phút.");
+
+        assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.PENDING);
+        verify(paymentOrderRepository, never()).saveAndFlush(any());
+        verify(payOS.paymentRequests(), never()).create(any(CreatePaymentLinkRequest.class));
+    }
+
+    @Test
+    void createPayOSCheckout_uniqueIndexHit_throwsConflictWithoutPayOSLink() throws Exception {
+        stubValidCheckout();
+        when(paymentOrderRepository.saveAndFlush(any(PaymentOrder.class)))
+                .thenThrow(new DataIntegrityViolationException("ux_payment_order_one_pending_tier"));
+
+        assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
+                .isInstanceOf(DataConflictException.class)
+                .hasMessage("Bạn đang có một phiên thanh toán khác đang mở. Vui lòng thử lại.");
+
+        verify(payOS.paymentRequests(), never()).create(any(CreatePaymentLinkRequest.class));
+    }
+
+    @Test
+    void createPayOSCheckout_downgradeRejected_doesNotTouchOpenOrder() {
+        UserTier activePaid = UserTier.builder()
+                .user(customer)
+                .tier(plusTier)
+                .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
+                .build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
+        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(Optional.of(activePaid));
+
+        assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
+                .isInstanceOf(InvalidRequestException.class);
+
+        verify(paymentOrderRepository, never()).findOrderCodesByUserAndStatusAndType(any(), any(), any());
     }
 
     @Test

@@ -522,6 +522,9 @@ public class QuizServiceImpl implements QuizService {
 
         Question question = questionRepository.findById(parseUuid(questionId, "questionId"))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy câu hỏi: " + questionId));
+        if (question.getDeletedAt() != null) {
+            throw new ResourceNotFoundException("Không tìm thấy câu hỏi: " + questionId);
+        }
 
         if (!quizQuestionRepository.existsByQuiz_QuizIdAndQuestion_QuestionId(quizUuid, question.getQuestionId())) {
             throw new InvalidRequestException("Câu hỏi không thuộc về quiz: " + quizId);

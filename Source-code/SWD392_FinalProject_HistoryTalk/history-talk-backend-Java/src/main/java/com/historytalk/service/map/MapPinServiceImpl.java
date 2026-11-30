@@ -19,7 +19,6 @@ import com.historytalk.exception.ForbiddenException;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -29,8 +28,6 @@ public class MapPinServiceImpl implements MapPinService {
 
     private static final String PIN_OWNER_ADMIN = "ADMIN";
     private static final String PIN_OWNER_USER  = "USER";
-
-    private static final Set<String> VALID_PIN_TYPES = Set.of("ALLIED_FORCE", "ENEMY_FORCE");
 
     private final MapPinRepository    mapPinRepository;
     private final HistoricalContextRepository contextRepository;
@@ -56,7 +53,7 @@ public class MapPinServiceImpl implements MapPinService {
 
         // Callers other than admins and school managers only see pins of published, live contexts
         if (!isEduManager && !isAdminRole(role)) {
-            assertContextOpenToLearners(context, contextId);
+            assertContextOpenToLearners(context, contextId, role);
         }
 
         // School-owned isolation check: outsiders cannot load pins of school-owned context
@@ -111,23 +108,14 @@ public class MapPinServiceImpl implements MapPinService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + callerId));
 
         String pinOwnerType;
-        String pinType;
 
         if (canManageOfficialPins(role, callerId, context)) {
             // Admin or school teacher/admin creates an educational ADMIN pin.
-            // pinType classification (ALLIED_FORCE / ENEMY_FORCE) is not yet used by the FE;
-            // stored as null until the frontend adopts it.
             pinOwnerType = PIN_OWNER_ADMIN;
-            pinType = null;
         } else if (isRegularUserRole(role)) {
             // Regular user creates a personal USER study pin.
-            // Context must be published; pinType is ignored and always null.
-            if (!Boolean.TRUE.equals(context.getIsPublished())) {
-                throw new ResourceNotFoundException(
-                        "Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
-            }
+            assertContextOpenToLearners(context, contextId, role);
             pinOwnerType = PIN_OWNER_USER;
-            pinType = null;
         } else {
             // Other non-learning roles may not place pins
             throw new ForbiddenException("Bạn không có quyền tạo ghim bản đồ");
@@ -139,7 +127,6 @@ public class MapPinServiceImpl implements MapPinService {
                 .pinOwnerType(pinOwnerType)
                 .label(request.getLabel().trim())
                 .description(request.getDescription())
-                .pinType(pinType)
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .pinYear(request.getPinYear())
@@ -177,7 +164,7 @@ public class MapPinServiceImpl implements MapPinService {
                 throw new ResourceNotFoundException("Không tìm thấy map pin với ID: " + pinId);
             }
         } else {
-            assertContextOpenToLearners(pin.getHistoricalContext(), contextId);
+            assertContextOpenToLearners(pin.getHistoricalContext(), contextId, role);
             // Regular users can only delete their own USER pins
             if (!PIN_OWNER_USER.equals(pin.getPinOwnerType())
                     || !pin.getCreatedBy().getUid().toString().equals(callerId)) {
@@ -218,7 +205,7 @@ public class MapPinServiceImpl implements MapPinService {
                 throw new ResourceNotFoundException("Không tìm thấy map pin với ID: " + pinId);
             }
         } else {
-            assertContextOpenToLearners(pin.getHistoricalContext(), contextId);
+            assertContextOpenToLearners(pin.getHistoricalContext(), contextId, role);
             // Regular users can only update their own USER pins
             if (!PIN_OWNER_USER.equals(pin.getPinOwnerType())
                     || !pin.getCreatedBy().getUid().toString().equals(callerId)) {
@@ -297,7 +284,6 @@ public class MapPinServiceImpl implements MapPinService {
                 .pinOwnerType(pin.getPinOwnerType())
                 .label(pin.getLabel())
                 .description(pin.getDescription())
-                .pinType(pin.getPinType())
                 .latitude(pin.getLatitude())
                 .longitude(pin.getLongitude())
                 .pinYear(pin.getPinYear())
@@ -315,13 +301,22 @@ public class MapPinServiceImpl implements MapPinService {
     }
 
     /**
-     * Learners only work with pins of a published, non-deleted context (BUS-SPEC §3 "View Public Contexts").
-     * A hidden context answers 404 so its existence is not leaked.
+     * Callers that are not pin managers only work with pins of a live context (BUS-SPEC §3 "View Public Contexts").
+     * A soft-deleted context is closed to all of them. An unpublished context is closed to everyone except
+     * teachers, who keep their personal pins (rule decided 2026-11-30: CUSTOMER and SCHOOL_STUDENT are blocked;
+     * guests and other roles keep the previous behaviour). A hidden context answers 404 so its existence is not leaked.
      */
-    private void assertContextOpenToLearners(HistoricalContext context, String contextId) {
-        if (context.getDeletedAt() != null || !Boolean.TRUE.equals(context.getIsPublished())) {
+    private void assertContextOpenToLearners(HistoricalContext context, String contextId, String role) {
+        boolean hidden = context.getDeletedAt() != null
+                || (!Boolean.TRUE.equals(context.getIsPublished()) && !isUnpublishedExemptRole(role));
+        if (hidden) {
             throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
+    }
+
+    /** Teachers may keep working with their personal pins while a context is unpublished. */
+    private boolean isUnpublishedExemptRole(String role) {
+        return "TEACHER".equalsIgnoreCase(role);
     }
 
     /**

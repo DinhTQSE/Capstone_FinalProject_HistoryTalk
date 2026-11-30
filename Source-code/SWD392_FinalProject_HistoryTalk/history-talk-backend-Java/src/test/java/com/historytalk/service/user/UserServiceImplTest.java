@@ -204,6 +204,60 @@ class UserServiceImplTest {
     }
 
     @Test
+    void freeOnlyUserWithExpiredRow_getsDailyTokensAndNoEndTime() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .uid(userId)
+                .userName("free")
+                .email("free@example.com")
+                .role(UserRole.CUSTOMER)
+                .token(5)
+                .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
+                .build();
+        Tier free = Tier.builder().tierId(UUID.randomUUID()).title("free").amount(0)
+                .noMonth(1).limitedToken(20).build();
+        // registered 3 months ago: the free row's endTime passed long ago
+        UserTier freeSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(free)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(90))
+                .endTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(60))
+                .isActive(true).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(freeSub));
+        when(userTierRepository.findAllActiveByUid(any(), any())).thenReturn(List.of(freeSub));
+
+        UserProfileResponse response = userService.getMyProfile(userId.toString());
+
+        assertThat(user.getToken()).isEqualTo(25);
+        assertThat(response.getSubscriptionEndTime()).isNull();
+    }
+
+    @Test
+    void paidUser_keepsSubscriptionEndTime() {
+        UUID userId = UUID.randomUUID();
+        LocalDateTime endTime = LocalDateTime.now(ZoneOffset.UTC).plusDays(29);
+        User user = User.builder()
+                .uid(userId)
+                .userName("pro")
+                .email("pro@example.com")
+                .role(UserRole.CUSTOMER)
+                .token(0)
+                .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC))
+                .build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(99_000)
+                .noMonth(1).limitedToken(10_000).build();
+        UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(endTime)
+                .isActive(true).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(proSub));
+
+        UserProfileResponse response = userService.getMyProfile(userId.toString());
+
+        assertThat(response.getSubscriptionEndTime()).isEqualTo(endTime);
+    }
+
+    @Test
     void schoolStudentProfileUsesDailyAllowanceInsteadOfTierTopUp() {
         UUID userId = UUID.randomUUID();
         LocalDateTime yesterday = LocalDateTime.now().minusDays(1);

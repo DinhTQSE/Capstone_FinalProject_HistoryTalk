@@ -17,10 +17,8 @@ import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.DocumentRepository;
 import com.historytalk.repository.HistoricalContextRepository;
-import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.security.ContentAccessPolicy;
-import com.historytalk.service.map.MapPinService;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -43,8 +41,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         private final HistoricalContextRepository contextRepository;
         private final UserRepository userRepository;
         private final DocumentRepository documentRepository;
-        private final ChatSessionRepository chatSessionRepository;
-        private final MapPinService mapPinService;
+        private final ContextCascadeSoftDeleter contextCascadeSoftDeleter;
         private final ObjectMapper objectMapper;
         private final com.historytalk.service.document.SupabaseDocumentStorageService supabaseDocumentStorageService;
         private final ContentAccessPolicy contentAccessPolicy;
@@ -276,30 +273,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
                 context.getContextId(), EntityType.CONTEXT, true)
             .forEach(doc -> doc.setDeletedAt(now));
 
-        // Only live children get the context's stamp: rows deleted on their own keep their older deletedAt,
-        // so restoring the context (exact-timestamp match in ContextCascadeRestorer) leaves them deleted
-        chatSessionRepository.findByHistoricalContextContextId(context.getContextId()).stream()
-            .filter(session -> session.getDeletedAt() == null)
-            .forEach(session -> {
-                session.setDeletedAt(now);
-                if (session.getMessages() != null) {
-                    session.getMessages().stream()
-                        .filter(msg -> msg.getDeletedAt() == null)
-                        .forEach(msg -> msg.setDeletedAt(now));
-                }
-            });
+        // Chat sessions/messages, quizzes and map pins share the context's timestamp
+        contextCascadeSoftDeleter.softDeleteChildren(context, now);
 
-        // Cascade to Quizzes
-        if (context.getQuizzes() != null) {
-            context.getQuizzes().stream()
-                // Questions live in the bank and may be shared by other quizzes, so only the quiz is soft-deleted
-                .filter(quiz -> quiz.getDeletedAt() == null)
-                .forEach(quiz -> quiz.setDeletedAt(now));
-        }
-
-        // Cascade to Map Pins (admin + user pins for this context)
-        mapPinService.softDeleteAllPinsForContext(contextId, now);
-        
         log.info("Historical context soft-deleted successfully with ID: {}", contextId);
     }
 

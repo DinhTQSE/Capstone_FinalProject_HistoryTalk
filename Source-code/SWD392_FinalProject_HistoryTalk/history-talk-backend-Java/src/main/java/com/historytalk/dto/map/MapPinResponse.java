@@ -24,12 +24,6 @@ public class MapPinResponse {
     /** Detail text / personal note. */
     private String description;
 
-    /**
-     * "ALLIED_FORCE" | "ENEMY_FORCE" for ADMIN pins.
-     * null for USER pins.
-     */
-    private String pinType;
-
     private Double latitude;
     private Double longitude;
 

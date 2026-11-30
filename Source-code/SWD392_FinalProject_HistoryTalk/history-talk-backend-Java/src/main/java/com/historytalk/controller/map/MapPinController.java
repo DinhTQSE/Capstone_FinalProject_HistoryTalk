@@ -70,16 +70,16 @@ public class MapPinController {
      * POST /api/v1/historical-contexts/{contextId}/map-pins
      *
      * Creates a pin. Role determines type:
-     * - Admin: creates ADMIN pin; pinType is required (ALLIED_FORCE | ENEMY_FORCE).
-     * - User: creates USER pin; pinType is ignored; context must be published.
+     * - Pin manager: creates an educational ADMIN pin.
+     * - Learner: creates a personal USER pin on a live context.
      */
     @PostMapping
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
             summary = "Create a map pin",
             description = """
-                    Admins create educational ADMIN pins (pinType required).
-                    Authenticated users create personal USER study pins (pinType ignored).
+                    Pin managers create educational ADMIN pins.
+                    Authenticated learners create personal USER study pins.
                     """)
     public ResponseEntity<ApiResponse<MapPinResponse>> createPin(
             @PathVariable String contextId,

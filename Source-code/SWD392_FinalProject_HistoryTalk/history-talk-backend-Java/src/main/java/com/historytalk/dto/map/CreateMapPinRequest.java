@@ -17,12 +17,6 @@ public class CreateMapPinRequest {
      */
     private String description;
 
-    /**
-     * ADMIN pins only: "ALLIED_FORCE" or "ENEMY_FORCE".
-     * Ignored (set to null) for USER pins — validated in service.
-     */
-    private String pinType;
-
     /** WGS-84 latitude. */
     @NotNull(message = "Vĩ độ không được để trống")
     private Double latitude;

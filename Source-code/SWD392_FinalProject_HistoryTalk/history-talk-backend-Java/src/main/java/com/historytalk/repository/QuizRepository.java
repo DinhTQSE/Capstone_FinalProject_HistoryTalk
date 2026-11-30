@@ -19,7 +19,7 @@ import java.util.UUID;
 public interface QuizRepository extends JpaRepository<Quiz, UUID> {
 
     /**
-     * Customer — published quizzes only, optional title search (ILIKE).
+     * Customer — published quizzes of a published, non-deleted context only, optional title search (ILIKE).
      * Global quizzes (school IS NULL) are visible to everyone; local quizzes only to their school.
      */
     @Query("""
@@ -30,6 +30,8 @@ public interface QuizRepository extends JpaRepository<Quiz, UUID> {
             AND (hc.school IS NULL OR (:schoolId IS NOT NULL AND hc.school.id = :schoolId))
             AND q.isPublished = true
             AND q.deletedAt IS NULL
+            AND hc.isPublished = true
+            AND hc.deletedAt IS NULL
             ORDER BY q.title ASC
             """)
     List<Quiz> findAllActiveForCustomer(
@@ -38,14 +40,16 @@ public interface QuizRepository extends JpaRepository<Quiz, UUID> {
             @Param("schoolId") UUID schoolId);
 
     /**
-     * Customer — single published quiz by ID.
+     * Customer — single published quiz by ID, of a published, non-deleted context.
      */
     @Query("""
             SELECT q FROM Quiz q
-            LEFT JOIN FETCH q.historicalContext
+            LEFT JOIN FETCH q.historicalContext hc
             WHERE q.quizId = :quizId
             AND q.isPublished = true
             AND q.deletedAt IS NULL
+            AND hc.isPublished = true
+            AND hc.deletedAt IS NULL
             """)
     Optional<Quiz> findActiveById(@Param("quizId") UUID quizId);
 

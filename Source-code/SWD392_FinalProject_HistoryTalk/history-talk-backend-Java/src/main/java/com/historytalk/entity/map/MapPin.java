@@ -49,13 +49,6 @@ public class MapPin {
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 
-    /**
-     * Meaningful only for ADMIN pins: "ALLIED_FORCE" | "ENEMY_FORCE".
-     * Null for USER pins.
-     */
-    @Column(name = "pin_type", length = 50)
-    private String pinType;
-
     /** WGS-84 latitude. */
     @Column(name = "latitude", nullable = false)
     private Double latitude;

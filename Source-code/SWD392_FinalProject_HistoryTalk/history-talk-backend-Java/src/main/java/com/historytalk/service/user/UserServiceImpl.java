@@ -67,7 +67,10 @@ public class UserServiceImpl implements UserService {
         // Resolve current active tier: paid tier is preferred over free (ORDER BY amount DESC)
         Optional<UserTier> activeSubOpt = userTierRepository.findCurrentActiveByUid(uid, now);
         Tier activeTier = activeSubOpt.map(UserTier::getTier).orElse(null);
-        LocalDateTime subEndTime = activeSubOpt.map(UserTier::getEndTime).orElse(null);
+        // The free plan never expires, so it has no end time to show
+        LocalDateTime subEndTime = activeSubOpt
+                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                .map(UserTier::getEndTime).orElse(null);
 
         // School teachers/students run on the school's daily allowance; tier top-ups would also mark the day as
         // reset without clearing yesterday's usage and bonus.

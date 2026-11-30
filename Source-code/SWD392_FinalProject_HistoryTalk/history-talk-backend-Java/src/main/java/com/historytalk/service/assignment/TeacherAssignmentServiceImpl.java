@@ -415,6 +415,12 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 if (!Boolean.TRUE.equals(quiz.getIsPublished())) {
                     throw new InvalidRequestException("Bộ câu hỏi Quiz chưa được công bố/phê duyệt");
                 }
+                // Students open the quiz through the learner endpoint, which hides quizzes of a hidden context
+                if (quiz.getHistoricalContext() != null
+                        && (quiz.getHistoricalContext().getDeletedAt() != null
+                            || !Boolean.TRUE.equals(quiz.getHistoricalContext().getIsPublished()))) {
+                    throw new InvalidRequestException("Bối cảnh của bộ câu hỏi Quiz chưa được công bố hoặc đã bị xóa");
+                }
                 if (quiz.getHistoricalContext() != null && quiz.getHistoricalContext().getSchool() != null) {
                     if (!quiz.getHistoricalContext().getSchool().getId().equals(schoolId)) {
                         throw new AccessDeniedException("Bộ câu hỏi Quiz này thuộc bối cảnh địa phương của trường khác");
