@@ -19,7 +19,6 @@ import com.historytalk.exception.ForbiddenException;
 
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -29,8 +28,6 @@ public class MapPinServiceImpl implements MapPinService {
 
     private static final String PIN_OWNER_ADMIN = "ADMIN";
     private static final String PIN_OWNER_USER  = "USER";
-
-    private static final Set<String> VALID_PIN_TYPES = Set.of("ALLIED_FORCE", "ENEMY_FORCE");
 
     private final MapPinRepository    mapPinRepository;
     private final HistoricalContextRepository contextRepository;
@@ -111,20 +108,14 @@ public class MapPinServiceImpl implements MapPinService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + callerId));
 
         String pinOwnerType;
-        String pinType;
 
         if (canManageOfficialPins(role, callerId, context)) {
             // Admin or school teacher/admin creates an educational ADMIN pin.
-            // pinType classification (ALLIED_FORCE / ENEMY_FORCE) is not yet used by the FE;
-            // stored as null until the frontend adopts it.
             pinOwnerType = PIN_OWNER_ADMIN;
-            pinType = null;
         } else if (isRegularUserRole(role)) {
             // Regular user creates a personal USER study pin.
-            // pinType is ignored and always null.
             assertContextOpenToLearners(context, contextId, role);
             pinOwnerType = PIN_OWNER_USER;
-            pinType = null;
         } else {
             // Other non-learning roles may not place pins
             throw new ForbiddenException("Bạn không có quyền tạo ghim bản đồ");
@@ -136,7 +127,6 @@ public class MapPinServiceImpl implements MapPinService {
                 .pinOwnerType(pinOwnerType)
                 .label(request.getLabel().trim())
                 .description(request.getDescription())
-                .pinType(pinType)
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .pinYear(request.getPinYear())
@@ -294,7 +284,6 @@ public class MapPinServiceImpl implements MapPinService {
                 .pinOwnerType(pin.getPinOwnerType())
                 .label(pin.getLabel())
                 .description(pin.getDescription())
-                .pinType(pin.getPinType())
                 .latitude(pin.getLatitude())
                 .longitude(pin.getLongitude())
                 .pinYear(pin.getPinYear())

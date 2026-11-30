@@ -90,6 +90,18 @@ class MapPinServiceImplTest {
     }
 
     @Test
+    void jsonDoesNotExposePinType() throws Exception {
+        MapPinResponse response = MapPinResponse.builder()
+                .pinId(UUID.randomUUID().toString())
+                .label("pin")
+                .build();
+
+        String json = new ObjectMapper().registerModule(new JavaTimeModule()).writeValueAsString(response);
+
+        assertThat(json).doesNotContain("pinType");
+    }
+
+    @Test
     void updatePin_regularUserOnUnpublishedContext_throwsNotFound() {
         UUID callerUuid = UUID.randomUUID();
         HistoricalContext context = context(false, null);

@@ -19,10 +19,10 @@ public interface MapPinService {
     List<MapPinResponse> getPins(String contextId, Integer year, String callerId, String role);
 
     /**
-     * Create a map pin. Role determines pin_owner_type and validation:
-     * - Admin role: creates ADMIN pin; pinType must be ALLIED_FORCE or ENEMY_FORCE.
-     * - User role: creates USER pin; pinType is ignored and set to null.
-     *              Context must be published.
+     * Create a map pin. Role determines pin_owner_type:
+     * - Pin manager (CONTENT_ADMIN, teacher of the owning school): creates an ADMIN pin.
+     * - Learner role: creates a personal USER pin on a live context; an unpublished
+     *                 context is closed to customers and school students.
      */
     MapPinResponse createPin(String contextId, CreateMapPinRequest request,
                              String callerId, String role);
