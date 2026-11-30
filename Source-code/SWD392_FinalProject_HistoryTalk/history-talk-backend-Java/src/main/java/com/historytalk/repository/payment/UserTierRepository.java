@@ -15,7 +15,8 @@ public interface UserTierRepository extends JpaRepository<UserTier, UUID> {
     Optional<UserTier> findByPaymentOrder_OrderId(UUID orderId);
 
     /**
-     * Returns the highest-priority active and non-expired subscription for a user.
+     * Returns the highest-priority active and non-expired subscription for a user
+     * (the free plan, amount = 0, never expires: its endTime is ignored).
      * Paid tiers (amount > 0) are preferred over free (amount = 0) via ORDER BY tier.amount DESC.
      * Use this for read-only profile mapping and subscription guard checks (no lock needed).
      */
@@ -25,7 +26,7 @@ public interface UserTierRepository extends JpaRepository<UserTier, UUID> {
             WHERE ut.user.uid = :uid
               AND ut.isActive = true
               AND ut.deletedAt IS NULL
-              AND ut.endTime > :now
+              AND (ut.endTime > :now OR t.amount = 0)
             ORDER BY t.amount DESC
             LIMIT 1
         """)
@@ -33,7 +34,7 @@ public interface UserTierRepository extends JpaRepository<UserTier, UUID> {
                                                @Param("now") LocalDateTime now);
 
     /**
-     * Returns all active and non-expired subscriptions for a user.
+     * Returns all active and non-expired subscriptions for a user (the free plan never expires).
      * Used for cumulative token calculations across multiple active packages.
      */
     @Query("""
@@ -42,14 +43,14 @@ public interface UserTierRepository extends JpaRepository<UserTier, UUID> {
             WHERE ut.user.uid = :uid
               AND ut.isActive = true
               AND ut.deletedAt IS NULL
-              AND ut.endTime > :now
+              AND (ut.endTime > :now OR t.amount = 0)
         """)
     List<UserTier> findAllActiveByUid(@Param("uid") UUID uid,
                                        @Param("now") LocalDateTime now);
 
     /**
-     * Pessimistic-write version of findCurrentActiveByUid.
-     * Used exclusively in PaymentWebhookService to prevent concurrent double-activation.
+     * Pessimistic-write version of findCurrentActiveByUid (same free-plan rule).
+     * Currently unused.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
@@ -58,7 +59,7 @@ public interface UserTierRepository extends JpaRepository<UserTier, UUID> {
             WHERE ut.user.uid = :uid
               AND ut.isActive = true
               AND ut.deletedAt IS NULL
-              AND ut.endTime > :now
+              AND (ut.endTime > :now OR t.amount = 0)
             ORDER BY t.amount DESC
             LIMIT 1
         """)
