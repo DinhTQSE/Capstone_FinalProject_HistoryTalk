@@ -2,7 +2,8 @@
 
 > **Chủ đề Workflow 1:** *B2B School Onboarding, Classroom Setup & Bulk Student Enrollment* (`F-01`, `F-02`, `F-03` | Demo Scenarios `DS-01a`, `DS-01b`, `ATC-018`)  
 > **Thời lượng khuyến nghị:** `8–10 phút` (trôi chảy, không vấp dữ liệu)  
-> **Bộ CSV sạch dành riêng cho Hội đồng:** [`docs/wf1_defense/csv_demo/`](./csv_demo/) (đuôi `@hoidong26.edu.vn`, chưa từng xuất hiện trên production)
+> **Bộ CSV sạch dành riêng cho Hội đồng:** [`docs/wf1_defense/csv_demo/`](./csv_demo/) (đuôi `@baove26.edu.vn`, chưa từng xuất hiện trên production)  
+> **Bộ CSV dự phòng độc lập (nếu cần chạy lại lần 2 / gặp sự cố):** [`docs/wf1_defense/csv_demo_backup/`](./csv_demo_backup/) (đuôi `@baove26b.edu.vn`)
 
 ---
 
@@ -16,10 +17,11 @@
   - Dùng **1 cửa sổ Chrome ẩn danh mới** (`100% zoom`, độ phân giải `1440×900` hoặc Full HD).
   - Không mở 2 tab đăng nhập 2 role khác nhau trong cùng một cửa sổ trình duyệt vì dùng chung cookie/storage (nếu muốn mở song song 2 role trước hội đồng, mở **1 cửa sổ thường + 1 cửa sổ Incognito** hoặc **2 Chrome Profile khác nhau**).
 - [ ] **4. Chuẩn bị sẵn folder chứa 4 file CSV Demo:** Mở sẵn File Explorer trỏ tới [`docs/wf1_defense/csv_demo/`](./csv_demo/):
-  1. [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv) — *30 học sinh hợp lệ (`HD001..HD030`)*
-  2. [`DS01b_Demo_LoiDong_Va_TrungMa.csv`](./csv_demo/DS01b_Demo_LoiDong_Va_TrungMa.csv) — *7 dòng: 2 thiếu tên (`HDB02`, `HDB04`), 1 trùng mã (`HDB01`)*
+  1. [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv) — *30 học sinh hợp lệ (`BV001..BV030`)*
+  2. [`DS01b_Demo_LoiDong_Va_TrungMa.csv`](./csv_demo/DS01b_Demo_LoiDong_Va_TrungMa.csv) — *7 dòng: 2 thiếu tên (`BVB02`, `BVB04`), 1 trùng mã (`BVB01`)*
   3. [`DS01b_Demo_ThieuCot_MSG27.csv`](./csv_demo/DS01b_Demo_ThieuCot_MSG27.csv) — *Thiếu cột bắt buộc (`MSG27`)*
   4. [`DS01_Demo_Khoi12_Rollover.csv`](./csv_demo/DS01_Demo_Khoi12_Rollover.csv) — *2 HS khối 12 dự phòng nếu hội đồng hỏi Kết thúc năm học*
+  - *(Dự phòng nếu cần chạy lại lần 2 hoặc quay thêm)*: Dùng bộ 4 file giống hệt trong [`docs/wf1_defense/csv_demo_backup/`](./csv_demo_backup/) (đuôi `@baove26b.edu.vn`, mã `BP001..BP030`, `BPB01..BPB06`, `BP201..BP202`, `BP1201..BP1202`).
 - [ ] **5. Chuẩn bị file Note/Notepad ghi nhanh thông tin tài khoản phát sinh live** (để copy-paste mật khẩu tạm do hệ thống sinh ra trong 1 giây, không gõ tay nhầm).
 
 ### Bảng thông số nhập nhanh khi Demo (Copy sẵn)
@@ -27,12 +29,12 @@
 | Đối tượng | Giá trị nhập khi Demo |
 |---|---|
 | **System Admin** | `systemadmin@historytalk.com` / `123456789` |
-| **Tên trường tạo live** | `THPT Chuyên Hội Đồng 2026` *(nếu lỡ chạy lại lần 2 thì đổi sang `THPT Thực Hành Hội Đồng 26`)* |
-| **Email trường / Liên hệ** | `contact.hd26@hoidong26.edu.vn` / SĐT `0940000100` / Địa chỉ `280 An Dương Vương, TP. Hồ Chí Minh` |
+| **Tên trường tạo live** | `THPT Chuyên Bảo Vệ 2026` *(dự phòng lần 2: `THPT Thực Hành Bảo Vệ 26` + bộ [`csv_demo_backup/`](./csv_demo_backup/))* |
+| **Email trường / Liên hệ** | `contact.bv26@baove26.edu.vn` / SĐT `0950000100` / Địa chỉ `280 An Dương Vương, TP. Hồ Chí Minh` *(dự phòng: `contact.bp26@baove26b.edu.vn` / `0960000100`)* |
 | **Gói B2B chọn** | `Enterprise Medium` (`1.016.750.000` token / năm học · `5.000` token/ngày) |
-| **School Admin tạo live** | Họ tên: `Quản Trị Hội Đồng` · Email: `admin.hd26@hoidong26.edu.vn` · SĐT: `0940000101` |
+| **School Admin tạo live** | Họ tên: `Quản Trị Hội Đồng` · Email: `admin.bv26@baove26.edu.vn` · SĐT: `0950000101` *(dự phòng: `admin.bp26@baove26b.edu.vn` / `0960000101`)* |
 | **Mật khẩu mới khi ép đổi** | `Demo@2026` *(dùng thống nhất cho School Admin, Teacher, Student trong buổi demo để không quên)* |
-| **Giáo viên 1** | `GV Nguyễn Thị Lan` · `gv.lan.hd26@hoidong26.edu.vn` · `0940000201` |
+| **Giáo viên 1** | `GV Nguyễn Thị Lan` · `gv.lan.bv26@baove26.edu.vn` · `0950000201` *(dự phòng: `gv.lan.bp26@baove26b.edu.vn` / `0960000201`)* |
 | **Lớp học tạo live** | Lớp `10A1` (`Khối 10`, Năm học `2026–2027`, GVCN: `GV Nguyễn Thị Lan`) · Lớp `10A2` (`Khối 10`) |
 
 ---
@@ -54,9 +56,9 @@
   1. Đăng nhập tại `/login` bằng `systemadmin@historytalk.com` / `123456789` → vào `/staff/admin`.
   2. Lướt nhanh 3 giây **System Admin Dashboard**: nhấn mạnh bộ lọc tách biệt **B2C (Khách lẻ)** vs **B2B (Trường học)** và tổng quỹ token B2B.
   3. Vào **Trường học** (`/staff/admin/schools`) → bấm **Thêm trường** (`/staff/admin/schools/new`):
-     - **Bước 1:** Điền `THPT Chuyên Hội Đồng 2026`, gói `Enterprise Medium`, email `contact.hd26@hoidong26.edu.vn`, SĐT `0940000100`, địa chỉ `280 An Dương Vương, TP. Hồ Chí Minh`, **tick cam kết chính sách nội dung lịch sử địa phương** → Bấm Lưu.
-     - Chỉ cho hội đồng xem **mã trường tự sinh theo tên + tỉnh/thành** (`CHD-HCM` hoặc tương ứng) và quỹ `1.016.750.000` token.
-     - **Bước 2:** Nhập `Quản Trị Hội Đồng` / `admin.hd26@hoidong26.edu.vn` / `0940000101` → Tạo.
+     - **Bước 1:** Điền `THPT Chuyên Bảo Vệ 2026`, gói `Enterprise Medium`, email `contact.bv26@baove26.edu.vn`, SĐT `0950000100`, địa chỉ `280 An Dương Vương, TP. Hồ Chí Minh`, **tick cam kết chính sách nội dung lịch sử địa phương** → Bấm Lưu.
+     - Chỉ cho hội đồng xem **mã trường tự sinh theo tên + tỉnh/thành** (`CBV-HCM` hoặc tương ứng) và quỹ `1.016.750.000` token.
+     - **Bước 2:** Nhập `Quản Trị Hội Đồng` / `admin.bv26@baove26.edu.vn` / `0950000101` → Tạo.
      - Hộp thoại hiện **username** và **mật khẩu tạm ngẫu nhiên cấp 1 lần** (`Ht@...`) → bấm **Sao chép** dán ngay vào Notepad.
      - *(Nếu muốn nhấn mạnh bảo mật)*: chỉ rõ hệ thống **không tạo phiếu in hàng loạt cho tài khoản quản trị cấp trường**, chỉ cấp mật khẩu tạm một lần và bắt buộc đổi khi đăng nhập.
   4. **Đăng xuất** khỏi System Admin.
@@ -68,10 +70,10 @@
 ## 3. Màn 2 — School Admin Đổi Mật Khẩu Lần Đầu, Tạo Giáo Viên & Lớp Học (3:00 – 5:00)
 
 - **Thao tác màn hình (`F-01`, `F-03`):**
-  1. Đăng nhập bằng `admin.hd26@hoidong26.edu.vn` + mật khẩu tạm vừa copy.
+  1. Đăng nhập bằng `admin.bv26@baove26.edu.vn` + mật khẩu tạm vừa copy.
   2. **Điểm nhấn bảo mật:** Modal **`Đổi mật khẩu lần đầu`** lập tức chặn toàn bộ giao diện (bấm `Esc` hay click ra ngoài đều không đóng được). Nhập mật khẩu mới `Demo@2026` → Xác nhận → hệ thống tự re-login vào `/school`.
   3. Vào **Giáo viên** (`/school/teachers`) → bấm **Thêm giáo viên**:
-     - Tạo `GV Nguyễn Thị Lan` / `gv.lan.hd26@hoidong26.edu.vn` / `0940000201` → copy nhanh username & mật khẩu tạm vào Notepad.
+     - Tạo `GV Nguyễn Thị Lan` / `gv.lan.bv26@baove26.edu.vn` / `0950000201` → copy nhanh username & mật khẩu tạm vào Notepad.
   4. Vào **Lớp học** (`/school/classes`) → bấm **Tạo lớp mới**:
      - Tạo lớp **`10A1`** (Khối `10`, Năm học `2026–2027`, chọn GVCN `GV Nguyễn Thị Lan`).
      - Tạo thêm lớp **`10A2`** (Khối `10`, chưa cần HS) để lát minh họa chuyển lớp hoặc ngoại lệ `DS-01b`.
@@ -88,15 +90,15 @@
 2. Chọn file [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv).
 3. Cho hội đồng xem **Preview Grid (`Hợp lệ: 30 / Có lỗi: 0`)** → bấm **Nhập 30 học sinh vào lớp**.
 4. **Chốt số liệu ngay trước hội đồng:**
-   - Tạo xong 30 tài khoản (`{school_code}_hs_hd001` .. `hd030`) chỉ trong vài giây, có bảng tài khoản & nút xuất CSV cho lớp.
+   - Tạo xong 30 tài khoản (`{school_code}_hs_bv001` .. `bv030`) chỉ trong vài giây, có bảng tài khoản & nút xuất CSV cho lớp.
    - Quay nhanh sang **Tổng quan trường (`/school`)** hoặc chỉ ngay trên dòng kết quả: **Quỹ token chung vẫn giữ nguyên `1.016.750.000` (trừ trước = `0`)**, chứng minh đúng kiến trúc Pure Shared Pool Pay-As-You-Go.
 
 ### 4.2. `DS-01b` — Xử lý lỗi từng dòng (Inline Edit) & Sai định dạng cột (`MSG27`)
 1. Mở chi tiết lớp **`10A2`** → bấm **Nhập CSV** → chọn [`DS01b_Demo_LoiDong_Va_TrungMa.csv`](./csv_demo/DS01b_Demo_LoiDong_Va_TrungMa.csv).
 2. Chỉ ngay trên **Preview Grid (`Hợp lệ: 4 / Có lỗi: 3`)**:
-   - Dòng `3` (`HDB02`) & dòng `5` (`HDB04`) báo đỏ **thiếu họ và tên**.
-   - Dòng `7` (`HDB01`) báo đỏ **trùng mã với dòng 2**.
-3. **Demo Inline Edit:** Click sửa trực tiếp tên dòng `3` (`HDB02`) thành `Trần Minh Tuấn` → số hợp lệ nhảy từ `4` lên **`5`**, lỗi còn **`2`**.
+   - Dòng `3` (`BVB02`) & dòng `5` (`BVB04`) báo đỏ **thiếu họ và tên**.
+   - Dòng `7` (`BVB01`) báo đỏ **trùng mã với dòng 2**.
+3. **Demo Inline Edit:** Click sửa trực tiếp tên dòng `3` (`BVB02`) thành `Trần Minh Tuấn` → số hợp lệ nhảy từ `4` lên **`5`**, lỗi còn **`2`**.
 4. Bấm **Nhập 5 học sinh vào lớp** → lớp `10A2` nhận đúng 5 học sinh hợp lệ, 2 dòng lỗi bị bỏ qua an toàn. Đóng modal bằng dấu **`X`** góc trên phải.
 5. Vào **Học sinh (`/school/students`)** → bấm **Import danh sách (CSV)** → chọn [`DS01b_Demo_ThieuCot_MSG27.csv`](./csv_demo/DS01b_Demo_ThieuCot_MSG27.csv).
 6. Chỉ rõ **banner đỏ từ chối file (`MSG27`)**: *"File không đúng định dạng danh sách học sinh — Thiếu cột bắt buộc: Họ và tên, Ngày sinh"*, nút nhập bị khóa hoàn toàn, không tạo bất kỳ bản ghi rác nào. Đóng modal.
@@ -108,9 +110,9 @@
 
 ## 5. Màn 4 — Xác Nhận Học Sinh & Quản Trị Vòng Đời (7:30 – 9:30)
 
-1. *(Nếu muốn nhấn mạnh chuyển lớp)*: Vào lại `10A1`, tích `HD030` → **Chuyển lớp** sang `10A2` (`10A1: 29`, `10A2: 6`) → minh họa luồng `ACTIVE -> TRANSFERRED` (mỗi HS chỉ ở 1 lớp đang học).
+1. *(Nếu muốn nhấn mạnh chuyển lớp)*: Vào lại `10A1`, tích `BV030` → **Chuyển lớp** sang `10A2` (`10A1: 29`, `10A2: 6`) → minh họa luồng `ACTIVE -> TRANSFERRED` (mỗi HS chỉ ở 1 lớp đang học).
 2. **Đăng xuất** khỏi School Admin.
-3. Đăng nhập bằng học sinh đầu tiên **`hd001@hoidong26.edu.vn` / `HistoryTalk@2026`**:
+3. Đăng nhập bằng học sinh đầu tiên **`bv001@baove26.edu.vn` / `HistoryTalk@2026`**: *(dự phòng: `bp001@baove26b.edu.vn`)*
    - Bị ép **đổi mật khẩu lần đầu** → đổi sang `Demo@2026`.
    - Vào **`/classes`**: học sinh nhìn thấy ngay **`Lớp 10A1`**, giáo viên chủ nhiệm **`GV Nguyễn Thị Lan`**, danh sách bạn cùng lớp và hạn mức **`0 / 5.000 token`** ở thanh bên.
    - *(Mở rộng nếu còn thời gian)*: Gõ thử URL `/school` hoặc `/staff/admin` trên thanh địa chỉ → bị chặn và điều hướng ngược về `/classes` (chứng minh RBAC).

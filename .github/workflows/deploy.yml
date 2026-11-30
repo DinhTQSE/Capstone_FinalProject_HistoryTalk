@@ -29,6 +29,8 @@ jobs:
           push: true
           provenance: false
           tags: ghcr.io/dinhtqse/historytalk-java:latest
+          cache-from: type=gha,scope=java
+          cache-to: type=gha,mode=max,scope=java
 
       # Build AI
       - name: Build and Push AI
@@ -39,6 +41,8 @@ jobs:
           push: true
           provenance: false
           tags: ghcr.io/dinhtqse/historytalk-ai:latest
+          cache-from: type=gha,scope=ai
+          cache-to: type=gha,mode=max,scope=ai
 
   deploy:
     needs: build
@@ -54,6 +58,7 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           envs: GHCR_USERNAME,MY_PAT
+          command_timeout: 20m
           script: |
             # Đăng nhập GHCR trên server
             echo "$MY_PAT" | docker login ghcr.io -u "$GHCR_USERNAME" --password-stdin

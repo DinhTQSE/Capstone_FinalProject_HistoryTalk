@@ -26,11 +26,8 @@ RUN apk update && \
 # --- Security: Run as non-root user ---
 RUN addgroup -S spring && adduser -S spring -G spring
 
-# Copy the built JAR from the builder stage
-COPY --from=builder /build/target/*.jar app.jar
-
-# Change ownership to the non-root user
-RUN chown spring:spring /app/app.jar
+# Copy the built JAR from the builder stage with non-root ownership in a single layer
+COPY --chown=spring:spring --from=builder /build/target/*.jar app.jar
 
 USER spring
 
