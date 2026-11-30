@@ -2,7 +2,7 @@
 
 > **Người tổng hợp:** Trần Quốc Dinh (`DinhTQSE`)  
 > **Phạm vi kiểm thử:** Kiểm thử E2E trực tiếp trên Production (`https://historytalk.online`) + Audit code FE (`master` @ `6501bb4`) và BE (`main` @ `658cbba`).  
-> **Mục đích:** Gửi team FE sửa dứt điểm các lỗi/lệch UX-UI còn lại thuộc **WF-01** (*B2B School Onboarding, Classroom Setup & Bulk Student Enrollment*) và các màn hình liên quan trước buổi bảo vệ Hội đồng.
+> **Mục đích:** Gửi team FE sửa dứt điểm các lỗi/lệch UX-UI còn lại thuộc **WF-01** (*B2B School Onboarding, Classroom Setup & Bulk Student Enrollment*) và các màn hình liên quan trước buổi bảo vệ Hội .
 
 ---
 
