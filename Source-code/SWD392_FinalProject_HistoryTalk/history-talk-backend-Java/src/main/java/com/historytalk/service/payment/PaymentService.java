@@ -160,7 +160,9 @@ public class PaymentService {
             } else {
                 open.setStatus(cancelAtPayOS(code));
             }
-            paymentOrderRepository.save(open);
+            // Flush now: Hibernate runs INSERTs before UPDATEs, so an unflushed close would let the new
+            // PENDING row hit ux_payment_order_one_pending_tier while this row is still PENDING in the DB
+            paymentOrderRepository.saveAndFlush(open);
             log.info("Closed open tier order before new checkout: orderCode={}, user={}, status={}",
                     code, uid, open.getStatus());
         }

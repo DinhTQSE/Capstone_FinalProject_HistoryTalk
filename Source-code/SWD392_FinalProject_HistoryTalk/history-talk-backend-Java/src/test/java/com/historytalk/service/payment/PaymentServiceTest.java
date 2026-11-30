@@ -38,6 +38,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Answers;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -236,8 +237,9 @@ class PaymentServiceTest {
 
         verify(payOS.paymentRequests()).cancel(OLD_CODE, CANCEL_REASON);
         assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
-        verify(paymentOrderRepository).save(old);
-        verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
+        InOrder flushOrder = inOrder(paymentOrderRepository);
+        flushOrder.verify(paymentOrderRepository).saveAndFlush(old);
+        flushOrder.verify(paymentOrderRepository).saveAndFlush(argThat(o -> o != old));
         assertThat(response.getStatus()).isEqualTo("PENDING");
     }
 
@@ -250,7 +252,8 @@ class PaymentServiceTest {
 
         assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.EXPIRED);
         verify(payOS.paymentRequests(), never()).cancel(anyLong(), anyString());
-        verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
+        verify(paymentOrderRepository).saveAndFlush(old);
+        verify(paymentOrderRepository).saveAndFlush(argThat(o -> o != old));
     }
 
     @Test
@@ -262,7 +265,7 @@ class PaymentServiceTest {
 
         assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.PAID);
         verify(payOS.paymentRequests(), never()).cancel(anyLong(), anyString());
-        verify(paymentOrderRepository, never()).save(old);
+        verify(paymentOrderRepository, never()).saveAndFlush(old);
         verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
     }
 
@@ -277,8 +280,9 @@ class PaymentServiceTest {
 
         paymentService.createPayOSCheckout(userId, tierId.toString());
 
+        verify(paymentOrderRepository).saveAndFlush(old);
+        verify(paymentOrderRepository).saveAndFlush(argThat(o -> o != old));
         assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
-        verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
     }
 
     @Test
