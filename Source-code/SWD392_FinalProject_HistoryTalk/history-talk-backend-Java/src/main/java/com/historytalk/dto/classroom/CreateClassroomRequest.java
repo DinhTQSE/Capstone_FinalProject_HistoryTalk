@@ -1,5 +1,6 @@
 package com.historytalk.dto.classroom;
 
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -21,6 +22,8 @@ public class CreateClassroomRequest {
     @Size(max = 100, message = "Tên lớp tối đa 100 ký tự")
     private String className;
 
+    @Min(value = 1, message = "Khối lớp phải từ 1 đến 12")
+    @Max(value = 12, message = "Khối lớp phải từ 1 đến 12")
     private Integer gradeLevel;
 
     @NotNull(message = "Năm học không được để trống")
