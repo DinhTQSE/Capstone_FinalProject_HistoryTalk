@@ -898,7 +898,10 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
 
         Optional<UserTier> activeTier = userTierRepository.findCurrentActiveByUid(userUid, LocalDateTime.now(ZoneOffset.UTC));
         String currentTier = activeTier.map(ut -> ut.getTier() != null ? ut.getTier().getTitle() : "FREE").orElse("FREE");
-        LocalDateTime tierExpiresAt = activeTier.map(UserTier::getEndTime).orElse(null);
+        // The free plan never expires, so it has no expiry date to show
+        LocalDateTime tierExpiresAt = activeTier
+                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                .map(UserTier::getEndTime).orElse(null);
         int currentTokens = user.getToken() != null ? user.getToken() : 0;
 
         long totalQuizzes = quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(userUid);
