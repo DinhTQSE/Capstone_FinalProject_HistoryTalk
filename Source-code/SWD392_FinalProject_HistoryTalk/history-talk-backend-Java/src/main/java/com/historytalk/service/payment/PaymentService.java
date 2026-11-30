@@ -21,6 +21,7 @@ import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.UserRepository;
@@ -29,12 +30,14 @@ import com.historytalk.repository.payment.TierRepository;
 import com.historytalk.repository.payment.UserTierRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.payos.PayOS;
 import vn.payos.model.v2.paymentRequests.CreatePaymentLinkRequest;
+import vn.payos.model.v2.paymentRequests.PaymentLinkStatus;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -67,7 +70,11 @@ public class PaymentService {
 
         // Mid-period upgrade: the unused part of the active paid plan is deducted from the price.
         // Downgrades and same-plan purchases are rejected by the calculator.
-        UpgradeQuote quote = resolveQuote(uid, tier, LocalDateTime.now(ZoneOffset.UTC));
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        UpgradeQuote quote = resolveQuote(uid, tier, now);
+
+        // One open tier checkout per user, so two orders can never spend the same upgrade credit
+        closeOpenTierOrders(uid, now);
 
         Instant expiredAtInstant = Instant.now().plus(15, ChronoUnit.MINUTES);
         long payosExpiredAt = expiredAtInstant.getEpochSecond();
@@ -92,7 +99,12 @@ public class PaymentService {
                 .isActive(true)
                 .build();
 
-        paymentOrderRepository.save(order);
+        // Flush now: a concurrent checkout hits ux_payment_order_one_pending_tier here, before a PayOS link exists
+        try {
+            paymentOrderRepository.saveAndFlush(order);
+        } catch (DataIntegrityViolationException e) {
+            throw new DataConflictException("Bạn đang có một phiên thanh toán khác đang mở. Vui lòng thử lại.");
+        }
 
         CreatePaymentLinkRequest request = CreatePaymentLinkRequest.builder()
                 .orderCode(orderCode)
@@ -125,6 +137,56 @@ public class PaymentService {
                 .status(order.getStatus().name())
                 .expiredAt(order.getExpiredAt() != null ? order.getExpiredAt().toString() : null)
                 .build();
+    }
+
+    /**
+     * Closes the user's open tier checkout before a new one is created (TECH-GUIDE §4.1: no double fulfillment).
+     * Each order is re-read under its row lock; an order already closed meanwhile is left alone. If PayOS refuses
+     * the cancel, its own link status decides: already cancelled/expired is recorded locally, anything else
+     * (paid, processing) means the old order may still be fulfilled, so the new checkout is refused.
+     */
+    private void closeOpenTierOrders(UUID uid, LocalDateTime now) {
+        List<Long> openCodes = paymentOrderRepository.findOrderCodesByUserAndStatusAndType(
+                uid, PaymentOrderStatus.PENDING, PaymentOrderType.TIER_SUBSCRIPTION);
+        for (Long code : openCodes) {
+            PaymentOrder open = paymentOrderRepository.findByOrderCodeForUpdate(code)
+                    .filter(o -> o.getStatus() == PaymentOrderStatus.PENDING)
+                    .orElse(null);
+            if (open == null) {
+                continue;
+            }
+            if (open.getExpiredAt() != null && !open.getExpiredAt().isAfter(now)) {
+                open.setStatus(PaymentOrderStatus.EXPIRED);
+            } else {
+                open.setStatus(cancelAtPayOS(code));
+            }
+            paymentOrderRepository.save(open);
+            log.info("Closed open tier order before new checkout: orderCode={}, user={}, status={}",
+                    code, uid, open.getStatus());
+        }
+    }
+
+    private PaymentOrderStatus cancelAtPayOS(Long orderCode) {
+        try {
+            payOS.paymentRequests().cancel(orderCode, "Thay bằng phiên thanh toán mới");
+            return PaymentOrderStatus.CANCELLED;
+        } catch (Exception cancelError) {
+            PaymentLinkStatus linkStatus;
+            try {
+                linkStatus = payOS.paymentRequests().get(orderCode).getStatus();
+            } catch (Exception getError) {
+                linkStatus = null;
+            }
+            if (linkStatus == PaymentLinkStatus.CANCELLED) {
+                return PaymentOrderStatus.CANCELLED;
+            }
+            if (linkStatus == PaymentLinkStatus.EXPIRED) {
+                return PaymentOrderStatus.EXPIRED;
+            }
+            log.warn("PayOS refused to cancel order {} (link status={})", orderCode, linkStatus, cancelError);
+            throw new DataConflictException(
+                    "Phiên thanh toán trước của bạn đang được xử lý. Vui lòng thử lại sau ít phút.");
+        }
     }
 
     /**
