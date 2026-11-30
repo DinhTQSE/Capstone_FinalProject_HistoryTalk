@@ -442,6 +442,38 @@ class TeacherAssignmentServiceImplTest {
     }
 
     @Test
+    @DisplayName("Tạo bài tập Quiz thất bại khi bối cảnh của Quiz chưa công bố (học sinh không mở được quiz)")
+    void testCreateAssignment_QuizTest_ThrowsWhenContextUnpublished() {
+        UUID quizId = UUID.randomUUID();
+        com.historytalk.entity.historicalContext.HistoricalContext draftContext =
+                com.historytalk.entity.historicalContext.HistoricalContext.builder()
+                        .contextId(UUID.randomUUID())
+                        .isPublished(false)
+                        .build();
+        Quiz quiz = Quiz.builder()
+                .quizId(quizId)
+                .title("Quiz của bối cảnh nháp")
+                .isPublished(true)
+                .historicalContext(draftContext)
+                .createdBy(teacher)
+                .build();
+        CreateAssignmentRequest req = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Giao quiz bối cảnh nháp")
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(quizId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
+                .build();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(quizRepository.findById(quizId)).thenReturn(Optional.of(quiz));
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
+                teacherAssignmentService.createAssignment(req, teacherPrincipal));
+        assertEquals("Bối cảnh của bộ câu hỏi Quiz chưa được công bố hoặc đã bị xóa", ex.getMessage());
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Hủy bài tập chuyển status sang CANCELLED và giữ deletedAt là null để GV xem lại được")
     void testCancelAssignment_KeepsDeletedAtNullAndSetsCancelledStatus() {
         UUID assignmentId = UUID.randomUUID();

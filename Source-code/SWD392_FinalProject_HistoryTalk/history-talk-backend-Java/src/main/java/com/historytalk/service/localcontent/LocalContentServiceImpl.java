@@ -343,6 +343,15 @@ public class LocalContentServiceImpl implements LocalContentService {
                 com.historytalk.entity.enums.AssignmentType.CONTEXT_READING,
                 ctx.getContextId(),
                 "Không thể xóa bối cảnh vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+        // The delete cascades to the context's quizzes, so an assigned quiz would vanish for its students
+        if (ctx.getQuizzes() != null) {
+            ctx.getQuizzes().stream()
+                    .filter(quiz -> quiz.getDeletedAt() == null)
+                    .forEach(quiz -> ensureNotReferencedByAssignment(
+                            com.historytalk.entity.enums.AssignmentType.QUIZ_TEST,
+                            quiz.getQuizId(),
+                            "Không thể xóa bối cảnh vì có bộ đề đang được giao cho học sinh. Vui lòng hủy bài tập trước."));
+        }
         // One micro-precision timestamp for the context and its children, so restore can match them exactly
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         ctx.setDeletedAt(now);
