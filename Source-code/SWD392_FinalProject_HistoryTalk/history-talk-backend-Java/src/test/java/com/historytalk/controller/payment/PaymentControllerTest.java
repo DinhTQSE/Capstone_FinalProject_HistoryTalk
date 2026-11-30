@@ -20,15 +20,18 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -181,5 +184,14 @@ class PaymentControllerTest {
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data[0].orderCode").value(2026111201L))
                 .andExpect(jsonPath("$.data[0].status").value("PAID"));
+    }
+
+    @Test
+    @DisplayName("P4: POST /api/v1/payments/checkout is restricted to CUSTOMER")
+    void createCheckout_isCustomerOnly() throws Exception {
+        Method method = PaymentController.class.getMethod("createCheckout", CreatePaymentRequest.class);
+        PreAuthorize guard = method.getAnnotation(PreAuthorize.class);
+        assertThat(guard).isNotNull();
+        assertThat(guard.value()).isEqualTo("hasRole('CUSTOMER')");
     }
 }

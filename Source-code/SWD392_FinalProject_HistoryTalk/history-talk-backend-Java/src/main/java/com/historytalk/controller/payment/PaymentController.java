@@ -30,10 +30,11 @@ public class PaymentController {
 
     /**
      * Creates a PayOS payment link for the given tier.
-     * Requires authentication — the user's uid is read from the JWT via
-     * SecurityUtils.
+     * Requires CUSTOMER role (SCHOOL_ADMIN buys tokens through the school top-up flow).
+     * The user's uid is read from the JWT via SecurityUtils.
      */
     @PostMapping("/checkout")
+    @PreAuthorize("hasRole('CUSTOMER')")
     public ResponseEntity<ApiResponse<CreatePaymentResponse>> createCheckout(
             @RequestBody CreatePaymentRequest request) throws Exception {
         UUID uid = UUID.fromString(SecurityUtils.getUserId());
