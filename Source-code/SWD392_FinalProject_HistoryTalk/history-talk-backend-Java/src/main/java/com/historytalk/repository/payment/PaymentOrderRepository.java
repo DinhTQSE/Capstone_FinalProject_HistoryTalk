@@ -40,15 +40,18 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
     @Query("SELECT o FROM PaymentOrder o LEFT JOIN FETCH o.tier WHERE o.user.uid = :uid ORDER BY o.createdAt DESC")
     List<PaymentOrder> findByUser_UidOrderByCreatedAtDesc(@Param("uid") UUID uid);
 
-    // Fixed: was OffsetDateTime, but PaymentOrder.expiredAt is LocalDateTime
+    /**
+     * Order codes of orders in :status whose link expired. Codes only, so the expiry scheduler loads each
+     * order through findByOrderCodeForUpdate first and never writes a stale copy over a webhook update.
+     */
     @Query("""
-        SELECT o
+        SELECT o.orderCode
         FROM PaymentOrder o
         WHERE o.status = :status
           AND o.expiredAt <= :now
           AND o.deletedAt IS NULL
     """)
-    List<PaymentOrder> findExpiredPendingOrders(
+    List<Long> findExpiredOrderCodes(
             @Param("status") PaymentOrderStatus status,
             @Param("now") LocalDateTime now
     );

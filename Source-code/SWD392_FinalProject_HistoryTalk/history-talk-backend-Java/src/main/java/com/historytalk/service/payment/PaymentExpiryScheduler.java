@@ -36,6 +36,8 @@ public class PaymentExpiryScheduler {
 
     /**
      * Marks PENDING payment orders as EXPIRED when their expiredAt time has passed.
+     * Each order is re-read under its row lock (the same lock the webhook takes) and expired only if it is
+     * still PENDING, so a payment confirmed meanwhile is never overwritten.
      * Runs every 60 seconds.
      */
     @Scheduled(fixedDelay = 60_000)
@@ -44,22 +46,22 @@ public class PaymentExpiryScheduler {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         log.info("Payment order expiry scheduler running. now={}", now);
 
-        List<PaymentOrder> expiredOrders = paymentOrderRepository
-                .findExpiredPendingOrders(PaymentOrderStatus.PENDING, now);
-
-        log.info("Payment order expiry scheduler found {} expired PENDING order(s)", expiredOrders.size());
-
-        if (expiredOrders.isEmpty()) {
-            return;
-        }
-
-        for (PaymentOrder order : expiredOrders) {
+        List<Long> expiredCodes = paymentOrderRepository.findExpiredOrderCodes(PaymentOrderStatus.PENDING, now);
+        int expired = 0;
+        for (Long code : expiredCodes) {
+            PaymentOrder order = paymentOrderRepository.findByOrderCodeForUpdate(code)
+                    .filter(o -> o.getStatus() == PaymentOrderStatus.PENDING)
+                    .orElse(null);
+            if (order == null) {
+                continue;
+            }
             order.setStatus(PaymentOrderStatus.EXPIRED);
-            log.info("Expired payment order: orderCode={}, expiredAt={}",
-                    order.getOrderCode(), order.getExpiredAt());
+            paymentOrderRepository.save(order);
+            expired++;
+            log.info("Expired payment order: orderCode={}, expiredAt={}", order.getOrderCode(), order.getExpiredAt());
         }
 
-        paymentOrderRepository.saveAll(expiredOrders);
+        log.info("Payment order expiry scheduler expired {} of {} candidate order(s)", expired, expiredCodes.size());
     }
 
     /**
