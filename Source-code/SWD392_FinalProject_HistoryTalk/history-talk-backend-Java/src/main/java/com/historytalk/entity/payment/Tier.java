@@ -1,5 +1,6 @@
 package com.historytalk.entity.payment;
 
+import com.historytalk.entity.enums.FeatureCode;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
@@ -8,7 +9,9 @@ import org.hibernate.annotations.UuidGenerator;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -70,6 +73,14 @@ public class Tier {
     @Builder.Default
     @OneToMany(mappedBy = "tier", fetch = FetchType.LAZY)
     private List<TierPlan> plans = new ArrayList<>();
+
+    @Builder.Default
+    @ElementCollection(fetch = FetchType.LAZY)
+    @CollectionTable(name = "tier_feature", schema = "historical_schema",
+            joinColumns = @JoinColumn(name = "tier_id"))
+    @Column(name = "feature_code", length = 30)
+    @Enumerated(EnumType.STRING)
+    private Set<FeatureCode> features = new HashSet<>();
 
     public boolean isPaid() {
         return level != null && level > 0;

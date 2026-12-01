@@ -2,6 +2,7 @@ package com.historytalk.service.gamification;
 
 import com.historytalk.dto.gamification.CreateTierRequest;
 import com.historytalk.dto.gamification.TierResponse;
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.exception.DataConflictException;
@@ -92,6 +93,42 @@ class TierServiceImplTest {
         assertThat(single.getLevel()).isEqualTo(1);
         assertThat(single.getDailyToken()).isEqualTo(5000);
         assertThat(single.getPlans()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("seed gives default features to each tier")
+    @SuppressWarnings("unchecked")
+    void seedGivesDefaultFeatures() {
+        when(tierRepository.count()).thenReturn(0L);
+
+        tierService.seedDefaultTiers();
+
+        ArgumentCaptor<List<Tier>> tiers = ArgumentCaptor.forClass(List.class);
+        verify(tierRepository).saveAll(tiers.capture());
+        Tier free = tiers.getValue().get(0);
+        Tier plus = tiers.getValue().get(1);
+        Tier pro = tiers.getValue().get(2);
+        assertThat(free.getFeatures()).containsExactlyInAnyOrder(
+                FeatureCode.VIDEO, FeatureCode.CHAT, FeatureCode.QUIZ, FeatureCode.MAP);
+        assertThat(plus.getFeatures()).containsExactlyInAnyOrder(
+                FeatureCode.VIDEO, FeatureCode.VISUAL_NOVEL, FeatureCode.CHAT,
+                FeatureCode.VOICE, FeatureCode.QUIZ, FeatureCode.MAP);
+        assertThat(pro.getFeatures()).containsExactlyInAnyOrder(FeatureCode.values());
+    }
+
+    @Test
+    @DisplayName("tier response lists features in catalog order")
+    void tierResponseListsFeaturesInCatalogOrder() {
+        UUID tierId = UUID.randomUUID();
+        Tier pro = Tier.builder().tierId(tierId).code("PRO").title("pro").level(2).dailyToken(10000)
+                .isActive(true).build();
+        pro.setFeatures(new java.util.HashSet<>(List.of(FeatureCode.values())));
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(pro));
+
+        TierResponse response = tierService.getTierById(tierId.toString());
+
+        assertThat(response.getFeatures()).containsExactly("VIDEO", "VISUAL_NOVEL", "CHAT", "EXAM",
+                "VOICE", "VIDEO_CALL", "QUIZ", "MAP");
     }
 
     @Test

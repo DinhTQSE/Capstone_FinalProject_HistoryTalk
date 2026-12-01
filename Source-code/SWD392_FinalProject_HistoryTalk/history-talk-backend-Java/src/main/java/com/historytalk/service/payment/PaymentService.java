@@ -371,6 +371,7 @@ public class PaymentService {
                     .level(tier.getLevel())
                     .dailyToken(tier.getDailyToken())
                     .isActive(tier.getIsActive())
+                    .features(com.historytalk.service.gamification.TierServiceImpl.featureCodes(tier.getFeatures()))
                     .plans(plans.stream().map(p -> TierPlanResponse.builder()
                             .planId(p.getPlanId())
                             .tierId(tier.getTierId())

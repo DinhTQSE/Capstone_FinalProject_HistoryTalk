@@ -446,6 +446,20 @@ class PaymentServiceTest {
         assertThat(catalog.get(1).getPlans().get(1).getTierId()).isEqualTo(pro.getTierId());
     }
 
+    @Test
+    void planCatalogIncludesTierFeatures() {
+        plusTier.setFeatures(new java.util.HashSet<>(List.of(
+                com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.VOICE,
+                com.historytalk.entity.enums.FeatureCode.VIDEO, com.historytalk.entity.enums.FeatureCode.CHAT,
+                com.historytalk.entity.enums.FeatureCode.QUIZ, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)));
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(planOf(plusTier, 1, 49_000)));
+
+        List<com.historytalk.dto.gamification.TierResponse> catalog = paymentService.listPlanCatalog();
+
+        assertThat(catalog.get(0).getFeatures())
+                .containsExactly("VIDEO", "VISUAL_NOVEL", "CHAT", "VOICE", "QUIZ", "MAP");
+    }
+
     private static TierPlan planOf(Tier tier, int months, int price) {
         return TierPlan.builder().planId(UUID.randomUUID()).tier(tier).durationMonths(months)
                 .price(price).isActive(true).build();

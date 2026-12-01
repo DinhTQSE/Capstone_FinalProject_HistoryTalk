@@ -3,6 +3,7 @@ package com.historytalk.service.gamification;
 import com.historytalk.dto.gamification.CreateTierRequest;
 import com.historytalk.dto.gamification.TierPlanResponse;
 import com.historytalk.dto.gamification.TierResponse;
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.exception.DataConflictException;
@@ -18,7 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -36,6 +40,10 @@ public class TierServiceImpl implements TierService {
                 Tier free = seedTier(1, "FREE", "free", 0, 1500);
                 Tier plus = seedTier(2, "PLUS", "plus", 1, 5000);
                 Tier pro = seedTier(3, "PRO", "pro", 2, 10000);
+                free.setFeatures(EnumSet.of(FeatureCode.VIDEO, FeatureCode.CHAT, FeatureCode.QUIZ, FeatureCode.MAP));
+                plus.setFeatures(EnumSet.of(FeatureCode.VIDEO, FeatureCode.VISUAL_NOVEL, FeatureCode.CHAT,
+                        FeatureCode.VOICE, FeatureCode.QUIZ, FeatureCode.MAP));
+                pro.setFeatures(EnumSet.allOf(FeatureCode.class));
                 tierRepository.saveAll(List.of(free, plus, pro));
                 tierPlanRepository.saveAll(List.of(
                         seedPlan(2, plus, 1, 49000),
@@ -187,6 +195,16 @@ public class TierServiceImpl implements TierService {
                 .dailyToken(t.getDailyToken())
                 .isActive(t.getIsActive())
                 .plans(plans)
+                .features(featureCodes(t.getFeatures()))
                 .build();
+    }
+
+    /** Feature codes in FeatureCode declaration order (the catalog order). */
+    public static List<String> featureCodes(Set<FeatureCode> features) {
+        if (features == null || features.isEmpty()) return List.of();
+        return Arrays.stream(FeatureCode.values())
+                .filter(features::contains)
+                .map(Enum::name)
+                .toList();
     }
 }

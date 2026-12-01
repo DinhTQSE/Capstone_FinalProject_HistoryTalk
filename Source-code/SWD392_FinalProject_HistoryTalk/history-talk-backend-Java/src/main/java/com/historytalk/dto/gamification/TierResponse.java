@@ -18,4 +18,6 @@ public class TierResponse {
     private Integer dailyToken;
     private Boolean isActive;
     private List<TierPlanResponse> plans;
+    /** Feature codes in catalog order */
+    private List<String> features;
 }
