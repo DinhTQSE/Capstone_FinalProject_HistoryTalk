@@ -40,9 +40,8 @@ public class MapPinController {
     /**
      * GET /api/v1/historical-contexts/{contextId}/map-pins?year={year}
      *
-     * Public for admin pins; enriched with caller's own user pins when authenticated.
-     * - Guest: ADMIN pins only.
-     * - Authenticated user: ADMIN pins + caller's own USER pins.
+     * Requires a signed-in user (the map is not public); customers also need the MAP feature.
+     * - Signed-in user: ADMIN pins + caller's own USER pins.
      * - Admin role: ADMIN pins only (manages their own; user pins are private).
      */
     @RequiresFeature(FeatureCode.MAP)
@@ -50,8 +49,8 @@ public class MapPinController {
     @Operation(
             summary = "Load map pins for a timeline year",
             description = """
-                    Returns educational (ADMIN) pins visible to everyone.
-                    Authenticated users additionally receive their own personal (USER) pins.
+                    Requires login; customers need the MAP feature of their tier.
+                    Returns educational (ADMIN) pins plus the caller's own personal (USER) pins.
                     Filter by `year` uses exact match against the pin's pin_year.
                     """)
     public ResponseEntity<ApiResponse<List<MapPinResponse>>> getPins(

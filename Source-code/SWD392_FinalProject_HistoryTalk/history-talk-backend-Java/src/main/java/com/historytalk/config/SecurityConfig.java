@@ -127,18 +127,16 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/b2b/**").permitAll()
                         .requestMatchers("/Historical-tell/api/v1/b2b/**").permitAll()
 
+                        // Interactive Map is not public: every map call needs a signed-in user (the MAP feature
+                        // is then checked per tier). Must come before the public GET historical-contexts rule.
+                        .requestMatchers("/api/v1/historical-contexts/*/map-pins", "/api/v1/historical-contexts/*/map-pins/**").authenticated()
+                        .requestMatchers("/api/v1/historical-contexts/*/map-focuses", "/api/v1/historical-contexts/*/map-focuses/**").authenticated()
+
                         .requestMatchers(HttpMethod.GET, "/api/v1/characters/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/character-documents/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/historical-contexts/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/historical-documents/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/quizzes/**").permitAll()
-
-                        // Interactive Map: GET is public (admin pins visible to all);
-                        // POST, PUT and DELETE require authentication (role enforced in service layer)
-                        .requestMatchers(HttpMethod.POST,   "/api/v1/historical-contexts/*/map-pins").authenticated()
-                        .requestMatchers(HttpMethod.PUT,    "/api/v1/historical-contexts/*/map-pins/*").authenticated()
-                        .requestMatchers(HttpMethod.DELETE, "/api/v1/historical-contexts/*/map-pins/*").authenticated()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/historical-contexts/*/map-pins").permitAll()
 
                         // Chat Scenarios: GET is public (roleplay scenario catalog visible to all)
                         .requestMatchers(HttpMethod.GET, "/api/v1/chat/scenarios").permitAll()

@@ -385,8 +385,8 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
     }
 
     /**
-     * A signed-in caller whose tier lacks VIDEO or VISUAL_NOVEL gets those fields emptied on the response copy.
-     * Anonymous callers are left as they are.
+     * A signed-in caller whose tier lacks VIDEO, VISUAL_NOVEL or MAP gets videoUrl, storyScript or battleMap
+     * emptied on the response copy. Anonymous callers keep video and story but never get the battle map.
      */
     private HistoricalContextResponse withFeatureGates(HistoricalContextResponse response) {
         withFeatureGates(List.of(response));
@@ -394,17 +394,24 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
     }
 
     private List<HistoricalContextResponse> withFeatureGates(List<HistoricalContextResponse> responses) {
+        if (responses.isEmpty()) {
+            return responses;
+        }
         String userId = SecurityUtils.getUserId();
-        if (userId == null || responses.isEmpty()) {
+        if (userId == null) {
+            // The map is not public: guests never get the battle map. Video and story stay public.
+            responses.forEach(r -> r.setBattleMap(null));
             return responses;
         }
         UUID uid = UUID.fromString(userId);
         Set<FeatureCode> features = featureAccessService.featuresOf(uid);
         boolean hideVideo = !features.contains(FeatureCode.VIDEO);
         boolean hideStory = !features.contains(FeatureCode.VISUAL_NOVEL);
+        boolean hideMap = !features.contains(FeatureCode.MAP);
         for (HistoricalContextResponse r : responses) {
             if (hideVideo) r.setVideoUrl(null);
             if (hideStory) r.setStoryScript(null);
+            if (hideMap) r.setBattleMap(null);
         }
         return responses;
     }

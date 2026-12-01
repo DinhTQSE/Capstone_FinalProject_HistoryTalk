@@ -215,17 +215,50 @@ class HistoricalContextServiceImplTest {
     }
 
     @Test
-    void anonymousCallerKeepsVideoAndStory() {
+    void anonymousCallerKeepsVideoAndStoryButNotBattleMap() {
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
         HistoricalContext context = activeContext();
         context.setVideoUrl("https://cdn/video.mp4");
+        context.setBattleMap("{\"units\":[]}");
         when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
         when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
 
         HistoricalContextResponse response = historicalContextService.getContextById(context.getContextId().toString(), null);
 
         assertThat(response.getVideoUrl()).isEqualTo("https://cdn/video.mp4");
+        assertThat(response.getBattleMap()).isNull();
         verifyNoInteractions(featureAccessService);
+    }
+
+    @Test
+    void contextHidesBattleMapWithoutMap() {
+        HistoricalContext context = activeContext();
+        context.setBattleMap("{\"units\":[]}");
+        UUID uid = signIn();
+        when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
+        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
+        when(featureAccessService.featuresOf(uid)).thenReturn(java.util.Set.of(com.historytalk.entity.enums.FeatureCode.VIDEO));
+
+        HistoricalContextResponse response =
+                historicalContextService.getContextById(context.getContextId().toString(), "CUSTOMER");
+
+        assertThat(response.getBattleMap()).isNull();
+        assertThat(context.getBattleMap()).isNotNull();
+    }
+
+    @Test
+    void contextKeepsBattleMapWithMap() {
+        HistoricalContext context = activeContext();
+        context.setBattleMap("{\"units\":[]}");
+        UUID uid = signIn();
+        when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
+        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
+        when(featureAccessService.featuresOf(uid)).thenReturn(java.util.Set.of(com.historytalk.entity.enums.FeatureCode.MAP));
+
+        HistoricalContextResponse response =
+                historicalContextService.getContextById(context.getContextId().toString(), "CUSTOMER");
+
+        assertThat(response.getBattleMap()).isNotNull();
     }
 
     @org.junit.jupiter.api.AfterEach

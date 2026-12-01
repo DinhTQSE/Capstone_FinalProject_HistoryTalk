@@ -26,7 +26,7 @@ import java.util.List;
  *
  * A Map Focus defines a named geographic camera position (lat/lng/zoom) that
  * the frontend uses to pan and zoom the map when a historical context is opened.
- * Admins manage focus points; all clients (including guests) can read the active list.
+ * Admins manage focus points; signed-in users with the MAP feature can read the active list.
  *
  * Base path: /api/v1/historical-contexts/{contextId}/map-focuses
  */
@@ -41,7 +41,7 @@ public class MapFocusController {
 
     // ─────────────────────────────────────────────────────────────────────────
     // GET /api/v1/historical-contexts/{contextId}/map-focuses
-    // Public — JWT optional. Admin JWT reveals inactive focuses.
+    // Login required (map is not public). Admin JWT reveals inactive focuses.
     // ─────────────────────────────────────────────────────────────────────────
 
     @RequiresFeature(FeatureCode.MAP)
@@ -50,7 +50,8 @@ public class MapFocusController {
             summary = "List map focus points for a context",
             description = """
                     Returns focus points ordered by order_index.
-                    - Guest / authenticated user: only active (is_active=true) focuses.
+                    Requires login; customers need the MAP feature of their tier.
+                    - Signed-in user: only active (is_active=true) focuses.
                     - Admin / Staff: all non-deleted focuses including inactive ones.
                     """)
     public ResponseEntity<ApiResponse<List<MapFocusResponse>>> getFocuses(
