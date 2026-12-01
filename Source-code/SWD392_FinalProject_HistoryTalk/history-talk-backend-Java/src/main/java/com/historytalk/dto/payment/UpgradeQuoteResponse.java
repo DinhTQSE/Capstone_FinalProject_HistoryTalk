@@ -45,10 +45,4 @@ public class UpgradeQuoteResponse {
 
     /** When the purchased period starts (ISO-8601, UTC). */
     private String startTime;
-
-    /** Free days added when the credit exceeds the plan price; 0 otherwise. */
-    private Integer bonusDays;
-
-    /** Days left until the end of the whole paid chain (partial days rounded up); null without a paid plan. */
-    private Integer currentDaysRemaining;
 }

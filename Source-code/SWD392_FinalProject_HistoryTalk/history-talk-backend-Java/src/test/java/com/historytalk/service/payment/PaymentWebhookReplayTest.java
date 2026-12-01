@@ -63,7 +63,6 @@ class PaymentWebhookReplayTest {
     private SchoolRepository schoolRepository;
 
     private PaymentWebhookService webhookService;
-    private PaymentFulfillmentService fulfillmentService;
     private PaymentOrder order;
     private User user;
 
@@ -96,8 +95,8 @@ class PaymentWebhookReplayTest {
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
                 .build();
 
-        lenient().when(paymentOrderRepository.findByOrderCodeForUpdate(ORDER_CODE)).thenReturn(Optional.of(order));
-        lenient().when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentOrderRepository.findByOrderCodeForUpdate(ORDER_CODE)).thenReturn(Optional.of(order));
+        when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
         lenient().when(paymentTransactionRepository.existsByReference(anyString())).thenAnswer(inv ->
                 savedTransactions.stream().anyMatch(t -> inv.getArgument(0).equals(t.getReference())));
@@ -114,7 +113,7 @@ class PaymentWebhookReplayTest {
         });
         lenient().when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        fulfillmentService =
+        PaymentFulfillmentService fulfillmentService =
                 new PaymentFulfillmentService(paymentOrderRepository, userTierRepository, userRepository, schoolRepository);
         webhookService = new PaymentWebhookService(
                 paymentOrderRepository, paymentTransactionRepository, fulfillmentService, new ObjectMapper());
@@ -164,23 +163,6 @@ class PaymentWebhookReplayTest {
         assertThat(order.getStatus()).isEqualTo(PaymentOrderStatus.PAID);
         assertThat(savedUserTiers).hasSize(1);
         assertThat(user.getToken()).isEqualTo(TIER_TOKENS);
-    }
-
-    @Test
-    void replayForZeroAmountOrderDoesNotFulfillTwice() {
-        order.setAmount(0);
-        order.setStatus(PaymentOrderStatus.PAID);
-        savedUserTiers.add(UserTier.builder().id(UUID.randomUUID()).user(user).paymentOrder(order)
-                .startTime(LocalDateTime.now(ZoneOffset.UTC))
-                .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(60)).isActive(true).build());
-
-        assertThat(fulfillmentService.fulfillLockedPaidOrder(order)).isTrue();
-        assertThat(fulfillmentService.fulfillLockedPaidOrder(order)).isTrue();
-
-        assertThat(savedUserTiers).hasSize(1);
-        verify(userTierRepository, never()).save(any(UserTier.class));
-        verify(userRepository, never()).save(any(User.class));
-        assertThat(user.getToken()).isZero();
     }
 
     private WebhookData paidWebhook() {

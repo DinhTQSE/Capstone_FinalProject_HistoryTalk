@@ -9,7 +9,6 @@ import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
-import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.PaymentOrderRepository;
@@ -60,8 +59,6 @@ class PaymentServiceUpgradeTest {
     private PaymentOrderRepository paymentOrderRepository;
     @Mock
     private UserTierRepository userTierRepository;
-    @Mock
-    private PaymentFulfillmentService paymentFulfillmentService;
     @Spy
     private TierUpgradeCalculator tierUpgradeCalculator = new TierUpgradeCalculator();
 
@@ -80,13 +77,6 @@ class PaymentServiceUpgradeTest {
         proPlan = plan("pro", 2, 99_000, 1);
         when(payOSConfig.getReturnUrl()).thenReturn("http://localhost/return");
         when(payOSConfig.getCancelUrl()).thenReturn("http://localhost/cancel");
-        when(paymentOrderRepository.saveAndFlush(any(PaymentOrder.class))).thenAnswer(inv -> {
-            PaymentOrder o = inv.getArgument(0);
-            if (o.getOrderId() == null) {
-                o.setOrderId(UUID.randomUUID());
-            }
-            return o;
-        });
         when(userRepository.findById(uid)).thenReturn(Optional.of(user));
         when(tierPlanRepository.findById(plusPlan.getPlanId())).thenReturn(Optional.of(plusPlan));
         when(tierPlanRepository.findById(proPlan.getPlanId())).thenReturn(Optional.of(proPlan));
@@ -236,83 +226,6 @@ class PaymentServiceUpgradeTest {
         assertThat(q.getCurrentTierTitle()).isEqualTo("plus");
         assertThat(q.getCurrentTierNoMonth()).isEqualTo(1);
         assertThat(q.getCurrentEndTime()).isEqualTo(q.getStartTime());
-    }
-
-    private UpgradeQuote zeroQuote(UserTier replaced) {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        return new UpgradeQuote(PurchaseKind.UPGRADE, List.of(replaced), 99_000, 99_000, 0, 31, now);
-    }
-
-    @Test
-    void zeroAmountUpgradeSkipsPayOsAndFulfillsInline() throws Exception {
-        UserTier plusSub = activeHalfway(plusPlan, 49_000);
-        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(plusSub));
-        org.mockito.Mockito.doReturn(zeroQuote(plusSub)).when(tierUpgradeCalculator).quote(any(), any(), any());
-        when(paymentFulfillmentService.fulfillLockedPaidOrder(any(PaymentOrder.class))).thenReturn(true);
-
-        CreatePaymentResponse res = service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
-
-        ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
-        verify(paymentOrderRepository, atLeastOnce()).saveAndFlush(saved.capture());
-        PaymentOrder order = saved.getValue();
-        assertThat(order.getAmount()).isZero();
-        assertThat(order.getStatus()).isEqualTo(com.historytalk.entity.enums.PaymentOrderStatus.PAID);
-        assertThat(order.getPaidAt()).isNotNull();
-        assertThat(order.getBonusDays()).isEqualTo(31);
-        assertThat(order.getPaymentLinkId()).isNull();
-        verify(payOS, never()).paymentRequests();
-        verify(paymentFulfillmentService, org.mockito.Mockito.times(1)).fulfillLockedPaidOrder(order);
-        assertThat(res.getStatus()).isEqualTo("PAID");
-        assertThat(res.getCheckoutUrl()).isNull();
-        assertThat(res.getQrCode()).isNull();
-        assertThat(res.getAmount()).isZero();
-        assertThat(res.getBonusDays()).isEqualTo(31);
-    }
-
-    @Test
-    void zeroAmountUpgradeFailureSurfacesConflict() {
-        UserTier plusSub = activeHalfway(plusPlan, 49_000);
-        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(plusSub));
-        org.mockito.Mockito.doReturn(zeroQuote(plusSub)).when(tierUpgradeCalculator).quote(any(), any(), any());
-        when(paymentFulfillmentService.fulfillLockedPaidOrder(any(PaymentOrder.class))).thenReturn(false);
-
-        assertThatThrownBy(() -> service.createPayOSCheckout(uid, proPlan.getPlanId().toString()))
-                .isInstanceOf(DataConflictException.class)
-                .hasMessage("Không thể kích hoạt gói. Vui lòng thử lại sau.");
-    }
-
-    @Test
-    void paidUpgradeStoresZeroBonusDays() throws Exception {
-        UserTier plusSub = activeHalfway(plusPlan, 49_000);
-        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(plusSub));
-
-        CreatePaymentResponse res = service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
-
-        ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
-        verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
-        assertThat(saved.getValue().getBonusDays()).isZero();
-        assertThat(res.getBonusDays()).isZero();
-        verify(payOS, atLeastOnce()).paymentRequests();
-        verify(paymentFulfillmentService, never()).fulfillLockedPaidOrder(any());
-    }
-
-    @Test
-    void quoteShowsChainEndAndDaysRemaining() {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        UserTier first = activeHalfway(plusPlan, 49_000);
-        first.setStartTime(now.minusDays(15));
-        first.setEndTime(now.plusDays(15));
-        UserTier second = activeHalfway(plusPlan, 49_000);
-        second.setStartTime(first.getEndTime());
-        second.setEndTime(first.getEndTime().plusDays(31));
-        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(first, second));
-
-        UpgradeQuoteResponse q = service.getUpgradeQuote(uid, proPlan.getPlanId().toString());
-
-        assertThat(q.getCurrentEndTime()).isEqualTo(java.time.format.DateTimeFormatter.ISO_INSTANT
-                .format(second.getEndTime().atZone(ZoneOffset.UTC).toInstant()));
-        assertThat(q.getCurrentDaysRemaining()).isBetween(45, 46);
-        assertThat(q.getBonusDays()).isNotNull();
     }
 
     private static TierPlan plan(String title, int level, int price, int months) {

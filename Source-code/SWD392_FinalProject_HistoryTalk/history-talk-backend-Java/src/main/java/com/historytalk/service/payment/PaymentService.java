@@ -68,7 +68,6 @@ public class PaymentService {
     private final PaymentOrderRepository paymentOrderRepository;
     private final UserTierRepository userTierRepository;
     private final TierUpgradeCalculator tierUpgradeCalculator;
-    private final PaymentFulfillmentService paymentFulfillmentService;
 
     @Transactional
     public CreatePaymentResponse createPayOSCheckout(UUID uid, String planId) throws Exception {
@@ -96,8 +95,6 @@ public class PaymentService {
         Long orderCode = generateOrderCode();
         String description = "HISTALK" + orderCode.toString().substring(orderCode.toString().length() - 6);
 
-        boolean zeroAmount = quote.amountToPay() == 0;
-
         PaymentOrder order = PaymentOrder.builder()
                 .user(user)
                 .tier(tier)
@@ -106,10 +103,8 @@ public class PaymentService {
                 .amount(quote.amountToPay())
                 .upgradeFromUserTier(replaced(quote))
                 .upgradeCreditAmount(quote.kind() == PurchaseKind.UPGRADE ? quote.creditAmount() : null)
-                .bonusDays(quote.bonusDays())
                 .description(description)
-                .status(zeroAmount ? PaymentOrderStatus.PAID : PaymentOrderStatus.PENDING)
-                .paidAt(zeroAmount ? now : null)
+                .status(PaymentOrderStatus.PENDING)
                 .expiredAt(expiredAtDb)
                 .isActive(true)
                 .build();
@@ -119,26 +114,6 @@ public class PaymentService {
             paymentOrderRepository.saveAndFlush(order);
         } catch (DataIntegrityViolationException e) {
             throw new DataConflictException("Bạn đang có một phiên thanh toán khác đang mở. Vui lòng thử lại.");
-        }
-
-        if (zeroAmount) {
-            // Credit covers the whole plan: nothing to charge, so skip PayOS and activate right away.
-            // On failure the exception rolls this whole checkout back (order, closed old orders); no money was
-            // taken, so the user can simply retry.
-            if (!paymentFulfillmentService.fulfillLockedPaidOrder(order)) {
-                throw new DataConflictException("Không thể kích hoạt gói. Vui lòng thử lại sau.");
-            }
-            log.info("Activated 0 VND upgrade without PayOS: orderCode={}, user={}, tier={}, bonusDays={}",
-                    orderCode, uid, tier.getTitle(), quote.bonusDays());
-            return CreatePaymentResponse.builder()
-                    .orderId(order.getOrderId().toString())
-                    .orderCode(order.getOrderCode())
-                    .amount(0)
-                    .originalAmount(quote.originalAmount())
-                    .upgradeCreditAmount(quote.creditAmount())
-                    .bonusDays(quote.bonusDays())
-                    .status(order.getStatus().name())
-                    .build();
         }
 
         CreatePaymentLinkRequest request = CreatePaymentLinkRequest.builder()
@@ -169,7 +144,6 @@ public class PaymentService {
                 .amount(order.getAmount())
                 .originalAmount(quote.originalAmount())
                 .upgradeCreditAmount(quote.creditAmount())
-                .bonusDays(quote.bonusDays())
                 .status(order.getStatus().name())
                 .expiredAt(order.getExpiredAt() != null ? order.getExpiredAt().toString() : null)
                 .build();
@@ -240,7 +214,6 @@ public class PaymentService {
         UpgradeQuote quote = tierUpgradeCalculator.quote(chain, plan, now);
         // The "current" subscription is the running paid row, for renewals and upgrades alike
         UserTier current = running(chain);
-        LocalDateTime chainEnd = chain.isEmpty() ? null : chain.get(chain.size() - 1).getEndTime();
 
         return UpgradeQuoteResponse.builder()
                 .currentTierId(current != null && current.getPlan() != null
@@ -248,9 +221,7 @@ public class PaymentService {
                 .currentTierTitle(current != null ? current.getTier().getTitle() : null)
                 .currentTierNoMonth(current != null && current.getPlan() != null
                         ? current.getPlan().getDurationMonths() : null)
-                .currentEndTime(chainEnd != null ? formatUtcIso(chainEnd) : null)
-                .currentDaysRemaining(SubscriptionDays.remaining(chainEnd, now))
-                .bonusDays(quote.bonusDays())
+                .currentEndTime(current != null ? formatUtcIso(current.getEndTime()) : null)
                 .targetTierId(plan.getPlanId().toString())
                 .targetPlanId(plan.getPlanId().toString())
                 .targetTierCode(tier.getCode())
