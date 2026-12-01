@@ -29,6 +29,7 @@ import vn.payos.PayOS;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -91,7 +92,7 @@ class PaymentServiceUpgradeTest {
     @Test
     void checkoutForHigherTierCreatesDiscountedOrderLinkedToReplacedSubscription() throws Exception {
         UserTier plusSub = activeHalfway(plusPlan, 49_000);
-        when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(plusSub));
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(plusSub));
 
         CreatePaymentResponse res = service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
 
@@ -110,7 +111,7 @@ class PaymentServiceUpgradeTest {
     @Test
     void checkoutForLowerTierIsRejectedAndCreatesNoOrder() {
         UserTier proSub = activeHalfway(proPlan, 99_000);
-        when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(proSub));
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(proSub));
 
         assertThatThrownBy(() -> service.createPayOSCheckout(uid, plusPlan.getPlanId().toString()))
                 .isInstanceOf(InvalidRequestException.class);
@@ -121,7 +122,7 @@ class PaymentServiceUpgradeTest {
     void checkoutWithoutPaidSubscriptionChargesFullPrice() throws Exception {
         UserTier freeSub = activeHalfway(plan("free", 0, 0, 1), 0);
         freeSub.setPaymentOrder(null);
-        when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(freeSub));
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of());
 
         CreatePaymentResponse res = service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
 
@@ -135,7 +136,7 @@ class PaymentServiceUpgradeTest {
     @Test
     void upgradeQuoteReturnsSameNumbersWithoutSavingAnything() {
         UserTier plusSub = activeHalfway(plusPlan, 49_000);
-        when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(plusSub));
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(plusSub));
 
         UpgradeQuoteResponse q = service.getUpgradeQuote(uid, proPlan.getPlanId().toString());
 

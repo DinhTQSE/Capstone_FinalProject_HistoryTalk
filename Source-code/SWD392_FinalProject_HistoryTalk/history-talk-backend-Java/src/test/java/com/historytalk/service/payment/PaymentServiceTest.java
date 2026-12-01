@@ -139,8 +139,8 @@ class PaymentServiceTest {
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
         when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.empty());
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
         when(payOSConfig.getCancelUrl()).thenReturn("https://historytalk.vn/payment/cancel");
         when(payOS.paymentRequests().create(any(CreatePaymentLinkRequest.class))).thenReturn(linkResponse);
@@ -163,23 +163,22 @@ class PaymentServiceTest {
     }
 
     @Test
-    @DisplayName("WF-05 / DS-05b (MSG30): Customer with active paid subscription is blocked from re-purchasing the same tier (only upgrades allowed)")
+    @DisplayName("WF-05 / DS-05b (MSG30): Customer with active paid subscription is blocked from buying a lower tier while the paid chain is running")
     void createPayOSCheckout_ActivePaidSubscriptionExists_ThrowsInvalidRequestException() {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
-                .tier(plusTier)
-                .plan(plusPlan)
+                .tier(Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2).dailyToken(100_000).isActive(true).build())
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
                 .build();
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
         when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.of(activePaid));
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of(activePaid));
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("chỉ có thể nâng cấp lên gói cao hơn");
+                .hasMessageContaining("thấp hơn");
 
         verify(paymentOrderRepository, never()).save(any());
     }
@@ -208,8 +207,8 @@ class PaymentServiceTest {
         lenient().when(linkResponse.getCheckoutUrl()).thenReturn("https://pay.payos.vn/web/plink_new");
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
         when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.empty());
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         lenient().when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
         lenient().when(payOSConfig.getCancelUrl()).thenReturn("https://historytalk.vn/payment/cancel");
         lenient().when(payOS.paymentRequests().create(any(CreatePaymentLinkRequest.class))).thenReturn(linkResponse);
@@ -330,14 +329,13 @@ class PaymentServiceTest {
     void createPayOSCheckout_downgradeRejected_doesNotTouchOpenOrder() {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
-                .tier(plusTier)
-                .plan(plusPlan)
+                .tier(Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2).dailyToken(100_000).isActive(true).build())
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
                 .build();
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
         when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.of(activePaid));
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of(activePaid));
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class);

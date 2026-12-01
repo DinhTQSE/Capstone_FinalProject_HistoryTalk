@@ -95,8 +95,8 @@ public class PaymentService {
                 .plan(plan)
                 .orderCode(orderCode)
                 .amount(quote.amountToPay())
-                .upgradeFromUserTier(quote.replacedSubscription())
-                .upgradeCreditAmount(quote.replacedSubscription() != null ? quote.creditAmount() : null)
+                .upgradeFromUserTier(replaced(quote))
+                .upgradeCreditAmount(quote.kind() == PurchaseKind.UPGRADE ? quote.creditAmount() : null)
                 .description(description)
                 .status(PaymentOrderStatus.PENDING)
                 .expiredAt(expiredAtDb)
@@ -204,7 +204,7 @@ public class PaymentService {
         TierPlan plan = loadPurchasablePlan(tierId);
         Tier tier = plan.getTier();
         UpgradeQuote quote = resolveQuote(uid, plan, LocalDateTime.now(ZoneOffset.UTC));
-        UserTier current = quote.replacedSubscription();
+        UserTier current = replaced(quote);
 
         return UpgradeQuoteResponse.builder()
                 .currentTierId(current != null ? currentPlanOrTierId(current) : null)
@@ -217,7 +217,7 @@ public class PaymentService {
                 .originalAmount(quote.originalAmount())
                 .creditAmount(quote.creditAmount())
                 .amountToPay(quote.amountToPay())
-                .upgrade(current != null)
+                .upgrade(quote.kind() == PurchaseKind.UPGRADE)
                 .build();
     }
 
@@ -243,12 +243,13 @@ public class PaymentService {
         return plan;
     }
 
-    /** Only an active paid plan (level > 0) is upgraded; a free plan means a plain full-price purchase. */
+    /** Prices the purchase against the user's paid chain (running + queued rows). */
     private UpgradeQuote resolveQuote(UUID uid, TierPlan target, LocalDateTime now) {
-        UserTier currentPaid = userTierRepository.findCurrentActiveByUid(uid, now)
-                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
-                .orElse(null);
-        return tierUpgradeCalculator.quote(currentPaid, target, now);
+        return tierUpgradeCalculator.quote(userTierRepository.findPaidChainByUid(uid, now), target, now);
+    }
+
+    private static UserTier replaced(UpgradeQuote quote) {
+        return quote.kind() == PurchaseKind.UPGRADE ? quote.replacedSubscriptions().get(0) : null;
     }
 
     @Transactional(readOnly = true)

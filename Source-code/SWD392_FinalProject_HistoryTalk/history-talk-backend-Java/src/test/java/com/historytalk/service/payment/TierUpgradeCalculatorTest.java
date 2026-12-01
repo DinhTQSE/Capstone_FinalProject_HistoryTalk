@@ -8,6 +8,7 @@ import com.historytalk.exception.InvalidRequestException;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -15,94 +16,106 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TierUpgradeCalculatorTest {
 
+    private static final Tier PLUS = tier("PLUS", 1);
+    private static final Tier PRO = tier("PRO", 2);
+
     private final TierUpgradeCalculator calc = new TierUpgradeCalculator();
 
     @Test
-    void rankFollowsTierLevel() {
-        assertThat(calc.rank(tier("FREE", 0))).isEqualTo(0);
-        assertThat(calc.rank(tier("Plus", 1))).isEqualTo(1);
-        assertThat(calc.rank(tier("pro", 2))).isEqualTo(2);
-        assertThat(calc.rank(null)).isEqualTo(-1);
+    void emptyChainIsNewAtFullPrice() {
+        UpgradeQuote q = calc.quote(List.of(), plan(PRO, 1, 99_000), at(2026, 11, 16));
+        assertThat(q.kind()).isEqualTo(PurchaseKind.NEW);
+        assertThat(q.amountToPay()).isEqualTo(99_000);
+        assertThat(q.creditAmount()).isZero();
+        assertThat(q.startTime()).isEqualTo(at(2026, 11, 16));
+        assertThat(q.replacedSubscriptions()).isEmpty();
+    }
+
+    @Test
+    void sameLevelRenewalStartsAfterLastQueuedRow() {
+        var running = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        var queued = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 12, 1), at(2027, 1, 1));
+        UpgradeQuote q = calc.quote(List.of(running, queued), plan(PLUS, 12, 499_000), at(2026, 11, 16));
+        assertThat(q.kind()).isEqualTo(PurchaseKind.RENEWAL);
+        assertThat(q.creditAmount()).isZero();
+        assertThat(q.amountToPay()).isEqualTo(499_000);
+        assertThat(q.startTime()).isEqualTo(at(2027, 1, 1));
+        assertThat(q.replacedSubscriptions()).isEmpty();
     }
 
     @Test
     void plusMonthlyToProMonthlyHalfwayCredits24500() {
-        UserTier sub = sub(plan("plus", 1, 49_000, 1), order(49_000, null),
-                at(2026, 11, 1), at(2026, 12, 1));
-        UpgradeQuote q = calc.quote(sub, plan("pro", 2, 99_000, 1), at(2026, 11, 16));
+        UserTier sub = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        UpgradeQuote q = calc.quote(List.of(sub), plan(PRO, 1, 99_000), at(2026, 11, 16));
+        assertThat(q.kind()).isEqualTo(PurchaseKind.UPGRADE);
         assertThat(q.originalAmount()).isEqualTo(99_000);
         assertThat(q.creditAmount()).isEqualTo(24_500);
         assertThat(q.amountToPay()).isEqualTo(74_500);
-        assertThat(q.replacedSubscription()).isSameAs(sub);
+        assertThat(q.startTime()).isEqualTo(at(2026, 11, 16));
+        assertThat(q.replacedSubscriptions()).containsExactly(sub);
+    }
+
+    @Test
+    void upgradeCreditIncludesFullValueOfQueuedRow() {
+        var running = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        var queued = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 12, 1), at(2027, 1, 1));
+        UpgradeQuote q = calc.quote(List.of(running, queued), plan(PRO, 12, 999_000), at(2026, 11, 16));
+        assertThat(q.kind()).isEqualTo(PurchaseKind.UPGRADE);
+        assertThat(q.creditAmount()).isEqualTo(73_500);
+        assertThat(q.amountToPay()).isEqualTo(925_500);
+        assertThat(q.replacedSubscriptions()).containsExactly(running, queued);
+    }
+
+    @Test
+    void lowerLevelWhileRunningIsRefused() {
+        UserTier pro = sub(plan(PRO, 1, 99_000), order(99_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        assertThatThrownBy(() -> calc.quote(List.of(pro), plan(PLUS, 1, 49_000), at(2026, 11, 16)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("thấp hơn");
     }
 
     @Test
     void plusYearlyToProYearlyCredits250183() {
-        UserTier sub = sub(plan("plus", 1, 499_000, 12), order(499_000, null),
-                at(2026, 1, 1), at(2027, 1, 1));
-        UpgradeQuote q = calc.quote(sub, plan("pro", 2, 999_000, 12), at(2026, 7, 2));
+        UserTier sub = sub(plan(PLUS, 12, 499_000), order(499_000, null), at(2026, 1, 1), at(2027, 1, 1));
+        UpgradeQuote q = calc.quote(List.of(sub), plan(PRO, 12, 999_000), at(2026, 7, 2));
         assertThat(q.creditAmount()).isEqualTo(250_183);
         assertThat(q.amountToPay()).isEqualTo(748_817);
     }
 
     @Test
     void plusYearlyToProMonthlyRejectedWhenCreditCoversPrice() {
-        UserTier sub = sub(plan("plus", 1, 499_000, 12), order(499_000, null),
-                at(2026, 1, 1), at(2027, 1, 1));
-        assertThatThrownBy(() -> calc.quote(sub, plan("pro", 2, 99_000, 1), at(2026, 7, 2)))
-                .isInstanceOf(InvalidRequestException.class);
+        UserTier sub = sub(plan(PLUS, 12, 499_000), order(499_000, null), at(2026, 1, 1), at(2027, 1, 1));
+        assertThatThrownBy(() -> calc.quote(List.of(sub), plan(PRO, 1, 99_000), at(2026, 7, 2)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("đã đủ để chi trả");
     }
 
     @Test
     void previouslyUpgradedSubscriptionValuedAtPaidPlusCredit() {
-        UserTier sub = sub(plan("pro", 2, 99_000, 1), order(74_500, 24_500),
-                at(2026, 11, 16), at(2026, 12, 16));
+        UserTier sub = sub(plan(PRO, 1, 99_000), order(74_500, 24_500), at(2026, 11, 16), at(2026, 12, 16));
         assertThat(calc.subscriptionValue(sub)).isEqualTo(99_000);
-        UpgradeQuote q = calc.quote(sub, plan("pro", 2, 999_000, 12), at(2026, 12, 1));
+        UpgradeQuote q = calc.quote(List.of(sub), plan(tier("MAX", 3), 12, 999_000), at(2026, 12, 1));
         assertThat(q.creditAmount()).isEqualTo(49_500);
         assertThat(q.amountToPay()).isEqualTo(949_500);
     }
 
     @Test
-    void sameRankLongerDurationIsUpgrade() {
-        UserTier plusMonthly = sub(plan("plus", 1, 49_000, 1), null, at(2026, 11, 1), at(2026, 12, 1));
-        assertThat(calc.isUpgrade(plusMonthly, plan("plus", 1, 499_000, 12))).isTrue();
-    }
-
-    @Test
-    void downgradeAndSamePlanRejected() {
-        UserTier pro = sub(plan("pro", 2, 99_000, 1), order(99_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        assertThatThrownBy(() -> calc.quote(pro, plan("plus", 1, 49_000, 1), at(2026, 11, 16)))
-                .isInstanceOf(InvalidRequestException.class);
-        assertThatThrownBy(() -> calc.quote(pro, plan("pro", 2, 99_000, 1), at(2026, 11, 16)))
-                .isInstanceOf(InvalidRequestException.class);
-        // Pro monthly -> Plus yearly: longer but lower level -> rejected
-        assertThatThrownBy(() -> calc.quote(pro, plan("plus", 1, 499_000, 12), at(2026, 11, 16)))
-                .isInstanceOf(InvalidRequestException.class);
-        // Plus yearly -> Plus monthly: same level but shorter -> not an upgrade
-        UserTier plusYearly = sub(plan("plus", 1, 499_000, 12), null, at(2026, 1, 1), at(2027, 1, 1));
-        assertThat(calc.isUpgrade(plusYearly, plan("plus", 1, 49_000, 1))).isFalse();
-    }
-
-    @Test
-    void noCurrentPaidSubscriptionMeansFullPrice() {
-        UpgradeQuote q = calc.quote(null, plan("pro", 2, 99_000, 1), at(2026, 11, 16));
-        assertThat(q.creditAmount()).isZero();
-        assertThat(q.amountToPay()).isEqualTo(99_000);
-        assertThat(q.replacedSubscription()).isNull();
-    }
-
-    @Test
     void creditIsZeroAfterEndTimeAndWhenPeriodIsEmpty() {
-        UserTier ended = sub(plan("plus", 1, 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        UserTier ended = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
         assertThat(calc.credit(ended, at(2026, 12, 5))).isZero();
-        UserTier empty = sub(plan("plus", 1, 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 11, 1));
+        UserTier empty = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 11, 1));
         assertThat(calc.credit(empty, at(2026, 11, 1))).isZero();
     }
 
     @Test
+    void queuedRowCreditClampsToFullValue() {
+        UserTier queued = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 12, 1), at(2027, 1, 1));
+        assertThat(calc.credit(queued, at(2026, 11, 16))).isEqualTo(49_000);
+    }
+
+    @Test
     void subscriptionWithoutOrderFallsBackToPlanPrice() {
-        UserTier sub = sub(plan("plus", 1, 49_000, 1), null, at(2026, 11, 1), at(2026, 12, 1));
+        UserTier sub = sub(plan(PLUS, 1, 49_000), null, at(2026, 11, 1), at(2026, 12, 1));
         assertThat(calc.subscriptionValue(sub)).isEqualTo(49_000);
     }
 
@@ -110,20 +123,21 @@ class TierUpgradeCalculatorTest {
         return LocalDateTime.of(y, m, d, 0, 0);
     }
 
-    private static Tier tier(String title, int level) {
+    private static Tier tier(String code, int level) {
         return Tier.builder()
                 .tierId(UUID.randomUUID())
-                .title(title)
+                .code(code)
+                .title(code)
                 .level(level)
                 .dailyToken(1_000)
                 .isActive(true)
                 .build();
     }
 
-    private static TierPlan plan(String title, int level, int price, int months) {
+    private static TierPlan plan(Tier tier, int months, int price) {
         return TierPlan.builder()
                 .planId(UUID.randomUUID())
-                .tier(tier(title, level))
+                .tier(tier)
                 .price(price)
                 .durationMonths(months)
                 .isActive(true)

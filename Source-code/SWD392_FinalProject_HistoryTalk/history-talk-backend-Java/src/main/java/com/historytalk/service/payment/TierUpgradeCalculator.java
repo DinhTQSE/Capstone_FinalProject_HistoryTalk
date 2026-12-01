@@ -9,35 +9,19 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Comparator;
+import java.util.List;
 
 /**
- * Ranks tiers and prices a mid-period upgrade.
+ * Classifies a tier purchase against the user's paid chain (running + queued rows) and prices it.
  * <p>
- * The unused part of the current paid subscription is converted into a credit:
- * {@code credit = floor(value * remainingSeconds / totalSeconds)}, where value is what the
- * subscription was worth when bought (amount paid + credit applied at that purchase).
- * The user pays {@code target.price - credit}.
+ * Same level extends the chain (renewal); a higher level replaces it, converting the unused part of
+ * every chain row into a credit: {@code credit = floor(value * remainingSeconds / totalSeconds)},
+ * where value is what the row was worth when bought (amount paid + credit applied at that purchase).
+ * A lower level is refused while the chain is still running.
  */
 @Component
 public class TierUpgradeCalculator {
-
-    /** Level of a tier; a missing tier is -1 (not upgradable). */
-    public int rank(Tier tier) {
-        return tier == null || tier.getLevel() == null ? -1 : tier.getLevel();
-    }
-
-    /** A higher level, or the same level with a longer duration. Downgrades are never upgrades. */
-    public boolean isUpgrade(UserTier current, TierPlan target) {
-        int currentRank = rank(current.getTier());
-        int targetRank = rank(target.getTier());
-        if (currentRank < 0 || targetRank < 0) {
-            return false;
-        }
-        if (targetRank != currentRank) {
-            return targetRank > currentRank;
-        }
-        return target.getDurationMonths() > months(current);
-    }
 
     /** What the subscription was worth when bought: amount paid + upgrade credit applied to it. */
     public int subscriptionValue(UserTier sub) {
@@ -49,7 +33,10 @@ public class TierUpgradeCalculator {
         return sub.getPlan() == null ? 0 : sub.getPlan().getPrice();
     }
 
-    /** Prorated value of the unused part of the subscription at {@code now}, rounded down to 1 VND. */
+    /**
+     * Prorated value of the unused part of the subscription at {@code now}, rounded down to 1 VND.
+     * A queued row ({@code now} before its start) is worth its full value.
+     */
     public int credit(UserTier sub, LocalDateTime now) {
         long total = Duration.between(sub.getStartTime(), sub.getEndTime()).getSeconds();
         if (total <= 0) {
@@ -61,33 +48,47 @@ public class TierUpgradeCalculator {
     }
 
     /**
-     * Prices buying {@code target}. With no current paid subscription it is a plain full-price purchase.
+     * Classifies and prices buying {@code target} on top of {@code paidChain}.
      *
-     * @throws InvalidRequestException when the target is not an upgrade, or the credit already covers it
+     * @param paidChain paid rows running or queued, as returned by {@code findPaidChainByUid}
+     * @throws InvalidRequestException when the target is a lower level, or the credit already covers the price
      */
-    public UpgradeQuote quote(UserTier currentPaidSub, TierPlan target, LocalDateTime now) {
+    public UpgradeQuote quote(List<UserTier> paidChain, TierPlan target, LocalDateTime now) {
         int price = target.getPrice();
-        if (currentPaidSub == null) {
-            return new UpgradeQuote(null, price, 0, price);
+        if (paidChain == null || paidChain.isEmpty()) {
+            return new UpgradeQuote(PurchaseKind.NEW, List.of(), price, 0, price, now);
         }
 
-        Tier current = currentPaidSub.getTier();
-        if (!isUpgrade(currentPaidSub, target)) {
+        int chainLevel = paidChain.stream().mapToInt(ut -> level(ut.getTier())).max().orElse(0);
+        int targetLevel = level(target.getTier());
+
+        if (targetLevel == chainLevel) {
+            LocalDateTime start = paidChain.stream().map(UserTier::getEndTime)
+                    .max(Comparator.naturalOrder()).orElse(now);
+            return new UpgradeQuote(PurchaseKind.RENEWAL, List.of(), price, 0, price, start);
+        }
+
+        if (targetLevel < chainLevel) {
+            UserTier top = paidChain.stream()
+                    .filter(ut -> level(ut.getTier()) == chainLevel)
+                    .max(Comparator.comparing(UserTier::getEndTime))
+                    .orElse(paidChain.get(0));
             throw new InvalidRequestException(
-                    "Bạn chỉ có thể nâng cấp lên gói cao hơn (hoặc gói dài hạn hơn cùng cấp). Gói hiện tại: '"
-                            + (current != null ? current.getTitle() : "unknown") + "'.");
+                    "Không thể chuyển xuống gói thấp hơn khi gói hiện tại còn hạn. Gói hiện tại: '"
+                            + (top.getTier() != null ? top.getTier().getTitle() : "unknown")
+                            + "', hết hạn " + top.getEndTime() + ".");
         }
 
-        int credit = credit(currentPaidSub, now);
+        int credit = paidChain.stream().mapToInt(ut -> credit(ut, now)).sum();
         if (credit >= price) {
             throw new InvalidRequestException(
                     "Giá trị còn lại của gói hiện tại (" + credit + " VND) đã đủ để chi trả cho gói '" + target.getTier().getTitle()
                             + "'. Vui lòng chọn gói dài hạn hơn.");
         }
-        return new UpgradeQuote(currentPaidSub, price, credit, price - credit);
+        return new UpgradeQuote(PurchaseKind.UPGRADE, List.copyOf(paidChain), price, credit, price - credit, now);
     }
 
-    private int months(UserTier sub) {
-        return sub.getPlan() == null ? 0 : sub.getPlan().getDurationMonths();
+    private static int level(Tier tier) {
+        return tier == null || tier.getLevel() == null ? 0 : tier.getLevel();
     }
 }
