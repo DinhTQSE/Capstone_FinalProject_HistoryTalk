@@ -103,6 +103,34 @@ class GoogleOAuthServiceImplTest {
     }
 
     @Test
+    void signupCreatesFreeRowWithoutEndTime() {
+        OAuth2User oauth2User = oauth2User("free.user@gmail.com", "Free User");
+        User saved = user("free.user", "free.user@gmail.com", UserRole.CUSTOMER);
+        Tier free = Tier.builder().code("FREE").level(0).dailyToken(1500).build();
+
+        when(userRepository.findByEmailIgnoreCase("free.user@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.existsByUserNameIgnoreCase("free.user")).thenReturn(false);
+        when(tierRepository.findByCodeAndIsActiveTrueAndDeletedAtIsNull("FREE")).thenReturn(Optional.of(free));
+        when(passwordEncoder.encode(any(String.class))).thenReturn("encoded-placeholder");
+        when(userRepository.save(any(User.class))).thenReturn(saved);
+        when(jwtService.generateAccessToken(eq("free.user@gmail.com"), anyMap())).thenReturn("access-token");
+        when(refreshTokenService.createRefreshToken(any(), any(), any())).thenReturn("refresh-token");
+        when(jwtService.getAccessTokenExpirationMs()).thenReturn(3600000L);
+
+        googleOAuthService.authenticateGoogleUser(oauth2User);
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        assertThat(userCaptor.getValue().getToken()).isEqualTo(1500);
+        ArgumentCaptor<UserTier> rowCaptor = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository).save(rowCaptor.capture());
+        UserTier row = rowCaptor.getValue();
+        assertThat(row.getTier().getCode()).isEqualTo("FREE");
+        assertThat(row.getPlan()).isNull();
+        assertThat(row.getEndTime()).isNull();
+    }
+
+    @Test
     void authenticateGoogleUser_reusesExistingActiveUser() {
         User existing = user("existing", "existing@gmail.com", UserRole.CONTENT_ADMIN);
         OAuth2User oauth2User = oauth2User("existing@gmail.com", "Existing User");

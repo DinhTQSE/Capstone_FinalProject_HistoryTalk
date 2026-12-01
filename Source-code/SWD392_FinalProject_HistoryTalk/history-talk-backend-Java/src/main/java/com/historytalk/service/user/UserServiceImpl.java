@@ -64,13 +64,12 @@ public class UserServiceImpl implements UserService {
         UUID uid = user.getUid();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        // Resolve current active tier: paid tier is preferred over free (ORDER BY amount DESC)
+        // Current tier = highest-level running row; queued renewals do not count yet
         Optional<UserTier> activeSubOpt = userTierRepository.findCurrentActiveByUid(uid, now);
         Tier activeTier = activeSubOpt.map(UserTier::getTier).orElse(null);
-        // The free plan never expires, so it has no end time to show
-        LocalDateTime subEndTime = activeSubOpt
-                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
-                .map(UserTier::getEndTime).orElse(null);
+        // The free plan never expires; the paid end time is the end of the whole paid chain, including queued renewals
+        List<UserTier> paidChain = userTierRepository.findPaidChainByUid(uid, now);
+        LocalDateTime subEndTime = paidChain.isEmpty() ? null : paidChain.get(paidChain.size() - 1).getEndTime();
 
         // School teachers/students run on the school's daily allowance; tier top-ups would also mark the day as
         // reset without clearing yesterday's usage and bonus.
@@ -79,19 +78,13 @@ public class UserServiceImpl implements UserService {
             return userMapper.toProfileResponse(user, activeTier, subEndTime);
         }
 
-        // Daily token top-up based on ALL currently active tiers
+        // Daily token top-up from the highest currently active tier only
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (user.getLastTokenResetAt() == null ||
                 !user.getLastTokenResetAt().toLocalDate().isEqual(today)) {
-            
-            List<UserTier> allActiveTiers = userTierRepository.findAllActiveByUid(uid, now);
-            int totalTokensToAdd = 0;
-            
-            for (UserTier ut : allActiveTiers) {
-                if (ut.getTier() != null && ut.getTier().getDailyToken() != null) {
-                    totalTokensToAdd += ut.getTier().getDailyToken();
-                }
-            }
+
+            int totalTokensToAdd = activeTier != null && activeTier.getDailyToken() != null
+                    ? activeTier.getDailyToken() : 0;
 
             if (totalTokensToAdd > 0) {
                 user.setToken((user.getToken() == null ? 0 : user.getToken()) + totalTokensToAdd);

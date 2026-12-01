@@ -190,7 +190,7 @@ public class GoogleOAuthServiceImpl implements GoogleOAuthService {
                     .user(saved)
                     .tier(freeTier)
                     .startTime(LocalDateTime.now(ZoneOffset.UTC))
-                    .endTime(LocalDateTime.now(ZoneOffset.UTC).plusMonths(120))
+                    .endTime(null)
                     .isActive(true)
                     .build();
             userTierRepository.save(userTier);

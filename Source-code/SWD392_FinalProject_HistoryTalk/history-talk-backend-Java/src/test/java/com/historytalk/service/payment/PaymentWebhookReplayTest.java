@@ -22,6 +22,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.payos.model.webhooks.WebhookData;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -137,15 +140,15 @@ class PaymentWebhookReplayTest {
     @Test
     void replayedWebhookForQueuedRenewalCreatesNoSecondRow() {
         savedUserTiers.add(UserTier.builder().id(UUID.randomUUID()).user(user).paymentOrder(order)
-                .startTime(java.time.LocalDateTime.now().plusDays(10))
-                .endTime(java.time.LocalDateTime.now().plusDays(40)).isActive(true).build());
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(10))
+                .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(40)).isActive(true).build());
 
         webhookService.handlePayOSWebhook(paidWebhook());
 
         assertThat(order.getFulfillmentStatus()).isEqualTo(PaymentFulfillmentStatus.FULFILLED);
         assertThat(savedUserTiers).hasSize(1);
-        verify(userTierRepository, times(0)).save(any(UserTier.class));
-        verify(userRepository, times(0)).save(any(User.class));
+        verify(userTierRepository, never()).save(any(UserTier.class));
+        verify(userRepository, never()).save(any(User.class));
         assertThat(user.getToken()).isZero();
     }
 

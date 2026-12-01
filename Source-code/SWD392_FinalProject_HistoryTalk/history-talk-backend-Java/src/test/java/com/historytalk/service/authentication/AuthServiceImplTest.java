@@ -4,6 +4,8 @@ import com.historytalk.dto.authentication.LoginRequest;
 import com.historytalk.dto.authentication.RegisterRequest;
 import com.historytalk.dto.authentication.RegisterResponse;
 import com.historytalk.entity.enums.UserRole;
+import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.UnauthorizedException;
@@ -256,6 +258,34 @@ class AuthServiceImplTest {
 
         verify(userRepository, never()).findByPasswordResetTokenHash(any());
         verify(passwordEncoder, never()).encode(any());
+    }
+
+    @Test
+    void signupCreatesFreeRowWithoutEndTime() {
+        RegisterRequest request = new RegisterRequest("freeuser", "free@gmail.com", "secret123", "secret123");
+        Tier free = Tier.builder().code("FREE").title("free").level(0).dailyToken(1500).build();
+        when(userRepository.findByEmailIgnoreCase("free@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.existsByUserNameIgnoreCase("freeuser")).thenReturn(false);
+        when(tierRepository.findByCodeAndIsActiveTrueAndDeletedAtIsNull("FREE")).thenReturn(Optional.of(free));
+        when(passwordEncoder.encode("secret123")).thenReturn("encoded-secret");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
+            User u = invocation.getArgument(0);
+            u.setUid(UUID.randomUUID());
+            return u;
+        });
+
+        authService.register(request);
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        assertThat(userCaptor.getValue().getToken()).isEqualTo(1500);
+        ArgumentCaptor<UserTier> rowCaptor = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository).save(rowCaptor.capture());
+        UserTier row = rowCaptor.getValue();
+        assertThat(row.getTier().getCode()).isEqualTo("FREE");
+        assertThat(row.getPlan()).isNull();
+        assertThat(row.getEndTime()).isNull();
+        assertThat(row.getStartTime()).isNotNull();
     }
 
     @Test
