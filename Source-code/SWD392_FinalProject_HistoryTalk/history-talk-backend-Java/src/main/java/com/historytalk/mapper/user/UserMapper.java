@@ -5,6 +5,7 @@ import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.user.User;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public interface UserMapper {
     /**
@@ -14,5 +15,6 @@ public interface UserMapper {
      * @param activeTier        the currently active Tier resolved from UserTier (null = no active tier)
      * @param subscriptionEndTime the end time of the active subscription (null = free / no paid sub)
      */
-    UserProfileResponse toProfileResponse(User user, Tier activeTier, LocalDateTime subscriptionEndTime);
+    UserProfileResponse toProfileResponse(User user, Tier activeTier, LocalDateTime subscriptionEndTime,
+                                          List<String> features);
 }

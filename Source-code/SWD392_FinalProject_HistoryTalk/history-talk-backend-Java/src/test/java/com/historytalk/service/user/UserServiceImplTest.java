@@ -57,6 +57,9 @@ class UserServiceImplTest {
     @Mock
     private DailyTokenAllowanceService dailyTokenAllowanceService;
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @Spy
     private UserMapperImpl userMapper;
 
@@ -254,6 +257,20 @@ class UserServiceImplTest {
         UserProfileResponse response = userService.getMyProfile(userId.toString());
 
         assertThat(response.getSubscriptionEndTime()).isEqualTo(endTime);
+    }
+
+    @Test
+    void profileListsFeatures() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder().uid(userId).userName("u").email("u@example.com").role(UserRole.CUSTOMER)
+                .token(0).lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC)).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(featureAccessService.featuresOf(userId))
+                .thenReturn(java.util.EnumSet.of(com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.CHAT));
+
+        UserProfileResponse response = userService.getMyProfile(userId.toString());
+
+        assertThat(response.getFeatures()).containsExactly("CHAT", "MAP");
     }
 
     private User refillUser(UUID userId, int token) {

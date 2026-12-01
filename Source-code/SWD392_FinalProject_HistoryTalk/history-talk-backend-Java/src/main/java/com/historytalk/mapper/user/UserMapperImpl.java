@@ -6,12 +6,14 @@ import com.historytalk.entity.user.User;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Component
 public class UserMapperImpl implements UserMapper {
 
     @Override
-    public UserProfileResponse toProfileResponse(User user, Tier activeTier, LocalDateTime subscriptionEndTime) {
+    public UserProfileResponse toProfileResponse(User user, Tier activeTier, LocalDateTime subscriptionEndTime,
+                                              List<String> features) {
         return UserProfileResponse.builder()
                 .uid(user.getUid() != null ? user.getUid().toString() : null)
                 .userName(user.getUserName())
@@ -37,6 +39,7 @@ public class UserMapperImpl implements UserMapper {
                 .schoolName(user.getSchool() != null ? user.getSchool().getName() : null)
                 .schoolCode(user.getSchool() != null ? user.getSchool().getSchoolCode() : null)
                 .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
+                .features(features != null ? features : List.of())
                 .build();
     }
 }
