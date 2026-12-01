@@ -308,6 +308,10 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
+        if (assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập đã bị hủy, không thể chỉnh sửa hoặc mở lại");
+        }
+
         if (request.getTitle() != null && !request.getTitle().trim().isEmpty()) {
             assignment.setTitle(request.getTitle().trim());
         }
