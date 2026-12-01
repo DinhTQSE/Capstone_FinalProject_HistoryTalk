@@ -82,6 +82,20 @@ UPDATE historical_schema.tier t
        ) r
  WHERE t.tier_id = r.tier_id;
 
+-- 5b. A canonical tier stays active while any live row of its group was active (a disabled plan must not hide the tier).
+--     Runs before the retire step below, which flips the non-canonical rows to inactive.
+UPDATE historical_schema.tier t
+   SET is_active = TRUE
+ WHERE t.deleted_at IS NULL
+   AND EXISTS (
+        SELECT 1
+          FROM tier_canon tc
+          JOIN historical_schema.tier o ON o.tier_id = tc.old_tier_id
+         WHERE tc.canon_tier_id = t.tier_id
+           AND o.deleted_at IS NULL
+           AND o.is_active
+       );
+
 UPDATE historical_schema.tier t
    SET code = NULL,
        level = 0,
