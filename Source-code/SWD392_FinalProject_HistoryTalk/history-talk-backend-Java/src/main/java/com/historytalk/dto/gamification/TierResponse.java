@@ -2,6 +2,7 @@ package com.historytalk.dto.gamification;
 
 import lombok.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -10,10 +11,11 @@ import java.util.UUID;
 @AllArgsConstructor
 @Builder
 public class TierResponse {
-    private UUID id;
+    private UUID tierId;
+    private String code;
     private String title;
-    private Double amount;
-    private Integer noMonth;
-    private Integer limitedToken;
+    private Integer level;
+    private Integer dailyToken;
     private Boolean isActive;
+    private List<TierPlanResponse> plans;
 }

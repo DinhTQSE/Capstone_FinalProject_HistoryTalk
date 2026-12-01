@@ -4,6 +4,7 @@ import com.historytalk.entity.enums.PaymentFulfillmentStatus;
 import com.historytalk.entity.enums.PaymentOrderStatus;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.entity.enums.PaymentOrderType;
@@ -100,21 +101,22 @@ public class PaymentFulfillmentService {
             }
 
             // Only one paid subscription may be active: the new one replaces any active paid plan (mid-period upgrade).
-            // Free-tier rows (amount = 0) stay active.
+            // Free-tier rows (level = 0) stay active.
             deactivateActivePaidSubscriptions(user, now);
 
             UserTier newSub = UserTier.builder()
                     .user(user)
                     .tier(newTier)
+                    .plan(order.getPlan())
                     .paymentOrder(order)
                     .startTime(now)
-                    .endTime(now.plusMonths(resolveMonths(newTier)))
+                    .endTime(now.plusMonths(resolveMonths(order.getPlan())))
                     .isActive(true)
                     .build();
             userTierRepository.save(newSub);
 
             int currentToken = user.getToken() == null ? 0 : user.getToken();
-            user.setToken(currentToken + resolveLimitedToken(newTier));
+            user.setToken(currentToken + resolveDailyToken(newTier));
             user.setLastTokenResetAt(now);
             userRepository.save(user);
 
@@ -131,7 +133,7 @@ public class PaymentFulfillmentService {
 
     private void deactivateActivePaidSubscriptions(User user, LocalDateTime now) {
         List<UserTier> activePaid = userTierRepository.findAllActiveByUid(user.getUid(), now).stream()
-                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
                 .toList();
         if (activePaid.isEmpty()) {
             return;
@@ -173,12 +175,12 @@ public class PaymentFulfillmentService {
                 && order.getFulfilledAt() != null;
     }
 
-    private int resolveMonths(Tier tier) {
-        return tier.getNoMonth() == null || tier.getNoMonth() <= 0 ? 1 : tier.getNoMonth();
+    private int resolveMonths(TierPlan plan) {
+        return plan == null || plan.getDurationMonths() == null || plan.getDurationMonths() <= 0 ? 1 : plan.getDurationMonths();
     }
 
-    private int resolveLimitedToken(Tier tier) {
-        return tier.getLimitedToken() == null ? 0 : tier.getLimitedToken();
+    private int resolveDailyToken(Tier tier) {
+        return tier.getDailyToken() == null ? 0 : tier.getDailyToken();
     }
 
     private int nullSafe(Integer value) {

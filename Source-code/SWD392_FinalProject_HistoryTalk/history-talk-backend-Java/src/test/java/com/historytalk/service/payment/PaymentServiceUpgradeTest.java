@@ -6,12 +6,13 @@ import com.historytalk.dto.payment.UpgradeQuoteResponse;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.PaymentOrderRepository;
-import com.historytalk.repository.payment.TierRepository;
+import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.UserTierRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,7 +53,7 @@ class PaymentServiceUpgradeTest {
     @Mock
     private UserRepository userRepository;
     @Mock
-    private TierRepository tierRepository;
+    private TierPlanRepository tierPlanRepository;
     @Mock
     private PaymentOrderRepository paymentOrderRepository;
     @Mock
@@ -65,19 +66,19 @@ class PaymentServiceUpgradeTest {
 
     private final UUID uid = UUID.randomUUID();
     private User user;
-    private Tier plusTier;
-    private Tier proTier;
+    private TierPlan plusPlan;
+    private TierPlan proPlan;
 
     @BeforeEach
     void setUp() {
         user = User.builder().uid(uid).userName("customer").email("c@example.com").role(UserRole.CUSTOMER).build();
-        plusTier = tier("plus", 49_000, 1);
-        proTier = tier("pro", 99_000, 1);
+        plusPlan = plan("plus", 1, 49_000, 1);
+        proPlan = plan("pro", 2, 99_000, 1);
         when(payOSConfig.getReturnUrl()).thenReturn("http://localhost/return");
         when(payOSConfig.getCancelUrl()).thenReturn("http://localhost/cancel");
         when(userRepository.findById(uid)).thenReturn(Optional.of(user));
-        when(tierRepository.findById(plusTier.getTierId())).thenReturn(Optional.of(plusTier));
-        when(tierRepository.findById(proTier.getTierId())).thenReturn(Optional.of(proTier));
+        when(tierPlanRepository.findById(plusPlan.getPlanId())).thenReturn(Optional.of(plusPlan));
+        when(tierPlanRepository.findById(proPlan.getPlanId())).thenReturn(Optional.of(proPlan));
         when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(inv -> {
             PaymentOrder o = inv.getArgument(0);
             if (o.getOrderId() == null) {
@@ -89,10 +90,10 @@ class PaymentServiceUpgradeTest {
 
     @Test
     void checkoutForHigherTierCreatesDiscountedOrderLinkedToReplacedSubscription() throws Exception {
-        UserTier plusSub = activeHalfway(plusTier, 49_000);
+        UserTier plusSub = activeHalfway(plusPlan, 49_000);
         when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(plusSub));
 
-        CreatePaymentResponse res = service.createPayOSCheckout(uid, proTier.getTierId().toString());
+        CreatePaymentResponse res = service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
 
         ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
         verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
@@ -108,21 +109,21 @@ class PaymentServiceUpgradeTest {
 
     @Test
     void checkoutForLowerTierIsRejectedAndCreatesNoOrder() {
-        UserTier proSub = activeHalfway(proTier, 99_000);
+        UserTier proSub = activeHalfway(proPlan, 99_000);
         when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(proSub));
 
-        assertThatThrownBy(() -> service.createPayOSCheckout(uid, plusTier.getTierId().toString()))
+        assertThatThrownBy(() -> service.createPayOSCheckout(uid, plusPlan.getPlanId().toString()))
                 .isInstanceOf(InvalidRequestException.class);
         verify(paymentOrderRepository, never()).save(any());
     }
 
     @Test
     void checkoutWithoutPaidSubscriptionChargesFullPrice() throws Exception {
-        UserTier freeSub = activeHalfway(tier("free", 0, 1), 0);
+        UserTier freeSub = activeHalfway(plan("free", 0, 0, 1), 0);
         freeSub.setPaymentOrder(null);
         when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(freeSub));
 
-        CreatePaymentResponse res = service.createPayOSCheckout(uid, proTier.getTierId().toString());
+        CreatePaymentResponse res = service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
 
         ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
         verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
@@ -133,10 +134,10 @@ class PaymentServiceUpgradeTest {
 
     @Test
     void upgradeQuoteReturnsSameNumbersWithoutSavingAnything() {
-        UserTier plusSub = activeHalfway(plusTier, 49_000);
+        UserTier plusSub = activeHalfway(plusPlan, 49_000);
         when(userTierRepository.findCurrentActiveByUid(eq(uid), any())).thenReturn(Optional.of(plusSub));
 
-        UpgradeQuoteResponse q = service.getUpgradeQuote(uid, proTier.getTierId().toString());
+        UpgradeQuoteResponse q = service.getUpgradeQuote(uid, proPlan.getPlanId().toString());
 
         assertThat(q.getUpgrade()).isTrue();
         assertThat(q.getCreditAmount()).isCloseTo(24_500, within(1));
@@ -147,24 +148,31 @@ class PaymentServiceUpgradeTest {
         verify(paymentOrderRepository, never()).save(any());
     }
 
-    private static Tier tier(String title, int amount, int noMonth) {
-        return Tier.builder()
+    private static TierPlan plan(String title, int level, int price, int months) {
+        Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title(title)
-                .amount(amount)
-                .noMonth(noMonth)
-                .limitedToken(1_000)
+                .level(level)
+                .dailyToken(1_000)
+                .isActive(true)
+                .build();
+        return TierPlan.builder()
+                .planId(UUID.randomUUID())
+                .tier(tier)
+                .price(price)
+                .durationMonths(months)
                 .isActive(true)
                 .build();
     }
 
     /** Active subscription bought for {@code paid} VND, exactly half-way through a 30-day period. */
-    private UserTier activeHalfway(Tier tier, int paid) {
+    private UserTier activeHalfway(TierPlan plan, int paid) {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         return UserTier.builder()
                 .id(UUID.randomUUID())
                 .user(user)
-                .tier(tier)
+                .tier(plan.getTier())
+                .plan(plan)
                 .paymentOrder(PaymentOrder.builder().orderId(UUID.randomUUID()).amount(paid).build())
                 .startTime(now.minusDays(15))
                 .endTime(now.plusDays(15))

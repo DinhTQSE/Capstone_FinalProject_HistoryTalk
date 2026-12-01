@@ -29,21 +29,20 @@ public class Tier {
     @Column(name = "tier_id", columnDefinition = "uuid", updatable = false, nullable = false)
     private UUID tierId;
 
-    /** e.g. "free", "plus", "pro" */
+    /** Stable identifier, e.g. "FREE", "PLUS", "PRO" */
+    @Column(name = "code", length = 30)
+    private String code;
+
     @Column(name = "title", length = 50, nullable = false)
     private String title;
 
-    /** Price in smallest currency unit (e.g. VND) */
-    @Column(name = "amount", nullable = false)
-    private Integer amount;
+    /** Ranking; 0 = free, higher = better. A tier is paid exactly when level > 0. */
+    @Column(name = "level", nullable = false)
+    private Integer level;
 
-    /** Subscription duration in months */
-    @Column(name = "no_month", nullable = false)
-    private Integer noMonth;
-
-    /** Monthly token allowance */
-    @Column(name = "limited_token", nullable = false)
-    private Integer limitedToken;
+    /** Daily token allowance */
+    @Column(name = "daily_token", nullable = false)
+    private Integer dailyToken;
 
     @Builder.Default
     @Column(name = "is_active", nullable = false)
@@ -67,4 +66,12 @@ public class Tier {
     @Builder.Default
     @OneToMany(mappedBy = "tier", fetch = FetchType.LAZY)
     private List<PaymentOrder> paymentOrders = new ArrayList<>();
+
+    @Builder.Default
+    @OneToMany(mappedBy = "tier", fetch = FetchType.LAZY)
+    private List<TierPlan> plans = new ArrayList<>();
+
+    public boolean isPaid() {
+        return level != null && level > 0;
+    }
 }

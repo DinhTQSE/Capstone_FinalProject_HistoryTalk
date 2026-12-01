@@ -77,9 +77,8 @@ class PaymentWebhookReplayTest {
         Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title("plus")
-                .amount(AMOUNT)
-                .noMonth(1)
-                .limitedToken(TIER_TOKENS)
+                .level(1)
+                .dailyToken(TIER_TOKENS)
                 .build();
         order = PaymentOrder.builder()
                 .orderId(UUID.randomUUID())

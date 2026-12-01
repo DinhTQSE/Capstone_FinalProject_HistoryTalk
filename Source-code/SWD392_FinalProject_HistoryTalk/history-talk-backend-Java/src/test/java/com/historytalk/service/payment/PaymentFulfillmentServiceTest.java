@@ -5,6 +5,7 @@ import com.historytalk.entity.enums.PaymentOrderStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.entity.enums.PaymentOrderType;
@@ -67,9 +68,8 @@ class PaymentFulfillmentServiceTest {
         Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title("plus")
-                .amount(49_000)
-                .noMonth(1)
-                .limitedToken(100)
+                .level(1)
+                .dailyToken(100)
                 .build();
         PaymentOrder order = PaymentOrder.builder()
                 .orderId(orderId)
@@ -136,9 +136,8 @@ class PaymentFulfillmentServiceTest {
         Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title("plus")
-                .amount(49_000)
-                .noMonth(1)
-                .limitedToken(5000)
+                .level(1)
+                .dailyToken(5000)
                 .build();
         PaymentOrder order = PaymentOrder.builder()
                 .orderId(orderId)
@@ -171,9 +170,8 @@ class PaymentFulfillmentServiceTest {
         Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title("plus")
-                .amount(49_000)
-                .noMonth(1)
-                .limitedToken(5000)
+                .level(1)
+                .dailyToken(5000)
                 .build();
         PaymentOrder order = PaymentOrder.builder()
                 .orderId(orderId)
@@ -246,7 +244,7 @@ class PaymentFulfillmentServiceTest {
         UserTier plusSub = activeSub(user, tierOf("plus", 49_000, 1, 5_000), start);
         UserTier proMonthSub = activeSub(user, tierOf("pro", 99_000, 1, 10_000), start);
         Tier proYear = tierOf("pro", 999_000, 12, 10_000);
-        PaymentOrder order = upgradeOrder(user, proYear, plusSub, 444555666L);
+        PaymentOrder order = upgradeOrder(user, proYear, planOf(proYear, 999_000, 12), plusSub, 444555666L);
 
         stubFulfillment(order);
         when(userTierRepository.findAllActiveByUid(eq(userId), any()))
@@ -277,7 +275,8 @@ class PaymentFulfillmentServiceTest {
         UserTier freeSub = activeSub(user, tierOf("free", 0, 1, 1_500), LocalDateTime.now(ZoneOffset.UTC).minusDays(10));
         UserTier expiredPlus = activeSub(user, tierOf("plus", 49_000, 1, 5_000), LocalDateTime.now(ZoneOffset.UTC).minusDays(31));
         expiredPlus.setIsActive(false);
-        PaymentOrder order = upgradeOrder(user, tierOf("pro", 99_000, 1, 10_000), expiredPlus, 444555667L);
+        Tier proMonth = tierOf("pro", 99_000, 1, 10_000);
+        PaymentOrder order = upgradeOrder(user, proMonth, planOf(proMonth, 99_000, 1), expiredPlus, 444555667L);
 
         stubFulfillment(order);
         when(userTierRepository.findAllActiveByUid(eq(userId), any())).thenReturn(List.of(freeSub));
@@ -296,23 +295,28 @@ class PaymentFulfillmentServiceTest {
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
-    private static Tier tierOf(String title, int amount, int noMonth, int limitedToken) {
-        return Tier.builder().tierId(UUID.randomUUID()).title(title).amount(amount)
-                .noMonth(noMonth).limitedToken(limitedToken).build();
+    private static Tier tierOf(String title, int amount, int noMonth, int dailyToken) {
+        return Tier.builder().tierId(UUID.randomUUID()).title(title).level(amount > 0 ? 1 : 0)
+                .dailyToken(dailyToken).build();
     }
 
     private static UserTier activeSub(User user, Tier tier, LocalDateTime start) {
         return UserTier.builder().id(UUID.randomUUID()).user(user).tier(tier)
-                .startTime(start).endTime(start.plusMonths(tier.getNoMonth())).isActive(true).build();
+                .startTime(start).endTime(start.plusMonths(1)).isActive(true).build();
     }
 
-    private static PaymentOrder upgradeOrder(User user, Tier tier, UserTier replaced, long orderCode) {
+    private static TierPlan planOf(Tier tier, int price, int months) {
+        return TierPlan.builder().planId(UUID.randomUUID()).tier(tier).price(price).durationMonths(months).build();
+    }
+
+    private static PaymentOrder upgradeOrder(User user, Tier tier, TierPlan plan, UserTier replaced, long orderCode) {
         return PaymentOrder.builder()
                 .orderId(UUID.randomUUID())
                 .orderCode(orderCode)
                 .user(user)
                 .tier(tier)
-                .amount(tier.getAmount() - 20_000)
+                .plan(plan)
+                .amount(plan.getPrice() - 20_000)
                 .upgradeCreditAmount(20_000)
                 .upgradeFromUserTier(replaced)
                 .status(PaymentOrderStatus.PAID)

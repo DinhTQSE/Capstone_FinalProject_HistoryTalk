@@ -13,12 +13,14 @@ import com.historytalk.dto.school.CreateSchoolTokenPurchaseRequest;
 import com.historytalk.dto.school.SchoolTokenPurchaseHistoryResponse;
 import com.historytalk.dto.school.SchoolTokenPurchaseResponse;
 import com.historytalk.entity.enums.PaymentOrderType;
+import com.historytalk.mapper.payment.TierMapper;
 import com.historytalk.entity.school.School;
 import com.historytalk.security.UserPrincipal;
 import com.historytalk.utils.SecurityUtils;
 import com.historytalk.entity.enums.PaymentOrderStatus;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.DataConflictException;
@@ -26,7 +28,7 @@ import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.PaymentOrderRepository;
-import com.historytalk.repository.payment.TierRepository;
+import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.UserTierRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -56,7 +58,7 @@ public class PaymentService {
     private final PayOSConfig payOSConfig;
 
     private final UserRepository userRepository;
-    private final TierRepository tierRepository;
+    private final TierPlanRepository tierPlanRepository;
     private final PaymentOrderRepository paymentOrderRepository;
     private final UserTierRepository userTierRepository;
     private final TierUpgradeCalculator tierUpgradeCalculator;
@@ -66,12 +68,13 @@ public class PaymentService {
         User user = userRepository.findById(uid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + uid));
 
-        Tier tier = loadPurchasableTier(tierId);
+        TierPlan plan = loadPurchasablePlan(tierId);
+        Tier tier = plan.getTier();
 
         // Mid-period upgrade: the unused part of the active paid plan is deducted from the price.
         // Downgrades and same-plan purchases are rejected by the calculator.
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        UpgradeQuote quote = resolveQuote(uid, tier, now);
+        UpgradeQuote quote = resolveQuote(uid, plan, now);
 
         // One open tier checkout per user, so two orders can never spend the same upgrade credit
         closeOpenTierOrders(uid, now);
@@ -89,6 +92,7 @@ public class PaymentService {
         PaymentOrder order = PaymentOrder.builder()
                 .user(user)
                 .tier(tier)
+                .plan(plan)
                 .orderCode(orderCode)
                 .amount(quote.amountToPay())
                 .upgradeFromUserTier(quote.replacedSubscription())
@@ -197,18 +201,19 @@ public class PaymentService {
      */
     @Transactional(readOnly = true)
     public UpgradeQuoteResponse getUpgradeQuote(UUID uid, String tierId) {
-        Tier tier = loadPurchasableTier(tierId);
-        UpgradeQuote quote = resolveQuote(uid, tier, LocalDateTime.now(ZoneOffset.UTC));
+        TierPlan plan = loadPurchasablePlan(tierId);
+        Tier tier = plan.getTier();
+        UpgradeQuote quote = resolveQuote(uid, plan, LocalDateTime.now(ZoneOffset.UTC));
         UserTier current = quote.replacedSubscription();
 
         return UpgradeQuoteResponse.builder()
-                .currentTierId(current != null ? current.getTier().getTierId().toString() : null)
+                .currentTierId(current != null ? currentPlanOrTierId(current) : null)
                 .currentTierTitle(current != null ? current.getTier().getTitle() : null)
-                .currentTierNoMonth(current != null ? current.getTier().getNoMonth() : null)
+                .currentTierNoMonth(current != null && current.getPlan() != null ? current.getPlan().getDurationMonths() : null)
                 .currentEndTime(current != null ? current.getEndTime().toString() : null)
-                .targetTierId(tier.getTierId().toString())
+                .targetTierId(plan.getPlanId().toString())
                 .targetTierTitle(tier.getTitle())
-                .targetTierNoMonth(tier.getNoMonth())
+                .targetTierNoMonth(plan.getDurationMonths())
                 .originalAmount(quote.originalAmount())
                 .creditAmount(quote.creditAmount())
                 .amountToPay(quote.amountToPay())
@@ -216,24 +221,32 @@ public class PaymentService {
                 .build();
     }
 
-    private Tier loadPurchasableTier(String tierId) {
-        Tier tier = tierRepository.findById(UUID.fromString(tierId))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gói hội viên: " + tierId));
+    private static String currentPlanOrTierId(UserTier current) {
+        return current.getPlan() != null
+                ? current.getPlan().getPlanId().toString()
+                : current.getTier().getTierId().toString();
+    }
 
-        if (!Boolean.TRUE.equals(tier.getIsActive()) || tier.getDeletedAt() != null) {
+    private TierPlan loadPurchasablePlan(String planId) {
+        TierPlan plan = tierPlanRepository.findById(UUID.fromString(planId))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gói hội viên: " + planId));
+        Tier tier = plan.getTier();
+
+        if (!Boolean.TRUE.equals(plan.getIsActive()) || plan.getDeletedAt() != null
+                || tier == null || !Boolean.TRUE.equals(tier.getIsActive()) || tier.getDeletedAt() != null) {
             throw new InvalidRequestException("Gói hội viên đã ngừng hoạt động hoặc đã bị xóa");
         }
 
-        if (tier.getAmount() == null || tier.getAmount() <= 0) {
+        if (!tier.isPaid()) {
             throw new InvalidRequestException("Gói miễn phí không cần thanh toán");
         }
-        return tier;
+        return plan;
     }
 
-    /** Only an active paid plan (amount > 0) is upgraded; a free plan means a plain full-price purchase. */
-    private UpgradeQuote resolveQuote(UUID uid, Tier target, LocalDateTime now) {
+    /** Only an active paid plan (level > 0) is upgraded; a free plan means a plain full-price purchase. */
+    private UpgradeQuote resolveQuote(UUID uid, TierPlan target, LocalDateTime now) {
         UserTier currentPaid = userTierRepository.findCurrentActiveByUid(uid, now)
-                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
                 .orElse(null);
         return tierUpgradeCalculator.quote(currentPaid, target, now);
     }
@@ -301,15 +314,8 @@ public class PaymentService {
 
     @Transactional(readOnly = true)
     public List<TierResponse> listActiveTiers() {
-        return tierRepository.findByIsActiveTrueAndDeletedAtIsNull().stream()
-                .map(t -> TierResponse.builder()
-                        .tierId(t.getTierId().toString())
-                        .title(t.getTitle())
-                        .amount(t.getAmount())
-                        .noMonth(t.getNoMonth())
-                        .limitedToken(t.getLimitedToken())
-                        .isActive(t.getIsActive())
-                        .build())
+        return tierPlanRepository.findPurchasable().stream()
+                .map(TierMapper::toTierResponse)
                 .toList();
     }
 

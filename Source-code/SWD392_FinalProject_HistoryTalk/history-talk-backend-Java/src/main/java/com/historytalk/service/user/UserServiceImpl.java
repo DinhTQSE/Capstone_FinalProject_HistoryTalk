@@ -69,7 +69,7 @@ public class UserServiceImpl implements UserService {
         Tier activeTier = activeSubOpt.map(UserTier::getTier).orElse(null);
         // The free plan never expires, so it has no end time to show
         LocalDateTime subEndTime = activeSubOpt
-                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
                 .map(UserTier::getEndTime).orElse(null);
 
         // School teachers/students run on the school's daily allowance; tier top-ups would also mark the day as
@@ -88,8 +88,8 @@ public class UserServiceImpl implements UserService {
             int totalTokensToAdd = 0;
             
             for (UserTier ut : allActiveTiers) {
-                if (ut.getTier() != null && ut.getTier().getLimitedToken() != null) {
-                    totalTokensToAdd += ut.getTier().getLimitedToken();
+                if (ut.getTier() != null && ut.getTier().getDailyToken() != null) {
+                    totalTokensToAdd += ut.getTier().getDailyToken();
                 }
             }
 

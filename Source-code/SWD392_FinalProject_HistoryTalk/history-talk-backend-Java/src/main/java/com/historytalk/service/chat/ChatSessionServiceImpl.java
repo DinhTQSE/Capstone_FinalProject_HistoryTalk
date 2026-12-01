@@ -365,7 +365,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         if (user != null && user.getRole() == UserRole.CUSTOMER && userTierRepository != null) {
             boolean hasPaidTier = userTierRepository
                     .findCurrentActiveByUid(user.getUid(), LocalDateTime.now(ZoneOffset.UTC))
-                    .map(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                    .map(ut -> ut.getTier() != null && ut.getTier().isPaid())
                     .orElse(false);
             if (!hasPaidTier) {
                 return Math.min(requested, FREE_B2C_EXAM_QUESTION_LIMIT);

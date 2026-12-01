@@ -25,13 +25,14 @@ import com.historytalk.entity.enums.PaymentOrderStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.PaymentOrderRepository;
-import com.historytalk.repository.payment.TierRepository;
+import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.UserTierRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -78,7 +79,7 @@ class PaymentServiceTest {
     private UserRepository userRepository;
 
     @Mock
-    private TierRepository tierRepository;
+    private TierPlanRepository tierPlanRepository;
 
     @Mock
     private PaymentOrderRepository paymentOrderRepository;
@@ -96,6 +97,7 @@ class PaymentServiceTest {
     private UUID tierId;
     private User customer;
     private Tier plusTier;
+    private TierPlan plusPlan;
 
     @BeforeEach
     void setUp() {
@@ -111,11 +113,18 @@ class PaymentServiceTest {
                 .build();
 
         plusTier = Tier.builder()
-                .tierId(tierId)
+                .tierId(UUID.randomUUID())
+                .code("PLUS")
                 .title("Plus Monthly")
-                .amount(49_000)
-                .noMonth(1)
-                .limitedToken(50_000)
+                .level(1)
+                .dailyToken(50_000)
+                .isActive(true)
+                .build();
+        plusPlan = TierPlan.builder()
+                .planId(tierId)
+                .tier(plusTier)
+                .durationMonths(1)
+                .price(49_000)
                 .isActive(true)
                 .build();
     }
@@ -129,7 +138,7 @@ class PaymentServiceTest {
         when(linkResponse.getQrCode()).thenReturn("00020101021238570010A00000072701270006970422");
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
         when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
                 .thenReturn(Optional.empty());
         when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
@@ -159,11 +168,12 @@ class PaymentServiceTest {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
                 .tier(plusTier)
+                .plan(plusPlan)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
                 .build();
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
         when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
                 .thenReturn(Optional.of(activePaid));
 
@@ -177,9 +187,9 @@ class PaymentServiceTest {
     @Test
     @DisplayName("WF-05: Free tier (amount <= 0) is rejected for PayOS checkout")
     void createPayOSCheckout_FreeTier_ThrowsInvalidRequestException() {
-        plusTier.setAmount(0);
+        plusTier.setLevel(0);
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class)
@@ -197,7 +207,7 @@ class PaymentServiceTest {
         lenient().when(linkResponse.getPaymentLinkId()).thenReturn("plink_new");
         lenient().when(linkResponse.getCheckoutUrl()).thenReturn("https://pay.payos.vn/web/plink_new");
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
         when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
                 .thenReturn(Optional.empty());
         lenient().when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
@@ -321,10 +331,11 @@ class PaymentServiceTest {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
                 .tier(plusTier)
+                .plan(plusPlan)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
                 .build();
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
         when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
                 .thenReturn(Optional.of(activePaid));
 
@@ -390,7 +401,7 @@ class PaymentServiceTest {
     @Test
     @DisplayName("WF-05: listActiveTiers returns active non-deleted subscription tiers")
     void listActiveTiers_ReturnsActiveNonDeletedTiers() {
-        when(tierRepository.findByIsActiveTrueAndDeletedAtIsNull()).thenReturn(List.of(plusTier));
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(plusPlan));
 
         List<TierResponse> tiers = paymentService.listActiveTiers();
 

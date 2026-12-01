@@ -2,6 +2,7 @@ package com.historytalk.service.payment;
 
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.exception.InvalidRequestException;
 import org.junit.jupiter.api.Test;
@@ -17,18 +18,18 @@ class TierUpgradeCalculatorTest {
     private final TierUpgradeCalculator calc = new TierUpgradeCalculator();
 
     @Test
-    void rankFollowsTitleIgnoringCase() {
-        assertThat(calc.rank(tier("FREE", 0, 1))).isEqualTo(0);
-        assertThat(calc.rank(tier("Plus", 49_000, 1))).isEqualTo(1);
-        assertThat(calc.rank(tier("pro", 99_000, 12))).isEqualTo(2);
-        assertThat(calc.rank(tier("vip", 10_000, 1))).isEqualTo(-1);
+    void rankFollowsTierLevel() {
+        assertThat(calc.rank(tier("FREE", 0))).isEqualTo(0);
+        assertThat(calc.rank(tier("Plus", 1))).isEqualTo(1);
+        assertThat(calc.rank(tier("pro", 2))).isEqualTo(2);
+        assertThat(calc.rank(null)).isEqualTo(-1);
     }
 
     @Test
     void plusMonthlyToProMonthlyHalfwayCredits24500() {
-        UserTier sub = sub(tier("plus", 49_000, 1), order(49_000, null),
+        UserTier sub = sub(plan("plus", 1, 49_000, 1), order(49_000, null),
                 at(2026, 11, 1), at(2026, 12, 1));
-        UpgradeQuote q = calc.quote(sub, tier("pro", 99_000, 1), at(2026, 11, 16));
+        UpgradeQuote q = calc.quote(sub, plan("pro", 2, 99_000, 1), at(2026, 11, 16));
         assertThat(q.originalAmount()).isEqualTo(99_000);
         assertThat(q.creditAmount()).isEqualTo(24_500);
         assertThat(q.amountToPay()).isEqualTo(74_500);
@@ -37,60 +38,55 @@ class TierUpgradeCalculatorTest {
 
     @Test
     void plusYearlyToProYearlyCredits250183() {
-        UserTier sub = sub(tier("plus", 499_000, 12), order(499_000, null),
+        UserTier sub = sub(plan("plus", 1, 499_000, 12), order(499_000, null),
                 at(2026, 1, 1), at(2027, 1, 1));
-        UpgradeQuote q = calc.quote(sub, tier("pro", 999_000, 12), at(2026, 7, 2));
+        UpgradeQuote q = calc.quote(sub, plan("pro", 2, 999_000, 12), at(2026, 7, 2));
         assertThat(q.creditAmount()).isEqualTo(250_183);
         assertThat(q.amountToPay()).isEqualTo(748_817);
     }
 
     @Test
     void plusYearlyToProMonthlyRejectedWhenCreditCoversPrice() {
-        UserTier sub = sub(tier("plus", 499_000, 12), order(499_000, null),
+        UserTier sub = sub(plan("plus", 1, 499_000, 12), order(499_000, null),
                 at(2026, 1, 1), at(2027, 1, 1));
-        assertThatThrownBy(() -> calc.quote(sub, tier("pro", 99_000, 1), at(2026, 7, 2)))
+        assertThatThrownBy(() -> calc.quote(sub, plan("pro", 2, 99_000, 1), at(2026, 7, 2)))
                 .isInstanceOf(InvalidRequestException.class);
     }
 
     @Test
     void previouslyUpgradedSubscriptionValuedAtPaidPlusCredit() {
-        UserTier sub = sub(tier("pro", 99_000, 1), order(74_500, 24_500),
+        UserTier sub = sub(plan("pro", 2, 99_000, 1), order(74_500, 24_500),
                 at(2026, 11, 16), at(2026, 12, 16));
         assertThat(calc.subscriptionValue(sub)).isEqualTo(99_000);
-        UpgradeQuote q = calc.quote(sub, tier("pro", 999_000, 12), at(2026, 12, 1));
+        UpgradeQuote q = calc.quote(sub, plan("pro", 2, 999_000, 12), at(2026, 12, 1));
         assertThat(q.creditAmount()).isEqualTo(49_500);
         assertThat(q.amountToPay()).isEqualTo(949_500);
     }
 
     @Test
     void sameRankLongerDurationIsUpgrade() {
-        assertThat(calc.isUpgrade(tier("plus", 49_000, 1), tier("plus", 499_000, 12))).isTrue();
+        UserTier plusMonthly = sub(plan("plus", 1, 49_000, 1), null, at(2026, 11, 1), at(2026, 12, 1));
+        assertThat(calc.isUpgrade(plusMonthly, plan("plus", 1, 499_000, 12))).isTrue();
     }
 
     @Test
     void downgradeAndSamePlanRejected() {
-        UserTier pro = sub(tier("pro", 99_000, 1), order(99_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        assertThatThrownBy(() -> calc.quote(pro, tier("plus", 49_000, 1), at(2026, 11, 16)))
+        UserTier pro = sub(plan("pro", 2, 99_000, 1), order(99_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        assertThatThrownBy(() -> calc.quote(pro, plan("plus", 1, 49_000, 1), at(2026, 11, 16)))
                 .isInstanceOf(InvalidRequestException.class);
-        assertThatThrownBy(() -> calc.quote(pro, tier("pro", 99_000, 1), at(2026, 11, 16)))
+        assertThatThrownBy(() -> calc.quote(pro, plan("pro", 2, 99_000, 1), at(2026, 11, 16)))
                 .isInstanceOf(InvalidRequestException.class);
         // Pro monthly -> Plus yearly: longer but lower level -> rejected
-        assertThatThrownBy(() -> calc.quote(pro, tier("plus", 499_000, 12), at(2026, 11, 16)))
+        assertThatThrownBy(() -> calc.quote(pro, plan("plus", 1, 499_000, 12), at(2026, 11, 16)))
                 .isInstanceOf(InvalidRequestException.class);
         // Plus yearly -> Plus monthly: same level but shorter -> not an upgrade
-        assertThat(calc.isUpgrade(tier("plus", 499_000, 12), tier("plus", 49_000, 1))).isFalse();
-    }
-
-    @Test
-    void quoteRejectsUnknownTierTitle() {
-        UserTier plus = sub(tier("plus", 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        assertThatThrownBy(() -> calc.quote(plus, tier("vip", 200_000, 1), at(2026, 11, 16)))
-                .isInstanceOf(InvalidRequestException.class);
+        UserTier plusYearly = sub(plan("plus", 1, 499_000, 12), null, at(2026, 1, 1), at(2027, 1, 1));
+        assertThat(calc.isUpgrade(plusYearly, plan("plus", 1, 49_000, 1))).isFalse();
     }
 
     @Test
     void noCurrentPaidSubscriptionMeansFullPrice() {
-        UpgradeQuote q = calc.quote(null, tier("pro", 99_000, 1), at(2026, 11, 16));
+        UpgradeQuote q = calc.quote(null, plan("pro", 2, 99_000, 1), at(2026, 11, 16));
         assertThat(q.creditAmount()).isZero();
         assertThat(q.amountToPay()).isEqualTo(99_000);
         assertThat(q.replacedSubscription()).isNull();
@@ -98,15 +94,15 @@ class TierUpgradeCalculatorTest {
 
     @Test
     void creditIsZeroAfterEndTimeAndWhenPeriodIsEmpty() {
-        UserTier ended = sub(tier("plus", 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        UserTier ended = sub(plan("plus", 1, 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
         assertThat(calc.credit(ended, at(2026, 12, 5))).isZero();
-        UserTier empty = sub(tier("plus", 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 11, 1));
+        UserTier empty = sub(plan("plus", 1, 49_000, 1), order(49_000, null), at(2026, 11, 1), at(2026, 11, 1));
         assertThat(calc.credit(empty, at(2026, 11, 1))).isZero();
     }
 
     @Test
-    void subscriptionWithoutOrderFallsBackToTierAmount() {
-        UserTier sub = sub(tier("plus", 49_000, 1), null, at(2026, 11, 1), at(2026, 12, 1));
+    void subscriptionWithoutOrderFallsBackToPlanPrice() {
+        UserTier sub = sub(plan("plus", 1, 49_000, 1), null, at(2026, 11, 1), at(2026, 12, 1));
         assertThat(calc.subscriptionValue(sub)).isEqualTo(49_000);
     }
 
@@ -114,13 +110,22 @@ class TierUpgradeCalculatorTest {
         return LocalDateTime.of(y, m, d, 0, 0);
     }
 
-    private static Tier tier(String title, int amount, int noMonth) {
+    private static Tier tier(String title, int level) {
         return Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title(title)
-                .amount(amount)
-                .noMonth(noMonth)
-                .limitedToken(1_000)
+                .level(level)
+                .dailyToken(1_000)
+                .isActive(true)
+                .build();
+    }
+
+    private static TierPlan plan(String title, int level, int price, int months) {
+        return TierPlan.builder()
+                .planId(UUID.randomUUID())
+                .tier(tier(title, level))
+                .price(price)
+                .durationMonths(months)
                 .isActive(true)
                 .build();
     }
@@ -133,10 +138,11 @@ class TierUpgradeCalculatorTest {
                 .build();
     }
 
-    private static UserTier sub(Tier tier, PaymentOrder order, LocalDateTime start, LocalDateTime end) {
+    private static UserTier sub(TierPlan plan, PaymentOrder order, LocalDateTime start, LocalDateTime end) {
         return UserTier.builder()
                 .id(UUID.randomUUID())
-                .tier(tier)
+                .tier(plan.getTier())
+                .plan(plan)
                 .paymentOrder(order)
                 .startTime(start)
                 .endTime(end)

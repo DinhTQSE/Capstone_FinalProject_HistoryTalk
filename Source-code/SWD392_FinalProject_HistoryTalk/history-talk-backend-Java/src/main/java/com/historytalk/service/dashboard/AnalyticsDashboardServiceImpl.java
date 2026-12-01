@@ -900,7 +900,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         String currentTier = activeTier.map(ut -> ut.getTier() != null ? ut.getTier().getTitle() : "FREE").orElse("FREE");
         // The free plan never expires, so it has no expiry date to show
         LocalDateTime tierExpiresAt = activeTier
-                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
                 .map(UserTier::getEndTime).orElse(null);
         int currentTokens = user.getToken() != null ? user.getToken() : 0;
 

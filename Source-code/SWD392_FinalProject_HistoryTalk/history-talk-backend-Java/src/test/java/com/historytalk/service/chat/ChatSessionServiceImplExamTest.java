@@ -161,7 +161,7 @@ class ChatSessionServiceImplExamTest {
                 .role(UserRole.CUSTOMER)
                 .token(5000)
                 .build();
-        Tier plusTier = Tier.builder().title("plus").amount(29500).limitedToken(150000).noMonth(1).build();
+        Tier plusTier = Tier.builder().title("plus").level(1).dailyToken(150000).build();
         UserTier activeSub = UserTier.builder().user(plusCustomer).tier(plusTier).isActive(true).build();
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(plusCustomer));

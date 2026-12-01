@@ -72,7 +72,7 @@ class GoogleOAuthServiceImplTest {
 
         when(userRepository.findByEmailIgnoreCase("new.user@gmail.com")).thenReturn(Optional.empty());
         when(userRepository.existsByUserNameIgnoreCase("new.user")).thenReturn(false);
-        when(tierRepository.findByTitleIgnoreCaseAndIsActiveTrueAndDeletedAtIsNull("free")).thenReturn(Optional.of(Tier.builder().limitedToken(10).noMonth(0).build()));
+        when(tierRepository.findByCodeAndIsActiveTrueAndDeletedAtIsNull("FREE")).thenReturn(Optional.of(Tier.builder().dailyToken(10).level(0).build()));
         when(passwordEncoder.encode(any(String.class))).thenReturn("encoded-placeholder");
         when(userRepository.save(any(User.class))).thenReturn(saved);
         when(jwtService.generateAccessToken(eq("new.user@gmail.com"), anyMap())).thenReturn("access-token");
@@ -127,7 +127,7 @@ class GoogleOAuthServiceImplTest {
 
         when(userRepository.findByEmailIgnoreCase("new.user@gmail.com")).thenReturn(Optional.empty());
         when(userRepository.existsByUserNameIgnoreCase("new.user")).thenReturn(false);
-        when(tierRepository.findByTitleIgnoreCaseAndIsActiveTrueAndDeletedAtIsNull("free")).thenReturn(Optional.of(Tier.builder().limitedToken(10).noMonth(0).build()));
+        when(tierRepository.findByCodeAndIsActiveTrueAndDeletedAtIsNull("FREE")).thenReturn(Optional.of(Tier.builder().dailyToken(10).level(0).build()));
         when(passwordEncoder.encode(any(String.class))).thenReturn("encoded-placeholder");
         when(userRepository.save(any(User.class))).thenReturn(saved);
         doThrow(new RuntimeException("smtp down"))

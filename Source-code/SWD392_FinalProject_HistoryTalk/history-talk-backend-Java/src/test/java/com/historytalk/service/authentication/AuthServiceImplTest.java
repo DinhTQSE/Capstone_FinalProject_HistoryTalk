@@ -263,7 +263,7 @@ class AuthServiceImplTest {
         RegisterRequest request = new RegisterRequest("newuser", "NewUser@Gmail.com", "secret123", "secret123");
         when(userRepository.findByEmailIgnoreCase("newuser@gmail.com")).thenReturn(Optional.empty());
         when(userRepository.existsByUserNameIgnoreCase("newuser")).thenReturn(false);
-        when(tierRepository.findByTitleIgnoreCaseAndIsActiveTrueAndDeletedAtIsNull("free")).thenReturn(Optional.empty());
+        when(tierRepository.findByCodeAndIsActiveTrueAndDeletedAtIsNull("FREE")).thenReturn(Optional.empty());
         when(passwordEncoder.encode("secret123")).thenReturn("encoded-secret");
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User u = invocation.getArgument(0);

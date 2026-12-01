@@ -20,7 +20,7 @@ class UserTierActiveQueryTest {
     void activeQueriesIgnoreEndTimeForFreeTier() {
         for (String name : List.of("findCurrentActiveByUid", "findAllActiveByUid", "findCurrentActiveByUidForUpdate")) {
             assertThat(queryOf(name)).as(name)
-                    .containsPattern("(?s)AND\\s+\\(ut\\.endTime > :now OR t\\.amount = 0\\)");
+                    .containsPattern("(?s)AND\\s+\\(ut\\.endTime > :now OR t\\.level = 0\\)");
         }
     }
 

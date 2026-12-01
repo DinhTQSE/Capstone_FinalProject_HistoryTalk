@@ -510,7 +510,7 @@ class AnalyticsDashboardServiceImplTest {
         UUID userUid = customerUser.getUid();
         when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
 
-        Tier tier = Tier.builder().title("PLUS").amount(49_000).build();
+        Tier tier = Tier.builder().title("PLUS").level(1).build();
         UserTier userTier = UserTier.builder()
                 .tier(tier)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusMonths(1))
@@ -567,7 +567,7 @@ class AnalyticsDashboardServiceImplTest {
     void getCustomerDashboard_freePlan_hasNoExpiry() {
         UUID userUid = customerUser.getUid();
         when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
-        Tier free = Tier.builder().title("free").amount(0).build();
+        Tier free = Tier.builder().title("free").level(0).build();
         UserTier freeRow = UserTier.builder()
                 .tier(free)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).minusMonths(2))

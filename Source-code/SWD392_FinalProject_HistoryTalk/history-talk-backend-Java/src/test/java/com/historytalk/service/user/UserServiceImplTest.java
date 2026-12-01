@@ -187,8 +187,8 @@ class UserServiceImplTest {
                 .token(13_000)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
                 .build();
-        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(99_000)
-                .noMonth(1).limitedToken(10_000).build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").level(2)
+                .dailyToken(10_000).build();
         UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(29))
                 .isActive(true).build();
@@ -214,8 +214,8 @@ class UserServiceImplTest {
                 .token(5)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
                 .build();
-        Tier free = Tier.builder().tierId(UUID.randomUUID()).title("free").amount(0)
-                .noMonth(1).limitedToken(20).build();
+        Tier free = Tier.builder().tierId(UUID.randomUUID()).title("free").level(0)
+                .dailyToken(20).build();
         // registered 3 months ago: the free row's endTime passed long ago
         UserTier freeSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(free)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(90))
@@ -244,8 +244,8 @@ class UserServiceImplTest {
                 .token(0)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC))
                 .build();
-        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(99_000)
-                .noMonth(1).limitedToken(10_000).build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").level(2)
+                .dailyToken(10_000).build();
         UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(endTime)
                 .isActive(true).build();
