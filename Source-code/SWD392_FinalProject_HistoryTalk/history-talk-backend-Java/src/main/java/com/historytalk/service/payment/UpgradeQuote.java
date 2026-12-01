@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * Price breakdown and timing for buying a tier plan.
  *
- * @param kind                  NEW, RENEWAL or UPGRADE
+ * @param kind                  NEW or UPGRADE
  * @param replacedSubscriptions the paid chain being replaced; empty unless the kind is UPGRADE
  * @param originalAmount        list price of the target plan (VND)
  * @param creditAmount          prorated value of the replaced subscriptions (VND); 0 unless UPGRADE

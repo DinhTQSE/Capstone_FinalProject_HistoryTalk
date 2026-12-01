@@ -21,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -103,13 +102,9 @@ public class PaymentFulfillmentService {
             }
             Tier newTier = plan.getTier();
 
-            // Renewal (same or lower level) queues after the last paid row; a higher level replaces the whole chain.
+            // Buying ahead is refused at quote time, so any paid chain still present is replaced by this purchase.
             List<UserTier> chain = userTierRepository.findPaidChainByUid(user.getUid(), now);
-            int chainLevel = chain.stream().mapToInt(ut -> ut.getTier().getLevel()).max().orElse(-1);
-            boolean replacing = chainLevel < newTier.getLevel();
-            LocalDateTime start = !chain.isEmpty() && !replacing
-                    ? chain.stream().map(UserTier::getEndTime).max(Comparator.naturalOrder()).orElse(now)
-                    : now;
+            LocalDateTime start = now;
 
             UserTier newSub = userTierRepository.save(UserTier.builder()
                     .user(user)
@@ -121,7 +116,7 @@ public class PaymentFulfillmentService {
                     .isActive(true)
                     .build());
 
-            if (replacing && !chain.isEmpty()) {
+            if (!chain.isEmpty()) {
                 for (UserTier old : chain) {
                     old.setIsActive(false);
                     old.setEndedAt(now);
@@ -133,12 +128,10 @@ public class PaymentFulfillmentService {
                         chain.size(), user.getUid(), order.getOrderCode());
             }
 
-            if (start.equals(now)) {
-                int currentToken = user.getToken() == null ? 0 : user.getToken();
-                user.setToken(currentToken + resolveDailyToken(newTier));
-                user.setLastTokenResetAt(now);
-                userRepository.save(user);
-            }
+            int currentToken = user.getToken() == null ? 0 : user.getToken();
+            user.setToken(currentToken + resolveDailyToken(newTier));
+            user.setLastTokenResetAt(now);
+            userRepository.save(user);
 
             markFulfilled(order, now);
             log.info("Payment order {} fulfilled: user={}, tier={}, start={}, tokens={}",

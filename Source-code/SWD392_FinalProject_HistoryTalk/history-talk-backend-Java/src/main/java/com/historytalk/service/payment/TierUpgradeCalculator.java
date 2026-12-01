@@ -1,5 +1,6 @@
 package com.historytalk.service.payment;
 
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
@@ -13,14 +14,16 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Classifies a tier purchase against the user's paid chain (running + queued rows) and prices it.
  * <p>
- * Same level extends the chain (renewal); a higher level replaces it, converting the unused part of
+ * Buying ahead is not allowed: while a paid chain runs, only a tier whose features strictly contain the
+ * current tier's features is accepted. It replaces the chain, converting the unused part of
  * every chain row into a credit: {@code credit = floor(value * remainingSeconds / totalSeconds)},
  * where value is what the row was worth when bought (amount paid + credit applied at that purchase).
- * A lower level is refused while the chain is still running.
+ * Anything else is refused until the chain has expired.
  */
 @Component
 public class TierUpgradeCalculator {
@@ -53,7 +56,7 @@ public class TierUpgradeCalculator {
      * Classifies and prices buying {@code target} on top of {@code paidChain}.
      *
      * @param paidChain paid rows running or queued, as returned by {@code findPaidChainByUid}
-     * @throws InvalidRequestException when the target is a lower level, or the credit already covers the price
+     * @throws InvalidRequestException when the target is not a strict feature superset, or the credit already covers the price
      */
     public UpgradeQuote quote(List<UserTier> paidChain, TierPlan target, LocalDateTime now) {
         int price = target.getPrice();
@@ -61,24 +64,20 @@ public class TierUpgradeCalculator {
             return new UpgradeQuote(PurchaseKind.NEW, List.of(), price, 0, price, now);
         }
 
-        int chainLevel = paidChain.stream().mapToInt(ut -> level(ut.getTier())).max().orElse(0);
-        int targetLevel = level(target.getTier());
-
-        if (targetLevel == chainLevel) {
-            LocalDateTime start = paidChain.stream().map(UserTier::getEndTime)
+        UserTier top = paidChain.stream()
+                .max(Comparator.comparingInt((UserTier ut) -> level(ut.getTier()))
+                        .thenComparing(UserTier::getEndTime))
+                .orElse(paidChain.get(0));
+        Set<FeatureCode> current = featuresOf(top.getTier());
+        Set<FeatureCode> targetFeatures = featuresOf(target.getTier());
+        if (!(targetFeatures.containsAll(current) && targetFeatures.size() > current.size())) {
+            LocalDateTime chainEnd = paidChain.stream().map(UserTier::getEndTime)
                     .max(Comparator.naturalOrder()).orElse(now);
-            return new UpgradeQuote(PurchaseKind.RENEWAL, List.of(), price, 0, price, start);
-        }
-
-        if (targetLevel < chainLevel) {
-            UserTier top = paidChain.stream()
-                    .filter(ut -> level(ut.getTier()) == chainLevel)
-                    .max(Comparator.comparing(UserTier::getEndTime))
-                    .orElse(paidChain.get(0));
             throw new InvalidRequestException(
-                    "Không thể chuyển xuống gói thấp hơn khi gói hiện tại còn hạn. Gói hiện tại: '"
-                            + (top.getTier() != null ? top.getTier().getTitle() : "unknown")
-                            + "', hết hạn " + DateTimeFormatter.ISO_INSTANT.format(top.getEndTime().atZone(ZoneOffset.UTC).toInstant()) + ".");
+                    "Gói hiện tại còn hạn đến "
+                            + DateTimeFormatter.ISO_INSTANT.format(chainEnd.atZone(ZoneOffset.UTC).toInstant())
+                            + ". Bạn chỉ có thể nâng cấp lên gói có nhiều tính năng hơn, "
+                            + "hoặc mua gói mới sau khi gói hiện tại hết hạn.");
         }
 
         int credit = paidChain.stream().mapToInt(ut -> credit(ut, now)).sum();
@@ -88,6 +87,10 @@ public class TierUpgradeCalculator {
                             + "'. Vui lòng chọn gói dài hạn hơn.");
         }
         return new UpgradeQuote(PurchaseKind.UPGRADE, List.copyOf(paidChain), price, credit, price - credit, now);
+    }
+
+    private static Set<FeatureCode> featuresOf(Tier tier) {
+        return tier == null || tier.getFeatures() == null ? Set.of() : tier.getFeatures();
     }
 
     private static int level(Tier tier) {

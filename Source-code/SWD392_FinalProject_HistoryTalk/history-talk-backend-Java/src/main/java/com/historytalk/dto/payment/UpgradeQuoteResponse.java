@@ -36,7 +36,7 @@ public class UpgradeQuoteResponse {
 
     private Boolean upgrade;
 
-    /** NEW, RENEWAL or UPGRADE. */
+    /** NEW or UPGRADE. */
     private String kind;
 
     private String targetPlanId;

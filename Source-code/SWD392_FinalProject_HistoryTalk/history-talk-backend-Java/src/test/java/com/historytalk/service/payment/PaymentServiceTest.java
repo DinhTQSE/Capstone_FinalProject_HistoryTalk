@@ -165,7 +165,7 @@ class PaymentServiceTest {
     }
 
     @Test
-    @DisplayName("WF-05 / DS-05b (MSG30): Customer with active paid subscription is blocked from buying a lower tier while the paid chain is running")
+    @DisplayName("WF-05 / DS-05b (MSG30): Customer with active paid subscription is blocked from buying a tier without more features while the paid chain is running")
     void createPayOSCheckout_ActivePaidSubscriptionExists_ThrowsInvalidRequestException() {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
@@ -180,7 +180,7 @@ class PaymentServiceTest {
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("thấp hơn");
+                .hasMessageContaining("nhiều tính năng hơn");
 
         verify(paymentOrderRepository, never()).save(any());
     }

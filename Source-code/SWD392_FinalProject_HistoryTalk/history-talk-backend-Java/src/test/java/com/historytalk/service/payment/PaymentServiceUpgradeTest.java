@@ -3,6 +3,7 @@ package com.historytalk.service.payment;
 import com.historytalk.config.PayOSConfig;
 import com.historytalk.dto.payment.CreatePaymentResponse;
 import com.historytalk.dto.payment.UpgradeQuoteResponse;
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
@@ -173,19 +174,15 @@ class PaymentServiceUpgradeTest {
     }
 
     @Test
-    void renewalOrderHasNoUpgradeLink() throws Exception {
+    void checkoutForSameTierWhileRunningIsRefusedAndCreatesNoOrder() {
         TierPlan plus12 = plan("plus", 1, 499_000, 12);
         when(tierPlanRepository.findById(plus12.getPlanId())).thenReturn(Optional.of(plus12));
         when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(activeHalfway(plusPlan, 49_000)));
 
-        service.createPayOSCheckout(uid, plus12.getPlanId().toString());
-
-        ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
-        verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
-        PaymentOrder order = saved.getValue();
-        assertThat(order.getUpgradeFromUserTier()).isNull();
-        assertThat(order.getUpgradeCreditAmount()).isNull();
-        assertThat(order.getAmount()).isEqualTo(499_000);
+        assertThatThrownBy(() -> service.createPayOSCheckout(uid, plus12.getPlanId().toString()))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("nhiều tính năng hơn");
+        verify(paymentOrderRepository, never()).save(any());
     }
 
     @Test
@@ -211,22 +208,28 @@ class PaymentServiceUpgradeTest {
         UserTier running = activeHalfway(plusPlan, 49_000);
         when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(running));
 
-        UpgradeQuoteResponse q = service.getUpgradeQuote(uid, plusPlan.getPlanId().toString());
+        UpgradeQuoteResponse q = service.getUpgradeQuote(uid, proPlan.getPlanId().toString());
 
-        assertThat(q.getKind()).isEqualTo("RENEWAL");
-        assertThat(q.getUpgrade()).isFalse();
-        assertThat(q.getStartTime()).isEqualTo(java.time.format.DateTimeFormatter.ISO_INSTANT
-                .format(running.getEndTime().atZone(ZoneOffset.UTC).toInstant()));
-        assertThat(q.getTargetPlanId()).isEqualTo(plusPlan.getPlanId().toString());
-        assertThat(q.getTargetTierId()).isEqualTo(plusPlan.getPlanId().toString());
-        assertThat(q.getTargetTierCode()).isEqualTo("PLUS");
+        assertThat(q.getKind()).isEqualTo("UPGRADE");
+        assertThat(q.getUpgrade()).isTrue();
+        assertThat(q.getStartTime()).isNotNull();
+        assertThat(q.getTargetPlanId()).isEqualTo(proPlan.getPlanId().toString());
+        assertThat(q.getTargetTierCode()).isEqualTo("PRO");
         assertThat(q.getTargetTierNoMonth()).isEqualTo(1);
-        // controller ruling 1: current* comes from the running row even for a renewal
         assertThat(q.getCurrentTierId()).isEqualTo(plusPlan.getPlanId().toString());
         assertThat(q.getCurrentTierTitle()).isEqualTo("plus");
         assertThat(q.getCurrentTierNoMonth()).isEqualTo(1);
-        assertThat(q.getCurrentEndTime()).isEqualTo(q.getStartTime());
     }
+
+    @Test
+    void quoteForSameTierWhileRunningIsRefused() {
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(activeHalfway(plusPlan, 49_000)));
+
+        assertThatThrownBy(() -> service.getUpgradeQuote(uid, plusPlan.getPlanId().toString()))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("nhiều tính năng hơn");
+    }
+
 
     private static TierPlan plan(String title, int level, int price, int months) {
         Tier tier = Tier.builder()
@@ -234,6 +237,9 @@ class PaymentServiceUpgradeTest {
                 .code(title.toUpperCase())
                 .title(title)
                 .level(level)
+                .features(level >= 2
+                        ? java.util.EnumSet.of(FeatureCode.VIDEO, FeatureCode.CHAT, FeatureCode.EXAM)
+                        : java.util.EnumSet.of(FeatureCode.VIDEO, FeatureCode.CHAT))
                 .dailyToken(1_000)
                 .isActive(true)
                 .build();

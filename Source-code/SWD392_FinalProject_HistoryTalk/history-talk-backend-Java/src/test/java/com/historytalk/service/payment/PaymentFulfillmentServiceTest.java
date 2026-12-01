@@ -263,35 +263,7 @@ class PaymentFulfillmentServiceTest {
     }
 
     @Test
-    void renewalQueuesAfterLastChainRowAndGrantsNothing() {
-        User user = customer(777);
-        LocalDateTime lastReset = LocalDateTime.now(ZoneOffset.UTC).minusHours(3);
-        user.setLastTokenResetAt(lastReset);
-        Tier plus = tierOf("plus", 1, 5_000);
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        UserTier running = chainRow(user, plus, now.minusDays(15), now.plusDays(15));
-        UserTier queued = chainRow(user, plus, now.plusDays(15), now.plusDays(45));
-        PaymentOrder order = paidOrder(user, planOf(plus, 49_000, 1), 500000002L);
-        stubFulfillment(order);
-        when(userTierRepository.findPaidChainByUid(eq(user.getUid()), any())).thenReturn(List.of(running, queued));
-
-        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
-
-        ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
-        verify(userTierRepository).save(created.capture());
-        UserTier row = created.getValue();
-        assertThat(row.getStartTime()).isEqualTo(queued.getEndTime());
-        assertThat(row.getEndTime()).isEqualTo(queued.getEndTime().plusMonths(1));
-        assertThat(running.getIsActive()).isTrue();
-        assertThat(queued.getIsActive()).isTrue();
-        assertThat(running.getReplacedBy()).isNull();
-        assertThat(user.getToken()).isEqualTo(777);
-        assertThat(user.getLastTokenResetAt()).isEqualTo(lastReset);
-        verify(userRepository, never()).save(any(User.class));
-    }
-
-    @Test
-    void upgradeReplacesWholeChainKeepingPlannedEnd() {
+    void fulfillmentAlwaysStartsNowAndReplacesChain() {
         User user = customer(3_000);
         Tier plus = tierOf("plus", 1, 5_000);
         Tier pro = tierOf("pro", 2, 10_000);
@@ -304,12 +276,15 @@ class PaymentFulfillmentServiceTest {
         stubFulfillment(order);
         when(userTierRepository.findPaidChainByUid(eq(user.getUid()), any())).thenReturn(List.of(running, queued));
 
+        LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
         assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+        LocalDateTime after = LocalDateTime.now(ZoneOffset.UTC);
 
         ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
         verify(userTierRepository, times(3)).save(created.capture());
         UserTier row = created.getAllValues().get(0);
         assertThat(row.getTier()).isSameAs(pro);
+        assertThat(row.getStartTime()).isBetween(before, after);
         assertThat(row.getEndTime()).isEqualTo(row.getStartTime().plusMonths(1));
         for (UserTier old : List.of(running, queued)) {
             assertThat(old.getIsActive()).isFalse();
@@ -317,9 +292,25 @@ class PaymentFulfillmentServiceTest {
             assertThat(old.getEndedAt()).isEqualTo(row.getStartTime());
             assertThat(old.getReplacedBy()).isSameAs(row);
         }
-        assertThat(running.getEndTime()).isEqualTo(runningEnd);
-        assertThat(queued.getEndTime()).isEqualTo(queuedEnd);
         assertThat(user.getToken()).isEqualTo(13_000);
+    }
+
+    @Test
+    void newPurchaseAfterExpiryStartsNow() {
+        User user = customer(100);
+        Tier plus = tierOf("plus", 1, 5_000);
+        PaymentOrder order = paidOrder(user, planOf(plus, 49_000, 1), 500000004L);
+        stubFulfillment(order);
+        when(userTierRepository.findPaidChainByUid(eq(user.getUid()), any())).thenReturn(List.of());
+
+        LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+        LocalDateTime after = LocalDateTime.now(ZoneOffset.UTC);
+
+        ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository).save(created.capture());
+        assertThat(created.getValue().getStartTime()).isBetween(before, after);
+        assertThat(user.getToken()).isEqualTo(5_100);
     }
 
     @Test

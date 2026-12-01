@@ -1,5 +1,6 @@
 package com.historytalk.service.payment;
 
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
@@ -8,6 +9,8 @@ import com.historytalk.exception.InvalidRequestException;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -16,8 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TierUpgradeCalculatorTest {
 
-    private static final Tier PLUS = tier("PLUS", 1);
-    private static final Tier PRO = tier("PRO", 2);
+    private static final Tier PLUS = tier("PLUS", 1, FeatureCode.VIDEO, FeatureCode.CHAT);
+    private static final Tier PRO = tier("PRO", 2, FeatureCode.VIDEO, FeatureCode.CHAT, FeatureCode.EXAM);
 
     private final TierUpgradeCalculator calc = new TierUpgradeCalculator();
 
@@ -32,15 +35,46 @@ class TierUpgradeCalculatorTest {
     }
 
     @Test
-    void sameLevelRenewalStartsAfterLastQueuedRow() {
-        var running = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        var queued = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 12, 1), at(2027, 1, 1));
-        UpgradeQuote q = calc.quote(List.of(running, queued), plan(PLUS, 12, 499_000), at(2026, 11, 16));
-        assertThat(q.kind()).isEqualTo(PurchaseKind.RENEWAL);
-        assertThat(q.creditAmount()).isZero();
-        assertThat(q.amountToPay()).isEqualTo(499_000);
-        assertThat(q.startTime()).isEqualTo(at(2027, 1, 1));
-        assertThat(q.replacedSubscriptions()).isEmpty();
+    void sameTierWhileRunningRefused() {
+        UserTier sub = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        assertThatThrownBy(() -> calc.quote(List.of(sub), plan(PLUS, 12, 499_000), at(2026, 11, 16)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("nhiều tính năng hơn")
+                .hasMessageContaining("2026-12-01T00:00:00Z");
+    }
+
+    @Test
+    void supersetUpgradeAllowed() {
+        UserTier sub = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        UpgradeQuote q = calc.quote(List.of(sub), plan(PRO, 1, 99_000), at(2026, 11, 16));
+        assertThat(q.kind()).isEqualTo(PurchaseKind.UPGRADE);
+        assertThat(q.creditAmount()).isEqualTo(24_500);
+    }
+
+    @Test
+    void equalFeatureSetsRefused() {
+        Tier a = tier("PLUS", 1, FeatureCode.CHAT);
+        Tier b = tier("PRO", 2, FeatureCode.CHAT);
+        UserTier sub = sub(plan(a, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        assertThatThrownBy(() -> calc.quote(List.of(sub), plan(b, 1, 99_000), at(2026, 11, 16)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("nhiều tính năng hơn");
+    }
+
+    @Test
+    void incomparableSetsRefused() {
+        Tier a = tier("PLUS", 1, FeatureCode.CHAT, FeatureCode.MAP);
+        Tier b = tier("PRO", 2, FeatureCode.CHAT, FeatureCode.EXAM);
+        UserTier sub = sub(plan(a, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
+        assertThatThrownBy(() -> calc.quote(List.of(sub), plan(b, 1, 99_000), at(2026, 11, 16)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("nhiều tính năng hơn");
+    }
+
+    @Test
+    void noChainIsNew() {
+        UpgradeQuote q = calc.quote(List.of(), plan(PLUS, 1, 49_000), at(2026, 11, 16));
+        assertThat(q.kind()).isEqualTo(PurchaseKind.NEW);
     }
 
     @Test
@@ -67,11 +101,11 @@ class TierUpgradeCalculatorTest {
     }
 
     @Test
-    void lowerLevelWhileRunningIsRefused() {
+    void fewerFeaturesRefused() {
         UserTier pro = sub(plan(PRO, 1, 99_000), order(99_000, null), at(2026, 11, 1), at(2026, 12, 1));
         assertThatThrownBy(() -> calc.quote(List.of(pro), plan(PLUS, 1, 49_000), at(2026, 11, 16)))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("thấp hơn")
+                .hasMessageContaining("nhiều tính năng hơn")
                 .hasMessageContaining("2026-12-01T00:00:00Z");
     }
 
@@ -84,18 +118,18 @@ class TierUpgradeCalculatorTest {
     }
 
     @Test
-    void plusYearlyToProMonthlyRejectedWhenCreditCoversPrice() {
+    void creditCoveringPriceStillRefused() {
         UserTier sub = sub(plan(PLUS, 12, 499_000), order(499_000, null), at(2026, 1, 1), at(2027, 1, 1));
         assertThatThrownBy(() -> calc.quote(List.of(sub), plan(PRO, 1, 99_000), at(2026, 7, 2)))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("đã đủ để chi trả");
+                .hasMessageContaining("dài hạn hơn");
     }
 
     @Test
     void previouslyUpgradedSubscriptionValuedAtPaidPlusCredit() {
         UserTier sub = sub(plan(PRO, 1, 99_000), order(74_500, 24_500), at(2026, 11, 16), at(2026, 12, 16));
         assertThat(calc.subscriptionValue(sub)).isEqualTo(99_000);
-        UpgradeQuote q = calc.quote(List.of(sub), plan(tier("MAX", 3), 12, 999_000), at(2026, 12, 1));
+        UpgradeQuote q = calc.quote(List.of(sub), plan(tier("MAX", 3, FeatureCode.values()), 12, 999_000), at(2026, 12, 1));
         assertThat(q.creditAmount()).isEqualTo(49_500);
         assertThat(q.amountToPay()).isEqualTo(949_500);
     }
@@ -124,8 +158,9 @@ class TierUpgradeCalculatorTest {
         return LocalDateTime.of(y, m, d, 0, 0);
     }
 
-    private static Tier tier(String code, int level) {
+    private static Tier tier(String code, int level, FeatureCode... features) {
         return Tier.builder()
+                .features(features.length == 0 ? new HashSet<>() : EnumSet.copyOf(List.of(features)))
                 .tierId(UUID.randomUUID())
                 .code(code)
                 .title(code)

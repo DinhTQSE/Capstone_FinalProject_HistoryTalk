@@ -138,7 +138,7 @@ class PaymentWebhookReplayTest {
     }
 
     @Test
-    void replayedWebhookForQueuedRenewalCreatesNoSecondRow() {
+    void replayedWebhookForAlreadyFulfilledOrderCreatesNoSecondRow() {
         savedUserTiers.add(UserTier.builder().id(UUID.randomUUID()).user(user).paymentOrder(order)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(10))
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(40)).isActive(true).build());
