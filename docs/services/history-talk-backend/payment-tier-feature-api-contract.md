@@ -38,7 +38,7 @@ System admin có thể đổi tính năng của từng tier (mục 3.2), nên FE
 
 ### 1.3 Ai bị giới hạn
 
-Chỉ role **CUSTOMER** bị giới hạn theo tier. Các role khác (SYSTEM_ADMIN, SCHOOL_ADMIN, TEACHER, SCHOOL_STUDENT, ...) luôn có đủ 8 tính năng. Khách chưa đăng nhập không bị cắt nội dung (xem mục 5).
+Chỉ role **CUSTOMER** bị giới hạn theo tier. Các role khác (SYSTEM_ADMIN, SCHOOL_ADMIN, TEACHER, SCHOOL_STUDENT, ...) luôn có đủ 8 tính năng. Khách chưa đăng nhập không bị giới hạn theo tier, nhưng **không xem được bản đồ** (API map yêu cầu đăng nhập, `battleMap` luôn null); video và visual novel vẫn mở (xem mục 6).
 
 Customer không có gói trả phí còn hạn được tính là FREE.
 
@@ -413,7 +413,7 @@ Lưu ý: sau `PATCH /users/me`, `features` đúng nhưng `tierId`, `tierTitle`, 
 
 ## 6. Bảng tính năng bị khoá
 
-Chỉ áp cho CUSTOMER. Tính năng bị khoá trả **403**, trừ các response bối cảnh lịch sử (VIDEO, VISUAL_NOVEL) bị cắt field thay vì lỗi, xem mục dưới.
+Chỉ áp cho CUSTOMER. Tính năng bị khoá trả **403**, trừ các response bối cảnh lịch sử (VIDEO, VISUAL_NOVEL, MAP) bị cắt field thay vì lỗi, xem mục dưới.
 
 | Tính năng | Endpoint / hành vi |
 |---|---|
@@ -421,14 +421,16 @@ Chỉ áp cho CUSTOMER. Tính năng bị khoá trả **403**, trừ các respons
 | EXAM | tạo phiên với `mode = EXAM`; gửi tin nhắn vào phiên EXAM (cùng endpoint chat, backend chọn feature theo mode) |
 | VOICE | `POST /chat/tts`, `POST /chat/tts/stream` |
 | QUIZ | `POST /quizzes/{quizId}/start`, `POST /quizzes/submit` |
-| MAP | `GET/POST /historical-contexts/{contextId}/map-focuses`, `PUT .../map-focuses/{focusId}`, `PATCH .../map-focuses/reorder`, `DELETE .../map-focuses/{focusId}`; `GET/POST /historical-contexts/{contextId}/map-pins`, `PUT/DELETE .../map-pins/{pinId}` |
+| MAP | `GET/POST /historical-contexts/{contextId}/map-focuses`, `PUT .../map-focuses/{focusId}`, `PATCH .../map-focuses/reorder`, `DELETE .../map-focuses/{focusId}`; `GET/POST /historical-contexts/{contextId}/map-pins`, `PUT/DELETE .../map-pins/{pinId}`; `battleMap` = null trong response bối cảnh lịch sử |
 | VIDEO | `videoUrl` = null trong response bối cảnh lịch sử; `GET /historical-contexts/{contextId}/media/view-url` với media VIDEO trả 403 |
 | VISUAL_NOVEL | `storyScript` = null trong response bối cảnh lịch sử (không trả 403) |
 | VIDEO_CALL | **chỉ ở FE**, backend không chặn endpoint nào |
 
-Với VIDEO / VISUAL_NOVEL: hai endpoint `GET /historical-contexts` (danh sách phân trang) và `GET /historical-contexts/{contextId}`, khi **đã đăng nhập** là CUSTOMER thiếu tính năng thì `videoUrl` (thiếu VIDEO) và/hoặc `storyScript` (thiếu VISUAL_NOVEL) là `null`. Thêm nữa, `GET /historical-contexts/{contextId}/media/view-url` (và alias `GET /contexts/{contextId}/media/view-url`) trả **403 `FEATURE_LOCKED`** với CUSTOMER thiếu VIDEO khi media được chọn là `VIDEO` (không trả signed URL); ảnh `IMAGE_2D` không bị chặn. FE hiển thị trạng thái "cần nâng cấp" khi field null và `features` không chứa mã tương ứng.
+Với VIDEO / VISUAL_NOVEL / MAP: hai endpoint `GET /historical-contexts` (danh sách phân trang) và `GET /historical-contexts/{contextId}`, khi **đã đăng nhập** là CUSTOMER thiếu tính năng thì `videoUrl` (thiếu VIDEO), `storyScript` (thiếu VISUAL_NOVEL) và/hoặc `battleMap` (thiếu MAP) là `null`. Thêm nữa, `GET /historical-contexts/{contextId}/media/view-url` (và alias `GET /contexts/{contextId}/media/view-url`) trả **403 `FEATURE_LOCKED`** với CUSTOMER thiếu VIDEO khi media được chọn là `VIDEO` (không trả signed URL); ảnh `IMAGE_2D` không bị chặn. FE hiển thị trạng thái "cần nâng cấp" khi field null và `features` không chứa mã tương ứng.
 
-Người chưa đăng nhập không bị chặn ở bất cứ chỗ nào: mọi cổng chỉ áp cho user đã đăng nhập. Ví dụ `GET .../map-pins` và `GET .../map-focuses` là endpoint công khai, nên chỉ CUSTOMER đã đăng nhập mà không có MAP mới nhận 403; khách vãng lai vẫn đọc được. Cùng logic, người chưa đăng nhập vẫn nhận nguyên `videoUrl` / `storyScript`.
+**Bản đồ không công khai.** Mọi endpoint `map-pins` / `map-focuses` (kể cả GET) yêu cầu đăng nhập: khách chưa đăng nhập nhận **401** (body dạng Spring Security, xem "Body lỗi từ Spring Security" bên dưới); CUSTOMER đã đăng nhập mà tier không có MAP nhận **403 `FEATURE_LOCKED`**. Trong response bối cảnh lịch sử, người chưa đăng nhập luôn nhận `battleMap = null`. FE nên ẩn bản đồ và mời đăng nhập khi chưa đăng nhập, hoặc mời nâng cấp khi `features` không chứa `MAP`.
+
+Riêng VIDEO và VISUAL_NOVEL vẫn mở cho người chưa đăng nhập: họ nhận nguyên `videoUrl` / `storyScript`.
 
 VIDEO_CALL: FE chỉ hiển thị chế độ gọi 2D lip-sync khi `features` chứa `VIDEO_CALL`, ngược lại ẩn.
 
@@ -469,3 +471,4 @@ Các field: `status` (số, trùng HTTP status), `error` (`Unauthorized` hoặc 
 4. **Tier admin payload mới**: `TierResponse` có `code`, `level`, `plans[]` (mỗi plan có `planId`, `durationMonths`, `price`, `label`, `displayOrder`, `isActive`) và `features[]`. Giá không còn nằm trực tiếp trên tier; sửa giá và thời hạn qua `/system-admin/tier-plans`, sửa tính năng qua `PUT /system-admin/tiers/{id}/features` hoặc `featureCodes` trong body tier.
 5. **Khoá UI bằng `features` của profile**, không dựa vào tên hay level của gói.
 6. Plan chỉ có thời hạn 1 hoặc 12 tháng. Form tạo plan nên là dropdown 2 giá trị.
+7. **Bản đồ không còn công khai**: `GET .../map-pins` và `GET .../map-focuses` trước đây đọc được khi chưa đăng nhập, nay trả 401. `battleMap` trong bối cảnh lịch sử là `null` với người chưa đăng nhập và với CUSTOMER thiếu `MAP`. Màn hình bản đồ cần kiểm tra đăng nhập và `features` trước khi gọi API.
