@@ -29,6 +29,10 @@ public class FeatureAccessService {
     private final UserTierRepository userTierRepository;
     private final TierRepository tierRepository;
 
+    /**
+     * A current row pointing to an inactive or soft-deleted tier still grants that tier's features until the row
+     * ends (intentional; matches the profile activeTier).
+     */
     public Set<FeatureCode> featuresOf(UUID uid) {
         Optional<User> user = userRepository.findById(uid);
         if (user.isEmpty() || user.get().getRole() != UserRole.CUSTOMER) {

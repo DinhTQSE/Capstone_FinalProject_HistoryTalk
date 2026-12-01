@@ -39,7 +39,7 @@ public class UserMapperImpl implements UserMapper {
                 .schoolName(user.getSchool() != null ? user.getSchool().getName() : null)
                 .schoolCode(user.getSchool() != null ? user.getSchool().getSchoolCode() : null)
                 .mustChangePassword(Boolean.TRUE.equals(user.getMustChangePassword()))
-                .features(features != null ? features : List.of())
+                .features(features)
                 .build();
     }
 }

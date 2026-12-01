@@ -108,7 +108,9 @@ public class UserServiceImpl implements UserService {
         User user = loadActiveUser(userId);
         applyProfileUpdate(user, request.getUserName(), request.getFullName(), request.getDob(), request.getGender(),
                 request.getPhoneNumber(), request.getAddress(), request.getAvatarUrl());
-        return userMapper.toProfileResponse(userRepository.save(user), null, null, List.of());
+        User saved = userRepository.save(user);
+        return userMapper.toProfileResponse(saved, null, null,
+                TierServiceImpl.featureCodes(featureAccessService.featuresOf(saved.getUid())));
     }
 
     @Override
@@ -137,7 +139,7 @@ public class UserServiceImpl implements UserService {
         var users = userRepository.findAll(pageable);
         return PaginatedResponse.<UserProfileResponse>builder()
                 .content(users.getContent().stream()
-                        .map(u -> userMapper.toProfileResponse(u, null, null, List.of()))
+                        .map(u -> userMapper.toProfileResponse(u, null, null, null))
                         .toList())
                 .totalElements(users.getTotalElements())
                 .totalPages(users.getTotalPages())
@@ -151,7 +153,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true)
     public UserProfileResponse getUserById(String userId) {
-        return userMapper.toProfileResponse(loadUser(userId), null, null, List.of());
+        return userMapper.toProfileResponse(loadUser(userId), null, null, null);
     }
 
     @Override
@@ -160,7 +162,7 @@ public class UserServiceImpl implements UserService {
         User user = loadUser(userId);
         applyProfileUpdate(user, request.getUserName(), request.getFullName(), request.getDob(), request.getGender(),
                 request.getPhoneNumber(), request.getAddress(), request.getAvatarUrl());
-        return userMapper.toProfileResponse(userRepository.save(user), null, null, List.of());
+        return userMapper.toProfileResponse(userRepository.save(user), null, null, null);
     }
 
     @Override
@@ -168,7 +170,7 @@ public class UserServiceImpl implements UserService {
     public UserProfileResponse updateUserRole(String userId, UpdateUserRoleRequest request) {
         User user = loadUser(userId);
         user.setRole(request.getRole());
-        return userMapper.toProfileResponse(userRepository.save(user), null, null, List.of());
+        return userMapper.toProfileResponse(userRepository.save(user), null, null, null);
     }
 
     @Override
@@ -181,7 +183,7 @@ public class UserServiceImpl implements UserService {
         user.setDeletedAt(null);
         user.setAccountStatus(AccountStatus.ACTIVE);
         user.setDeactivatedReason(null);
-        return userMapper.toProfileResponse(userRepository.save(user), null, null, List.of());
+        return userMapper.toProfileResponse(userRepository.save(user), null, null, null);
     }
 
     @Override

@@ -260,13 +260,29 @@ class UserServiceImplTest {
     }
 
     @Test
+    void updateProfileListsFeatures() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder().uid(userId).userName("u").email("u@example.com").role(UserRole.CUSTOMER)
+                .token(0).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(featureAccessService.featuresOf(userId))
+                .thenReturn(new java.util.LinkedHashSet<>(List.of(com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.CHAT)));
+
+        UserProfileResponse response = userService.updateMyProfile(userId.toString(),
+                UpdateMyProfileRequest.builder().fullName("New Name").build());
+
+        assertThat(response.getFeatures()).containsExactly("CHAT", "MAP");
+    }
+
+    @Test
     void profileListsFeatures() {
         UUID userId = UUID.randomUUID();
         User user = User.builder().uid(userId).userName("u").email("u@example.com").role(UserRole.CUSTOMER)
                 .token(0).lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC)).build();
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(featureAccessService.featuresOf(userId))
-                .thenReturn(java.util.EnumSet.of(com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.CHAT));
+                .thenReturn(new java.util.LinkedHashSet<>(List.of(com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.CHAT)));
 
         UserProfileResponse response = userService.getMyProfile(userId.toString());
 
