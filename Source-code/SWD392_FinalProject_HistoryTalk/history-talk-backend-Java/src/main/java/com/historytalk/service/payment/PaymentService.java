@@ -108,7 +108,8 @@ public class PaymentService {
                 .upgradeCreditAmount(quote.kind() == PurchaseKind.UPGRADE ? quote.creditAmount() : null)
                 .bonusDays(quote.bonusDays())
                 .description(description)
-                .status(PaymentOrderStatus.PENDING)
+                .status(zeroAmount ? PaymentOrderStatus.PAID : PaymentOrderStatus.PENDING)
+                .paidAt(zeroAmount ? now : null)
                 .expiredAt(expiredAtDb)
                 .isActive(true)
                 .build();
@@ -122,18 +123,6 @@ public class PaymentService {
 
         if (zeroAmount) {
             // Credit covers the whole plan: nothing to charge, so skip PayOS and activate right away.
-            // The order went in as PENDING above, so the one-pending index serialises concurrent checkouts: a
-            // second one waits for the first to commit. Re-read the chain afterwards; if it changed, the credit
-            // was already spent and this checkout is refused (everything rolls back).
-            UpgradeQuote fresh = resolveQuote(uid, plan, now);
-            if (fresh.kind() != PurchaseKind.UPGRADE || fresh.amountToPay() != 0
-                    || !replacedIds(fresh).equals(replacedIds(quote))) {
-                throw new DataConflictException("Gói của bạn vừa thay đổi. Vui lòng tải lại và thử lại.");
-            }
-            order.setStatus(PaymentOrderStatus.PAID);
-            order.setPaidAt(now);
-            order.setExpiredAt(null);
-            paymentOrderRepository.save(order);
             // On failure the exception rolls this whole checkout back (order, closed old orders); no money was
             // taken, so the user can simply retry.
             if (!paymentFulfillmentService.fulfillLockedPaidOrder(order)) {
@@ -299,10 +288,6 @@ public class PaymentService {
     /** Prices the purchase against the user's paid chain (running + queued rows). */
     private UpgradeQuote resolveQuote(UUID uid, TierPlan target, LocalDateTime now) {
         return tierUpgradeCalculator.quote(userTierRepository.findPaidChainByUid(uid, now), target, now);
-    }
-
-    private static List<UUID> replacedIds(UpgradeQuote quote) {
-        return quote.replacedSubscriptions().stream().map(UserTier::getId).toList();
     }
 
     private static UserTier replaced(UpgradeQuote quote) {
