@@ -2,6 +2,7 @@ package com.historytalk.entity.quiz;
 
 import com.historytalk.entity.enums.QuestionDifficulty;
 import com.historytalk.entity.enums.QuestionType;
+import com.historytalk.entity.school.School;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -51,6 +52,14 @@ public class Question {
     @Enumerated(EnumType.STRING)
     @Column(name = "difficulty", length = 10, nullable = false)
     private QuestionDifficulty difficulty;
+
+    /**
+     * NULL = câu hỏi thuộc ngân hàng chung (Global Content Admin).
+     * Non-null = câu hỏi nội bộ do giáo viên / trường học tạo, cô lập theo trường.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "school_id", nullable = true)
+    private School school;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = true, updatable = false)

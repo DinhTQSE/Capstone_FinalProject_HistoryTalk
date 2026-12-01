@@ -57,20 +57,7 @@ public class MapPinServiceImpl implements MapPinService {
         }
 
         // School-owned isolation check: outsiders cannot load pins of school-owned context
-        if (context.getSchool() != null && !isAdminRole(role) && !isEduManager) {
-            UUID userSchoolId = null;
-            if (callerId != null) {
-                try {
-                    userSchoolId = userRepository.findById(UUID.fromString(callerId))
-                            .map(User::getSchool)
-                            .map(com.historytalk.entity.school.School::getId)
-                            .orElse(null);
-                } catch (Exception ignored) {}
-            }
-            if (userSchoolId == null || !userSchoolId.equals(context.getSchool().getId())) {
-                throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
-            }
-        }
+        assertSchoolContextAccess(context, contextId, callerId, role);
 
         List<MapPin> pins;
         if (callerId != null && !isAdminRole(role) && !isEduManager) {
@@ -103,6 +90,9 @@ public class MapPinServiceImpl implements MapPinService {
         if (context.getDeletedAt() != null) {
             throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
+
+        // School-owned isolation: students/teachers of other schools or external customers cannot pin on a school's local context
+        assertSchoolContextAccess(context, contextId, callerId, role);
 
         User creator = userRepository.findById(UUID.fromString(callerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + callerId));
@@ -158,6 +148,8 @@ public class MapPinServiceImpl implements MapPinService {
             throw new ResourceNotFoundException("Không tìm thấy map pin với ID: " + pinId);
         }
 
+        assertSchoolContextAccess(pin.getHistoricalContext(), contextId, callerId, role);
+
         if (canManageOfficialPins(role, callerId, pin.getHistoricalContext())) {
             // Admins or educational managers can only delete ADMIN pins, not user's personal pins
             if (!PIN_OWNER_ADMIN.equals(pin.getPinOwnerType())) {
@@ -197,6 +189,8 @@ public class MapPinServiceImpl implements MapPinService {
         if (!pin.getHistoricalContext().getContextId().equals(ctxUuid)) {
             throw new ResourceNotFoundException("Không tìm thấy map pin với ID: " + pinId);
         }
+
+        assertSchoolContextAccess(pin.getHistoricalContext(), contextId, callerId, role);
 
         // Ownership check — same 404-on-mismatch pattern as deletePin
         if (canManageOfficialPins(role, callerId, pin.getHistoricalContext())) {
@@ -298,6 +292,25 @@ public class MapPinServiceImpl implements MapPinService {
                 || "STAFF".equalsIgnoreCase(role)
                 || "ADMIN".equalsIgnoreCase(role)
         );
+    }
+
+    private void assertSchoolContextAccess(HistoricalContext context, String contextId, String callerId, String role) {
+        if (context == null || context.getSchool() == null || isAdminRole(role)) {
+            return;
+        }
+        UUID userSchoolId = null;
+        if (callerId != null) {
+            try {
+                userSchoolId = userRepository.findById(UUID.fromString(callerId))
+                        .map(User::getSchool)
+                        .map(com.historytalk.entity.school.School::getId)
+                        .orElse(null);
+            } catch (Exception ignored) {
+            }
+        }
+        if (userSchoolId == null || !userSchoolId.equals(context.getSchool().getId())) {
+            throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
+        }
     }
 
     /**
