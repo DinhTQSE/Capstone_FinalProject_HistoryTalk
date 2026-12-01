@@ -263,6 +263,36 @@ class PaymentFulfillmentServiceTest {
     }
 
     @Test
+    void newRowStoresPurchaseTimeDailyToken() {
+        User user = customer(0);
+        Tier pro = tierOf("pro", 2, 10_000);
+        PaymentOrder order = paidOrder(user, planOf(pro, 99_000, 12), 500000011L);
+        stubFulfillment(order);
+
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+
+        ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository).save(created.capture());
+        assertThat(created.getValue().getDailyToken()).isEqualTo(10_000);
+    }
+
+    @Test
+    void bonusDaysExtendEndTime() {
+        User user = customer(0);
+        Tier pro = tierOf("pro", 2, 10_000);
+        PaymentOrder order = paidOrder(user, planOf(pro, 99_000, 12), 500000012L);
+        order.setBonusDays(31);
+        stubFulfillment(order);
+
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+
+        ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository).save(created.capture());
+        UserTier row = created.getValue();
+        assertThat(row.getEndTime()).isEqualTo(row.getStartTime().plusMonths(12).plusDays(31));
+    }
+
+    @Test
     void renewalQueuesAfterLastChainRowAndGrantsNothing() {
         User user = customer(777);
         LocalDateTime lastReset = LocalDateTime.now(ZoneOffset.UTC).minusHours(3);

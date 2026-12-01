@@ -27,6 +27,13 @@ class UserTierActiveQueryTest {
     }
 
     @Test
+    void activeQueriesDoNotFilterTierIsActive() {
+        for (String n : List.of("findCurrentActiveByUid", "findAllActiveByUid", "findPaidChainByUid")) {
+            assertThat(queryOf(n)).as(n).doesNotContainPattern("\\bt\\.isActive");
+        }
+    }
+
+    @Test
     void currentRowPrefersHighestLevel() {
         assertThat(queryOf("findCurrentActiveByUid")).contains("ORDER BY t.level DESC");
         assertThat(queryOf("findCurrentActiveByUidForUpdate")).contains("ORDER BY t.level DESC");
