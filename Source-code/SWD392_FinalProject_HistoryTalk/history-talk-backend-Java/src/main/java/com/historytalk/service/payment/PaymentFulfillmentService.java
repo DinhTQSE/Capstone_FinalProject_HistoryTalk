@@ -2,6 +2,7 @@ package com.historytalk.service.payment;
 
 import com.historytalk.entity.enums.PaymentFulfillmentStatus;
 import com.historytalk.entity.enums.PaymentOrderStatus;
+import com.historytalk.entity.enums.SubscriptionEndReason;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -91,60 +93,62 @@ public class PaymentFulfillmentService {
             }
 
             User user = order.getUser();
-            Tier newTier = order.getTier();
+            TierPlan plan = order.getPlan();
 
             if (user == null || user.getDeletedAt() != null) {
                 throw new IllegalStateException("Người dùng của đơn hàng không tồn tại hoặc đã bị xóa");
             }
-            if (newTier == null || newTier.getDeletedAt() != null) {
+            if (plan == null || plan.getDeletedAt() != null || plan.getTier() == null) {
                 throw new IllegalStateException("Gói hội viên của đơn hàng không tồn tại hoặc đã bị xóa");
             }
+            Tier newTier = plan.getTier();
 
-            // Only one paid subscription may be active: the new one replaces any active paid plan (mid-period upgrade).
-            // Free-tier rows (level = 0) stay active.
-            deactivateActivePaidSubscriptions(user, now);
+            // Renewal (same or lower level) queues after the last paid row; a higher level replaces the whole chain.
+            List<UserTier> chain = userTierRepository.findPaidChainByUid(user.getUid(), now);
+            int chainLevel = chain.stream().mapToInt(ut -> ut.getTier().getLevel()).max().orElse(-1);
+            boolean replacing = chainLevel < newTier.getLevel();
+            LocalDateTime start = !chain.isEmpty() && !replacing
+                    ? chain.stream().map(UserTier::getEndTime).max(Comparator.naturalOrder()).orElse(now)
+                    : now;
 
-            UserTier newSub = UserTier.builder()
+            UserTier newSub = userTierRepository.save(UserTier.builder()
                     .user(user)
                     .tier(newTier)
-                    .plan(order.getPlan())
+                    .plan(plan)
                     .paymentOrder(order)
-                    .startTime(now)
-                    .endTime(now.plusMonths(resolveMonths(order.getPlan())))
+                    .startTime(start)
+                    .endTime(start.plusMonths(plan.getDurationMonths()))
                     .isActive(true)
-                    .build();
-            userTierRepository.save(newSub);
+                    .build());
 
-            int currentToken = user.getToken() == null ? 0 : user.getToken();
-            user.setToken(currentToken + resolveDailyToken(newTier));
-            user.setLastTokenResetAt(now);
-            userRepository.save(user);
+            if (replacing && !chain.isEmpty()) {
+                for (UserTier old : chain) {
+                    old.setIsActive(false);
+                    old.setEndedAt(now);
+                    old.setEndedReason(SubscriptionEndReason.REPLACED);
+                    old.setReplacedBy(newSub);
+                    userTierRepository.save(old);
+                }
+                log.info("Replaced {} paid subscription row(s) of user {} by order {}",
+                        chain.size(), user.getUid(), order.getOrderCode());
+            }
+
+            if (start.equals(now)) {
+                int currentToken = user.getToken() == null ? 0 : user.getToken();
+                user.setToken(currentToken + resolveDailyToken(newTier));
+                user.setLastTokenResetAt(now);
+                userRepository.save(user);
+            }
 
             markFulfilled(order, now);
-            log.info("Payment order {} fulfilled: user={}, tier={}, tokens={}",
-                    order.getOrderCode(), user.getUid(), newTier.getTitle(), user.getToken());
+            log.info("Payment order {} fulfilled: user={}, tier={}, start={}, tokens={}",
+                    order.getOrderCode(), user.getUid(), newTier.getTitle(), start, user.getToken());
             return true;
         } catch (Exception ex) {
             markFailed(order, ex);
             log.error("Payment order {} fulfillment failed: {}", order.getOrderCode(), ex.getMessage());
             return false;
         }
-    }
-
-    private void deactivateActivePaidSubscriptions(User user, LocalDateTime now) {
-        List<UserTier> activePaid = userTierRepository.findAllActiveByUid(user.getUid(), now).stream()
-                .filter(ut -> ut.getTier() != null && ut.getTier().isPaid())
-                .toList();
-        if (activePaid.isEmpty()) {
-            return;
-        }
-        activePaid.forEach(ut -> {
-            ut.setIsActive(false);
-            ut.setEndTime(now);
-        });
-        userTierRepository.saveAll(activePaid);
-        log.info("Deactivated {} active paid subscription(s) of user {} replaced by a new purchase",
-                activePaid.size(), user.getUid());
     }
 
     private void markProcessing(PaymentOrder order, LocalDateTime now) {
@@ -173,10 +177,6 @@ public class PaymentFulfillmentService {
     private boolean isFulfilled(PaymentOrder order) {
         return order.getFulfillmentStatus() == PaymentFulfillmentStatus.FULFILLED
                 && order.getFulfilledAt() != null;
-    }
-
-    private int resolveMonths(TierPlan plan) {
-        return plan == null || plan.getDurationMonths() == null || plan.getDurationMonths() <= 0 ? 1 : plan.getDurationMonths();
     }
 
     private int resolveDailyToken(Tier tier) {

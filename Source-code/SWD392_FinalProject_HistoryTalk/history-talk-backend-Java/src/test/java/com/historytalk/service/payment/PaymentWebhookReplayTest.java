@@ -7,6 +7,7 @@ import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.PaymentTransaction;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.repository.UserRepository;
@@ -85,6 +86,7 @@ class PaymentWebhookReplayTest {
                 .orderCode(ORDER_CODE)
                 .user(user)
                 .tier(tier)
+                .plan(TierPlan.builder().planId(UUID.randomUUID()).tier(tier).price(AMOUNT).durationMonths(1).build())
                 .amount(AMOUNT)
                 .status(PaymentOrderStatus.PENDING)
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
@@ -130,6 +132,21 @@ class PaymentWebhookReplayTest {
         assertThat(user.getToken()).isEqualTo(TIER_TOKENS);
         verify(userTierRepository, times(1)).save(any(UserTier.class));
         verify(userRepository, times(1)).save(any(User.class));
+    }
+
+    @Test
+    void replayedWebhookForQueuedRenewalCreatesNoSecondRow() {
+        savedUserTiers.add(UserTier.builder().id(UUID.randomUUID()).user(user).paymentOrder(order)
+                .startTime(java.time.LocalDateTime.now().plusDays(10))
+                .endTime(java.time.LocalDateTime.now().plusDays(40)).isActive(true).build());
+
+        webhookService.handlePayOSWebhook(paidWebhook());
+
+        assertThat(order.getFulfillmentStatus()).isEqualTo(PaymentFulfillmentStatus.FULFILLED);
+        assertThat(savedUserTiers).hasSize(1);
+        verify(userTierRepository, times(0)).save(any(UserTier.class));
+        verify(userRepository, times(0)).save(any(User.class));
+        assertThat(user.getToken()).isZero();
     }
 
     @Test

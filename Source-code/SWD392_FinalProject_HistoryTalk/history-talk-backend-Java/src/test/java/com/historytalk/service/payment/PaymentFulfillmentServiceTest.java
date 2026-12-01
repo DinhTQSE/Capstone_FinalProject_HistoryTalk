@@ -2,6 +2,7 @@ package com.historytalk.service.payment;
 
 import com.historytalk.entity.enums.PaymentFulfillmentStatus;
 import com.historytalk.entity.enums.PaymentOrderStatus;
+import com.historytalk.entity.enums.SubscriptionEndReason;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
@@ -31,7 +32,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -76,6 +79,7 @@ class PaymentFulfillmentServiceTest {
                 .orderCode(123456789L)
                 .user(user)
                 .tier(tier)
+                .plan(planOf(tier, 49_000, 1))
                 .amount(49_000)
                 .status(PaymentOrderStatus.PAID)
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
@@ -144,6 +148,7 @@ class PaymentFulfillmentServiceTest {
                 .orderCode(111222333L)
                 .user(user)
                 .tier(tier)
+                .plan(planOf(tier, 49_000, 1))
                 .amount(49_000)
                 .status(PaymentOrderStatus.PAID)
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
@@ -178,6 +183,7 @@ class PaymentFulfillmentServiceTest {
                 .orderCode(111222334L)
                 .user(null)
                 .tier(tier)
+                .plan(planOf(tier, 49_000, 1))
                 .amount(49_000)
                 .status(PaymentOrderStatus.PAID)
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
@@ -235,90 +241,132 @@ class PaymentFulfillmentServiceTest {
     }
 
     @Test
-    void upgradeDeactivatesEveryOtherActivePaidSubscription() {
-        UUID userId = UUID.randomUUID();
-        User user = User.builder().uid(userId).userName("customer").email("c@example.com")
-                .role(UserRole.CUSTOMER).token(3_000).build();
-        LocalDateTime start = LocalDateTime.now(ZoneOffset.UTC).minusDays(10);
-        UserTier freeSub = activeSub(user, tierOf("free", 0, 1, 1_500), start);
-        UserTier plusSub = activeSub(user, tierOf("plus", 49_000, 1, 5_000), start);
-        UserTier proMonthSub = activeSub(user, tierOf("pro", 99_000, 1, 10_000), start);
-        Tier proYear = tierOf("pro", 999_000, 12, 10_000);
-        PaymentOrder order = upgradeOrder(user, proYear, planOf(proYear, 999_000, 12), plusSub, 444555666L);
-
+    void newPurchaseStartsNowForPlanMonthsAndGrantsDailyToken() {
+        User user = customer(0);
+        Tier pro = tierOf("pro", 2, 10_000);
+        PaymentOrder order = paidOrder(user, planOf(pro, 99_000, 12), 500000001L);
         stubFulfillment(order);
-        when(userTierRepository.findAllActiveByUid(eq(userId), any()))
-                .thenReturn(List.of(freeSub, plusSub, proMonthSub));
 
-        boolean ok = paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode());
-
-        assertThat(ok).isTrue();
-        assertThat(plusSub.getIsActive()).isFalse();
-        assertThat(proMonthSub.getIsActive()).isFalse();
-        assertThat(plusSub.getEndTime()).isBeforeOrEqualTo(LocalDateTime.now(ZoneOffset.UTC));
-        assertThat(freeSub.getIsActive()).isTrue();
-        // keeps the 3,000 already held (incl. today's old-plan tokens) + full 10,000 of the new plan
-        assertThat(user.getToken()).isEqualTo(13_000);
+        LocalDateTime before = LocalDateTime.now(ZoneOffset.UTC);
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+        LocalDateTime after = LocalDateTime.now(ZoneOffset.UTC);
 
         ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
         verify(userTierRepository).save(created.capture());
-        assertThat(created.getValue().getTier()).isSameAs(proYear);
-        assertThat(created.getValue().getIsActive()).isTrue();
-        assertThat(created.getValue().getEndTime()).isAfter(LocalDateTime.now(ZoneOffset.UTC).plusMonths(11));
+        UserTier row = created.getValue();
+        assertThat(row.getStartTime()).isBetween(before, after);
+        assertThat(row.getEndTime()).isEqualTo(row.getStartTime().plusMonths(12));
+        assertThat(row.getIsActive()).isTrue();
+        assertThat(row.getPlan()).isSameAs(order.getPlan());
+        assertThat(user.getToken()).isEqualTo(10_000);
+        assertThat(user.getLastTokenResetAt()).isEqualTo(row.getStartTime());
     }
 
     @Test
-    void upgradeStillFulfillsWhenReplacedSubscriptionAlreadyExpired() {
-        UUID userId = UUID.randomUUID();
-        User user = User.builder().uid(userId).userName("customer").email("c@example.com")
-                .role(UserRole.CUSTOMER).token(0).build();
-        UserTier freeSub = activeSub(user, tierOf("free", 0, 1, 1_500), LocalDateTime.now(ZoneOffset.UTC).minusDays(10));
-        UserTier expiredPlus = activeSub(user, tierOf("plus", 49_000, 1, 5_000), LocalDateTime.now(ZoneOffset.UTC).minusDays(31));
-        expiredPlus.setIsActive(false);
-        Tier proMonth = tierOf("pro", 99_000, 1, 10_000);
-        PaymentOrder order = upgradeOrder(user, proMonth, planOf(proMonth, 99_000, 1), expiredPlus, 444555667L);
-
+    void renewalQueuesAfterLastChainRowAndGrantsNothing() {
+        User user = customer(777);
+        LocalDateTime lastReset = LocalDateTime.now(ZoneOffset.UTC).minusHours(3);
+        user.setLastTokenResetAt(lastReset);
+        Tier plus = tierOf("plus", 1, 5_000);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        UserTier running = chainRow(user, plus, now.minusDays(15), now.plusDays(15));
+        UserTier queued = chainRow(user, plus, now.plusDays(15), now.plusDays(45));
+        PaymentOrder order = paidOrder(user, planOf(plus, 49_000, 1), 500000002L);
         stubFulfillment(order);
-        when(userTierRepository.findAllActiveByUid(eq(userId), any())).thenReturn(List.of(freeSub));
+        when(userTierRepository.findPaidChainByUid(eq(user.getUid()), any())).thenReturn(List.of(running, queued));
 
         assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
-        assertThat(order.getFulfillmentStatus()).isEqualTo(PaymentFulfillmentStatus.FULFILLED);
-        assertThat(freeSub.getIsActive()).isTrue();
-        assertThat(user.getToken()).isEqualTo(10_000);
+
+        ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository).save(created.capture());
+        UserTier row = created.getValue();
+        assertThat(row.getStartTime()).isEqualTo(queued.getEndTime());
+        assertThat(row.getEndTime()).isEqualTo(queued.getEndTime().plusMonths(1));
+        assertThat(running.getIsActive()).isTrue();
+        assertThat(queued.getIsActive()).isTrue();
+        assertThat(running.getReplacedBy()).isNull();
+        assertThat(user.getToken()).isEqualTo(777);
+        assertThat(user.getLastTokenResetAt()).isEqualTo(lastReset);
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void upgradeReplacesWholeChainKeepingPlannedEnd() {
+        User user = customer(3_000);
+        Tier plus = tierOf("plus", 1, 5_000);
+        Tier pro = tierOf("pro", 2, 10_000);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime runningEnd = now.plusDays(15);
+        LocalDateTime queuedEnd = now.plusDays(45);
+        UserTier running = chainRow(user, plus, now.minusDays(15), runningEnd);
+        UserTier queued = chainRow(user, plus, runningEnd, queuedEnd);
+        PaymentOrder order = paidOrder(user, planOf(pro, 99_000, 1), 500000003L);
+        stubFulfillment(order);
+        when(userTierRepository.findPaidChainByUid(eq(user.getUid()), any())).thenReturn(List.of(running, queued));
+
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+
+        ArgumentCaptor<UserTier> created = ArgumentCaptor.forClass(UserTier.class);
+        verify(userTierRepository, times(3)).save(created.capture());
+        UserTier row = created.getAllValues().get(0);
+        assertThat(row.getTier()).isSameAs(pro);
+        assertThat(row.getEndTime()).isEqualTo(row.getStartTime().plusMonths(1));
+        for (UserTier old : List.of(running, queued)) {
+            assertThat(old.getIsActive()).isFalse();
+            assertThat(old.getEndedReason()).isEqualTo(SubscriptionEndReason.REPLACED);
+            assertThat(old.getEndedAt()).isEqualTo(row.getStartTime());
+            assertThat(old.getReplacedBy()).isSameAs(row);
+        }
+        assertThat(running.getEndTime()).isEqualTo(runningEnd);
+        assertThat(queued.getEndTime()).isEqualTo(queuedEnd);
+        assertThat(user.getToken()).isEqualTo(13_000);
+    }
+
+    @Test
+    void missingPlanFailsFulfillment() {
+        User user = customer(0);
+        PaymentOrder order = paidOrder(user, null, 500000004L);
+        stubFulfillment(order);
+
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isFalse();
+        assertThat(order.getFulfillmentError()).contains("Gói hội viên của đơn hàng không tồn tại hoặc đã bị xóa");
+        verify(userTierRepository, never()).save(any(UserTier.class));
     }
 
     private void stubFulfillment(PaymentOrder order) {
         when(paymentOrderRepository.findByOrderCodeForUpdate(order.getOrderCode())).thenReturn(Optional.of(order));
         when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(userTierRepository.findByPaymentOrder_OrderId(order.getOrderId())).thenReturn(Optional.empty());
-        when(userTierRepository.save(any(UserTier.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(userTierRepository.save(any(UserTier.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        lenient().when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
-    private static Tier tierOf(String title, int amount, int noMonth, int dailyToken) {
-        return Tier.builder().tierId(UUID.randomUUID()).title(title).level(amount > 0 ? 1 : 0)
-                .dailyToken(dailyToken).build();
+    private static User customer(int token) {
+        return User.builder().uid(UUID.randomUUID()).userName("customer").email("c@example.com")
+                .role(UserRole.CUSTOMER).token(token).build();
     }
 
-    private static UserTier activeSub(User user, Tier tier, LocalDateTime start) {
+    private static Tier tierOf(String title, int level, int dailyToken) {
+        return Tier.builder().tierId(UUID.randomUUID()).title(title).level(level).dailyToken(dailyToken).build();
+    }
+
+    private static UserTier chainRow(User user, Tier tier, LocalDateTime start, LocalDateTime end) {
         return UserTier.builder().id(UUID.randomUUID()).user(user).tier(tier)
-                .startTime(start).endTime(start.plusMonths(1)).isActive(true).build();
+                .startTime(start).endTime(end).isActive(true).build();
     }
 
     private static TierPlan planOf(Tier tier, int price, int months) {
         return TierPlan.builder().planId(UUID.randomUUID()).tier(tier).price(price).durationMonths(months).build();
     }
 
-    private static PaymentOrder upgradeOrder(User user, Tier tier, TierPlan plan, UserTier replaced, long orderCode) {
+    private static PaymentOrder paidOrder(User user, TierPlan plan, long orderCode) {
         return PaymentOrder.builder()
                 .orderId(UUID.randomUUID())
                 .orderCode(orderCode)
                 .user(user)
-                .tier(tier)
+                .tier(plan == null ? null : plan.getTier())
                 .plan(plan)
-                .amount(plan.getPrice() - 20_000)
-                .upgradeCreditAmount(20_000)
-                .upgradeFromUserTier(replaced)
+                .amount(plan == null ? 0 : plan.getPrice())
                 .status(PaymentOrderStatus.PAID)
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
                 .build();
