@@ -79,19 +79,14 @@ public class UserServiceImpl implements UserService {
             return userMapper.toProfileResponse(user, activeTier, subEndTime);
         }
 
-        // Daily token top-up based on ALL currently active tiers
+        // Daily token top-up from the current plan only: a paid plan replaces the free one, they do not add up
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (user.getLastTokenResetAt() == null ||
                 !user.getLastTokenResetAt().toLocalDate().isEqual(today)) {
-            
-            List<UserTier> allActiveTiers = userTierRepository.findAllActiveByUid(uid, now);
-            int totalTokensToAdd = 0;
-            
-            for (UserTier ut : allActiveTiers) {
-                if (ut.getTier() != null && ut.getTier().getLimitedToken() != null) {
-                    totalTokensToAdd += ut.getTier().getLimitedToken();
-                }
-            }
+
+            int totalTokensToAdd = activeTier != null && activeTier.getLimitedToken() != null
+                    ? activeTier.getLimitedToken()
+                    : 0;
 
             if (totalTokensToAdd > 0) {
                 user.setToken((user.getToken() == null ? 0 : user.getToken()) + totalTokensToAdd);

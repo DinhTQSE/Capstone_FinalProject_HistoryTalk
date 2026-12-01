@@ -196,11 +196,37 @@ class UserServiceImplTest {
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(proSub));
-        when(userTierRepository.findAllActiveByUid(any(), any())).thenReturn(List.of(proSub));
 
         userService.getMyProfile(userId.toString());
 
         assertThat(user.getToken()).isEqualTo(23_000);   // +10,000, not +15,000
+    }
+
+    @Test
+    void dailyTopUpWithFreeAndPaidPlansCountsOnlyThePaidPlan() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder()
+                .uid(userId)
+                .userName("customer")
+                .email("customer@example.com")
+                .role(UserRole.CUSTOMER)
+                .token(0)
+                .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
+                .build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(52_000)
+                .noMonth(1).limitedToken(10_000).build();
+        UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(29))
+                .isActive(true).build();
+        // the free row stays active next to the paid one; the repository returns the most expensive plan
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(proSub));
+
+        userService.getMyProfile(userId.toString());
+
+        assertThat(user.getToken()).isEqualTo(10_000);   // not 10,000 + the free plan's 1,500
+        verify(userTierRepository, never()).findAllActiveByUid(any(), any());
     }
 
     @Test
@@ -224,7 +250,6 @@ class UserServiceImplTest {
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(freeSub));
-        when(userTierRepository.findAllActiveByUid(any(), any())).thenReturn(List.of(freeSub));
 
         UserProfileResponse response = userService.getMyProfile(userId.toString());
 
