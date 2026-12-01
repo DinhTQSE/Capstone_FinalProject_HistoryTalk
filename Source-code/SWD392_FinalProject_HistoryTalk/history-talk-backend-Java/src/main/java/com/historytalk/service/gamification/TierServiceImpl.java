@@ -2,13 +2,16 @@ package com.historytalk.service.gamification;
 
 import com.historytalk.dto.gamification.CreateTierRequest;
 import com.historytalk.dto.gamification.TierPlanResponse;
+import com.historytalk.dto.gamification.FeatureResponse;
 import com.historytalk.dto.gamification.TierResponse;
+import com.historytalk.dto.gamification.UpdateTierFeaturesRequest;
 import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
+import com.historytalk.repository.payment.FeatureRepository;
 import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.TierRepository;
 import jakarta.annotation.PostConstruct;
@@ -32,6 +35,7 @@ public class TierServiceImpl implements TierService {
 
     private final TierRepository tierRepository;
     private final TierPlanRepository tierPlanRepository;
+    private final FeatureRepository featureRepository;
 
     @PostConstruct
     public void seedDefaultTiers() {
@@ -115,6 +119,7 @@ public class TierServiceImpl implements TierService {
                 .dailyToken(request.getDailyToken())
                 .isActive(request.getIsActive() != null ? request.getIsActive() : true)
                 .build();
+        tier.setFeatures(copyOf(request.getFeatureCodes()));
         Tier saved = tierRepository.save(tier);
         return mapToResponse(saved);
     }
@@ -148,6 +153,7 @@ public class TierServiceImpl implements TierService {
         if (request.getTitle() != null && !request.getTitle().isBlank()) tier.setTitle(request.getTitle());
         if (request.getDailyToken() != null) tier.setDailyToken(request.getDailyToken());
         if (request.getIsActive() != null) tier.setIsActive(request.getIsActive());
+        if (request.getFeatureCodes() != null) tier.setFeatures(copyOf(request.getFeatureCodes()));
         Tier saved = tierRepository.save(tier);
         return mapToResponse(saved);
     }
@@ -167,6 +173,33 @@ public class TierServiceImpl implements TierService {
         }
         tier.setDeletedAt(now);
         tierRepository.save(tier);
+    }
+
+    @Override
+    @Transactional
+    public TierResponse updateTierFeatures(String id, UpdateTierFeaturesRequest request) {
+        Tier tier = findTier(id);
+        tier.setFeatures(copyOf(request.getFeatureCodes()));
+        return mapToResponse(tierRepository.save(tier));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<FeatureResponse> getFeatureCatalog() {
+        return featureRepository.findAllByOrderByDisplayOrderAsc().stream()
+                .map(f -> FeatureResponse.builder()
+                        .code(f.getCode())
+                        .name(f.getName())
+                        .description(f.getDescription())
+                        .displayOrder(f.getDisplayOrder())
+                        .build())
+                .toList();
+    }
+
+    private static Set<FeatureCode> copyOf(Set<FeatureCode> codes) {
+        Set<FeatureCode> copy = EnumSet.noneOf(FeatureCode.class);
+        if (codes != null) copy.addAll(codes);
+        return copy;
     }
 
     private Tier findTier(String id) {

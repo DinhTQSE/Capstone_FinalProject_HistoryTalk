@@ -84,16 +84,41 @@ class TierPlanServiceImplTest {
             return p;
         });
 
-        TierPlanResponse response = service.create(request(pro.getTierId(), 6, 549_000));
+        TierPlanResponse response = service.create(request(pro.getTierId(), 12, 549_000));
 
         ArgumentCaptor<TierPlan> saved = ArgumentCaptor.forClass(TierPlan.class);
         verify(tierPlanRepository).save(saved.capture());
         assertThat(saved.getValue().getTier()).isSameAs(pro);
-        assertThat(saved.getValue().getDurationMonths()).isEqualTo(6);
+        assertThat(saved.getValue().getDurationMonths()).isEqualTo(12);
         assertThat(saved.getValue().getPrice()).isEqualTo(549_000);
         assertThat(saved.getValue().getDisplayOrder()).isZero();
         assertThat(saved.getValue().getIsActive()).isTrue();
         assertThat(response.getTierId()).isEqualTo(pro.getTierId());
         assertThat(response.getPrice()).isEqualTo(549_000);
+    }
+
+    @Test
+    @DisplayName("plan duration must be 1 or 12 months")
+    void planDurationMustBeOneOrTwelve() {
+        Tier plus = tier("PLUS", 1);
+        when(tierRepository.findById(plus.getTierId())).thenReturn(Optional.of(plus));
+        when(tierPlanRepository.save(any(TierPlan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> service.create(request(plus.getTierId(), 6, 100000)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessage("Gói thời hạn chỉ được là 1 tháng hoặc 12 tháng");
+        assertThat(service.create(request(plus.getTierId(), 1, 49000)).getDurationMonths()).isEqualTo(1);
+        assertThat(service.create(request(plus.getTierId(), 12, 499000)).getDurationMonths()).isEqualTo(12);
+    }
+
+    @Test
+    @DisplayName("update also enforces the 1 or 12 month rule")
+    void updateEnforcesDurationRule() {
+        Tier plus = tier("PLUS", 1);
+        TierPlan plan = TierPlan.builder().planId(UUID.randomUUID()).tier(plus).durationMonths(1).price(49000).build();
+        when(tierPlanRepository.findById(plan.getPlanId())).thenReturn(Optional.of(plan));
+        assertThatThrownBy(() -> service.update(plan.getPlanId().toString(), request(plus.getTierId(), 3, 100000)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("1 tháng hoặc 12 tháng");
     }
 }

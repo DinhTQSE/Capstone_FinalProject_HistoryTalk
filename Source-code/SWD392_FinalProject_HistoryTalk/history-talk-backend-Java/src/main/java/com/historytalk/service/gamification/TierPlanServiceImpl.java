@@ -40,6 +40,7 @@ public class TierPlanServiceImpl implements TierPlanService {
     @Override
     @Transactional
     public TierPlanResponse create(CreateTierPlanRequest request) {
+        validateDuration(request.getDurationMonths());
         Tier tier = findPaidTier(request.getTierId());
         if (tierPlanRepository.existsByTier_TierIdAndDurationMonthsAndDeletedAtIsNull(
                 tier.getTierId(), request.getDurationMonths())) {
@@ -60,6 +61,7 @@ public class TierPlanServiceImpl implements TierPlanService {
     @Transactional
     public TierPlanResponse update(String id, CreateTierPlanRequest request) {
         TierPlan plan = findPlan(id);
+        validateDuration(request.getDurationMonths());
         Tier tier = findPaidTier(request.getTierId());
         if (tierPlanRepository.existsByTier_TierIdAndDurationMonthsAndDeletedAtIsNullAndPlanIdNot(
                 tier.getTierId(), request.getDurationMonths(), plan.getPlanId())) {
@@ -80,6 +82,12 @@ public class TierPlanServiceImpl implements TierPlanService {
         TierPlan plan = findPlan(id);
         plan.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
         tierPlanRepository.save(plan);
+    }
+
+    private static void validateDuration(Integer months) {
+        if (months == null || (months != 1 && months != 12)) {
+            throw new InvalidRequestException("Gói thời hạn chỉ được là 1 tháng hoặc 12 tháng");
+        }
     }
 
     private TierPlan findPlan(String id) {

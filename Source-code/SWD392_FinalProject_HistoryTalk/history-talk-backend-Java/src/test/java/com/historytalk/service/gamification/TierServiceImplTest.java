@@ -2,6 +2,7 @@ package com.historytalk.service.gamification;
 
 import com.historytalk.dto.gamification.CreateTierRequest;
 import com.historytalk.dto.gamification.TierResponse;
+import com.historytalk.dto.gamification.UpdateTierFeaturesRequest;
 import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
@@ -18,6 +19,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -262,5 +264,117 @@ class TierServiceImplTest {
         assertThat(p1.getDeletedAt()).isNotNull();
         assertThat(p2.getDeletedAt()).isNotNull();
         verify(tierRepository).save(plus);
+    }
+
+    private static UpdateTierFeaturesRequest featuresRequest(FeatureCode... codes) {
+        UpdateTierFeaturesRequest r = new UpdateTierFeaturesRequest();
+        EnumSet<FeatureCode> set = EnumSet.noneOf(FeatureCode.class);
+        set.addAll(List.of(codes));
+        r.setFeatureCodes(set);
+        return r;
+    }
+
+    private Tier tierWithFeatures(String code, int level, FeatureCode... codes) {
+        UUID tierId = UUID.randomUUID();
+        Tier t = Tier.builder().tierId(tierId).code(code).title(code.toLowerCase()).level(level)
+                .dailyToken(5000).isActive(true).build();
+        EnumSet<FeatureCode> set = EnumSet.noneOf(FeatureCode.class);
+        set.addAll(List.of(codes));
+        t.setFeatures(set);
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(t));
+        return t;
+    }
+
+    @Test
+    @DisplayName("updateTierFeatures replaces the feature set")
+    void updateTierFeaturesReplacesSet() {
+        Tier plus = tierWithFeatures("PLUS", 1, FeatureCode.CHAT, FeatureCode.QUIZ);
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TierResponse r = tierService.updateTierFeatures(plus.getTierId().toString(),
+                featuresRequest(FeatureCode.CHAT, FeatureCode.EXAM));
+
+        assertThat(plus.getFeatures()).containsExactlyInAnyOrder(FeatureCode.CHAT, FeatureCode.EXAM);
+        assertThat(r.getFeatures()).containsExactly("CHAT", "EXAM");
+    }
+
+    @Test
+    @DisplayName("updateTierFeatures allows an empty set")
+    void updateTierFeaturesAllowsEmpty() {
+        Tier plus = tierWithFeatures("PLUS", 1, FeatureCode.CHAT);
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TierResponse r = tierService.updateTierFeatures(plus.getTierId().toString(), featuresRequest());
+
+        assertThat(plus.getFeatures()).isEmpty();
+        assertThat(r.getFeatures()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("updateTierFeatures works on the FREE tier")
+    void updateTierFeaturesOnFreeAllowed() {
+        Tier free = tierWithFeatures("FREE", 0, FeatureCode.VIDEO);
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        tierService.updateTierFeatures(free.getTierId().toString(), featuresRequest(FeatureCode.CHAT));
+
+        assertThat(free.getFeatures()).containsExactly(FeatureCode.CHAT);
+        verify(tierRepository).save(free);
+    }
+
+    @Test
+    @DisplayName("updateTierFeatures refuses a deleted or unknown tier")
+    void updateTierFeaturesNotFound() {
+        UUID tierId = UUID.randomUUID();
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> tierService.updateTierFeatures(tierId.toString(), featuresRequest(FeatureCode.CHAT)))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("createTier stores the requested features")
+    void createTierWithFeatures() {
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+        CreateTierRequest req = new CreateTierRequest("MAX", "max", 5, 20000, true);
+        req.setFeatureCodes(EnumSet.of(FeatureCode.VIDEO, FeatureCode.MAP));
+
+        TierResponse r = tierService.createTier(req);
+
+        assertThat(r.getFeatures()).containsExactly("VIDEO", "MAP");
+    }
+
+    @Test
+    @DisplayName("createTier without featureCodes gives an empty set")
+    void createTierWithoutFeatures() {
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        TierResponse r = tierService.createTier(new CreateTierRequest("MAX", "max", 5, 20000, true));
+
+        assertThat(r.getFeatures()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("updateTier with null featureCodes leaves the set unchanged")
+    void updateTierNullFeaturesKeepsSet() {
+        Tier plus = tierWithFeatures("PLUS", 1, FeatureCode.CHAT, FeatureCode.QUIZ);
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        tierService.updateTier(plus.getTierId().toString(), new CreateTierRequest("PLUS", "plus", 1, 5000, true));
+
+        assertThat(plus.getFeatures()).containsExactlyInAnyOrder(FeatureCode.CHAT, FeatureCode.QUIZ);
+    }
+
+    @Test
+    @DisplayName("updateTier with featureCodes replaces the set")
+    void updateTierWithFeaturesReplacesSet() {
+        Tier plus = tierWithFeatures("PLUS", 1, FeatureCode.CHAT);
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+        CreateTierRequest req = new CreateTierRequest("PLUS", "plus", 1, 5000, true);
+        req.setFeatureCodes(EnumSet.of(FeatureCode.MAP));
+
+        tierService.updateTier(plus.getTierId().toString(), req);
+
+        assertThat(plus.getFeatures()).containsExactly(FeatureCode.MAP);
     }
 }

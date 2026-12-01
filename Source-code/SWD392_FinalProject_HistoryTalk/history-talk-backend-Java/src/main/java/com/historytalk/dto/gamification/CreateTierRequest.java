@@ -4,7 +4,10 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import com.historytalk.entity.enums.FeatureCode;
 import lombok.*;
+
+import java.util.Set;
 
 @Getter
 @Setter
@@ -28,4 +31,15 @@ public class CreateTierRequest {
     private Integer dailyToken;
 
     private Boolean isActive = true;
+
+    /** Optional. Null means "no features" on create and "leave unchanged" on update. */
+    private Set<FeatureCode> featureCodes;
+
+    public CreateTierRequest(String code, String title, Integer level, Integer dailyToken, Boolean isActive) {
+        this.code = code;
+        this.title = title;
+        this.level = level;
+        this.dailyToken = dailyToken;
+        this.isActive = isActive;
+    }
 }
