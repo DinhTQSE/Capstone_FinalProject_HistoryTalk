@@ -149,9 +149,89 @@ class PaymentServiceUpgradeTest {
         verify(paymentOrderRepository, never()).save(any());
     }
 
+    @Test
+    void oldPaidTierIdChecksOutAsPlan() throws Exception {
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of());
+
+        service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
+
+        ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
+        verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
+        assertThat(saved.getValue().getPlan()).isSameAs(proPlan);
+        assertThat(saved.getValue().getTier()).isSameAs(proPlan.getTier());
+        assertThat(saved.getValue().getAmount()).isEqualTo(99_000);
+    }
+
+    @Test
+    void freeTierIdIsNotAPlan() {
+        UUID freeTierId = UUID.randomUUID();
+        when(tierPlanRepository.findById(freeTierId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.createPayOSCheckout(uid, freeTierId.toString()))
+                .isInstanceOf(com.historytalk.exception.ResourceNotFoundException.class)
+                .hasMessageContaining("Không tìm thấy gói hội viên");
+    }
+
+    @Test
+    void renewalOrderHasNoUpgradeLink() throws Exception {
+        TierPlan plus12 = plan("plus", 1, 499_000, 12);
+        when(tierPlanRepository.findById(plus12.getPlanId())).thenReturn(Optional.of(plus12));
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(activeHalfway(plusPlan, 49_000)));
+
+        service.createPayOSCheckout(uid, plus12.getPlanId().toString());
+
+        ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
+        verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
+        PaymentOrder order = saved.getValue();
+        assertThat(order.getUpgradeFromUserTier()).isNull();
+        assertThat(order.getUpgradeCreditAmount()).isNull();
+        assertThat(order.getAmount()).isEqualTo(499_000);
+    }
+
+    @Test
+    void upgradeOrderLinksRunningRow() throws Exception {
+        UserTier running = activeHalfway(plusPlan, 49_000);
+        UserTier queued = activeHalfway(plusPlan, 49_000);
+        queued.setStartTime(running.getEndTime());
+        queued.setEndTime(running.getEndTime().plusDays(30));
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(running, queued));
+
+        service.createPayOSCheckout(uid, proPlan.getPlanId().toString());
+
+        ArgumentCaptor<PaymentOrder> saved = ArgumentCaptor.forClass(PaymentOrder.class);
+        verify(paymentOrderRepository, atLeastOnce()).save(saved.capture());
+        PaymentOrder order = saved.getValue();
+        assertThat(order.getUpgradeFromUserTier()).isSameAs(running);
+        assertThat(order.getUpgradeCreditAmount()).isGreaterThan(24_500);
+        assertThat(order.getAmount() + order.getUpgradeCreditAmount()).isEqualTo(99_000);
+    }
+
+    @Test
+    void quoteReportsKindAndStart() {
+        UserTier running = activeHalfway(plusPlan, 49_000);
+        when(userTierRepository.findPaidChainByUid(eq(uid), any())).thenReturn(List.of(running));
+
+        UpgradeQuoteResponse q = service.getUpgradeQuote(uid, plusPlan.getPlanId().toString());
+
+        assertThat(q.getKind()).isEqualTo("RENEWAL");
+        assertThat(q.getUpgrade()).isFalse();
+        assertThat(q.getStartTime()).isEqualTo(java.time.format.DateTimeFormatter.ISO_INSTANT
+                .format(running.getEndTime().atZone(ZoneOffset.UTC).toInstant()));
+        assertThat(q.getTargetPlanId()).isEqualTo(plusPlan.getPlanId().toString());
+        assertThat(q.getTargetTierId()).isEqualTo(plusPlan.getPlanId().toString());
+        assertThat(q.getTargetTierCode()).isEqualTo("PLUS");
+        assertThat(q.getTargetTierNoMonth()).isEqualTo(1);
+        // controller ruling 1: current* comes from the running row even for a renewal
+        assertThat(q.getCurrentTierId()).isEqualTo(plusPlan.getPlanId().toString());
+        assertThat(q.getCurrentTierTitle()).isEqualTo("plus");
+        assertThat(q.getCurrentTierNoMonth()).isEqualTo(1);
+        assertThat(q.getCurrentEndTime()).isEqualTo(q.getStartTime());
+    }
+
     private static TierPlan plan(String title, int level, int price, int months) {
         Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
+                .code(title.toUpperCase())
                 .title(title)
                 .level(level)
                 .dailyToken(1_000)

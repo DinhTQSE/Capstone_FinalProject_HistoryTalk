@@ -7,6 +7,7 @@ import com.historytalk.dto.payment.CreatePaymentResponse;
 import com.historytalk.dto.payment.PaymentHistoryResponse;
 import com.historytalk.dto.payment.PayOSReturnRequest;
 import com.historytalk.dto.payment.PayOSReturnResponse;
+import com.historytalk.dto.gamification.TierPlanResponse;
 import com.historytalk.dto.payment.TierResponse;
 import com.historytalk.dto.payment.UpgradeQuoteResponse;
 import com.historytalk.dto.school.CreateSchoolTokenPurchaseRequest;
@@ -46,7 +47,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -64,11 +68,11 @@ public class PaymentService {
     private final TierUpgradeCalculator tierUpgradeCalculator;
 
     @Transactional
-    public CreatePaymentResponse createPayOSCheckout(UUID uid, String tierId) throws Exception {
+    public CreatePaymentResponse createPayOSCheckout(UUID uid, String planId) throws Exception {
         User user = userRepository.findById(uid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + uid));
 
-        TierPlan plan = loadPurchasablePlan(tierId);
+        TierPlan plan = loadPurchasablePlan(planId);
         Tier tier = plan.getTier();
 
         // Mid-period upgrade: the unused part of the active paid plan is deducted from the price.
@@ -200,31 +204,38 @@ public class PaymentService {
      * from the active paid plan when this is a mid-period upgrade. Saves nothing.
      */
     @Transactional(readOnly = true)
-    public UpgradeQuoteResponse getUpgradeQuote(UUID uid, String tierId) {
-        TierPlan plan = loadPurchasablePlan(tierId);
+    public UpgradeQuoteResponse getUpgradeQuote(UUID uid, String planId) {
+        TierPlan plan = loadPurchasablePlan(planId);
         Tier tier = plan.getTier();
-        UpgradeQuote quote = resolveQuote(uid, plan, LocalDateTime.now(ZoneOffset.UTC));
-        UserTier current = replaced(quote);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        List<UserTier> chain = userTierRepository.findPaidChainByUid(uid, now);
+        UpgradeQuote quote = tierUpgradeCalculator.quote(chain, plan, now);
+        // The "current" subscription is the running paid row, for renewals and upgrades alike
+        UserTier current = running(chain);
 
         return UpgradeQuoteResponse.builder()
-                .currentTierId(current != null ? currentPlanOrTierId(current) : null)
+                .currentTierId(current != null && current.getPlan() != null
+                        ? current.getPlan().getPlanId().toString() : null)
                 .currentTierTitle(current != null ? current.getTier().getTitle() : null)
-                .currentTierNoMonth(current != null && current.getPlan() != null ? current.getPlan().getDurationMonths() : null)
-                .currentEndTime(current != null ? current.getEndTime().toString() : null)
+                .currentTierNoMonth(current != null && current.getPlan() != null
+                        ? current.getPlan().getDurationMonths() : null)
+                .currentEndTime(current != null ? formatUtcIso(current.getEndTime()) : null)
                 .targetTierId(plan.getPlanId().toString())
+                .targetPlanId(plan.getPlanId().toString())
+                .targetTierCode(tier.getCode())
                 .targetTierTitle(tier.getTitle())
                 .targetTierNoMonth(plan.getDurationMonths())
                 .originalAmount(quote.originalAmount())
                 .creditAmount(quote.creditAmount())
                 .amountToPay(quote.amountToPay())
                 .upgrade(quote.kind() == PurchaseKind.UPGRADE)
+                .kind(quote.kind().name())
+                .startTime(formatUtcIso(quote.startTime()))
                 .build();
     }
 
-    private static String currentPlanOrTierId(UserTier current) {
-        return current.getPlan() != null
-                ? current.getPlan().getPlanId().toString()
-                : current.getTier().getTierId().toString();
+    private static UserTier running(List<UserTier> chain) {
+        return chain.isEmpty() ? null : chain.get(0);
     }
 
     private TierPlan loadPurchasablePlan(String planId) {
@@ -318,6 +329,36 @@ public class PaymentService {
         return tierPlanRepository.findPurchasable().stream()
                 .map(TierMapper::toTierResponse)
                 .toList();
+    }
+
+    /** Plan catalog: active paid tiers (level, then insertion order of their plans) with their purchasable plans. */
+    @Transactional(readOnly = true)
+    public List<com.historytalk.dto.gamification.TierResponse> listPlanCatalog() {
+        // findPurchasable() is ordered by tier level then duration; LinkedHashMap keeps that order
+        Map<UUID, List<TierPlan>> byTier = new LinkedHashMap<>();
+        for (TierPlan plan : tierPlanRepository.findPurchasable()) {
+            byTier.computeIfAbsent(plan.getTier().getTierId(), k -> new ArrayList<>()).add(plan);
+        }
+        return byTier.values().stream().map(plans -> {
+            Tier tier = plans.get(0).getTier();
+            return com.historytalk.dto.gamification.TierResponse.builder()
+                    .tierId(tier.getTierId())
+                    .code(tier.getCode())
+                    .title(tier.getTitle())
+                    .level(tier.getLevel())
+                    .dailyToken(tier.getDailyToken())
+                    .isActive(tier.getIsActive())
+                    .plans(plans.stream().map(p -> TierPlanResponse.builder()
+                            .planId(p.getPlanId())
+                            .tierId(tier.getTierId())
+                            .durationMonths(p.getDurationMonths())
+                            .price(p.getPrice())
+                            .label(p.getLabel())
+                            .displayOrder(p.getDisplayOrder())
+                            .isActive(p.getIsActive())
+                            .build()).toList())
+                    .build();
+        }).toList();
     }
 
     @Transactional

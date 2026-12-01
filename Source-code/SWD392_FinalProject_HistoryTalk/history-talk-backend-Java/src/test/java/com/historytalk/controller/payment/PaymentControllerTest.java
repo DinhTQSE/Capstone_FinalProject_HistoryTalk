@@ -187,6 +187,36 @@ class PaymentControllerTest {
     }
 
     @Test
+    void upgradeQuoteAcceptsDeprecatedTierIdParam() throws Exception {
+        when(paymentService.getUpgradeQuote(eq(userId), eq("X")))
+                .thenReturn(com.historytalk.dto.payment.UpgradeQuoteResponse.builder().kind("NEW").build());
+
+        mockMvc.perform(get("/api/v1/payments/upgrade-quote").param("tierId", "X"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kind").value("NEW"));
+        org.mockito.Mockito.verify(paymentService).getUpgradeQuote(userId, "X");
+    }
+
+    @Test
+    void upgradeQuoteRequiresExactlyOneParam() throws Exception {
+        mockMvc.perform(get("/api/v1/payments/upgrade-quote")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/payments/upgrade-quote").param("planId", "A").param("tierId", "B"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void checkoutPrefersPlanIdOverTierId() throws Exception {
+        when(paymentService.createPayOSCheckout(eq(userId), eq("A")))
+                .thenReturn(CreatePaymentResponse.builder().status("PENDING").build());
+
+        mockMvc.perform(post("/api/v1/payments/checkout")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"planId\":\"A\",\"tierId\":\"B\"}"))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(paymentService).createPayOSCheckout(userId, "A");
+    }
+
+    @Test
     @DisplayName("P4: POST /api/v1/payments/checkout is restricted to CUSTOMER")
     void createCheckout_isCustomerOnly() throws Exception {
         Method method = PaymentController.class.getMethod("createCheckout", CreatePaymentRequest.class);

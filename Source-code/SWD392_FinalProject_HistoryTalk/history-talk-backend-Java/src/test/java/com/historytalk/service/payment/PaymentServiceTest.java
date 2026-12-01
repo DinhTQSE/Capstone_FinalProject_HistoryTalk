@@ -409,6 +409,47 @@ class PaymentServiceTest {
     }
 
     @Test
+    void compatTierListMapsPlansToOldShape() {
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2)
+                .dailyToken(10_000).isActive(true).build();
+        TierPlan pro12 = planOf(pro, 12, 999_000);
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(pro12));
+
+        List<TierResponse> tiers = paymentService.listActiveTiers();
+
+        assertThat(tiers).hasSize(1);
+        assertThat(tiers.get(0).getTierId()).isEqualTo(pro12.getPlanId().toString());
+        assertThat(tiers.get(0).getTitle()).isEqualTo("Pro");
+        assertThat(tiers.get(0).getAmount()).isEqualTo(999_000);
+        assertThat(tiers.get(0).getNoMonth()).isEqualTo(12);
+        assertThat(tiers.get(0).getLimitedToken()).isEqualTo(10_000);
+    }
+
+    @Test
+    void planCatalogGroupsPlansUnderTiers() {
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2)
+                .dailyToken(10_000).isActive(true).build();
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(
+                planOf(plusTier, 1, 49_000), planOf(plusTier, 12, 499_000),
+                planOf(pro, 1, 99_000), planOf(pro, 12, 999_000)));
+
+        List<com.historytalk.dto.gamification.TierResponse> catalog = paymentService.listPlanCatalog();
+
+        assertThat(catalog).hasSize(2);
+        assertThat(catalog.get(0).getCode()).isEqualTo("PLUS");
+        assertThat(catalog.get(1).getCode()).isEqualTo("PRO");
+        assertThat(catalog.get(0).getPlans()).extracting(p -> p.getDurationMonths()).containsExactly(1, 12);
+        assertThat(catalog.get(1).getPlans()).extracting(p -> p.getDurationMonths()).containsExactly(1, 12);
+        assertThat(catalog.get(1).getPlans().get(1).getPrice()).isEqualTo(999_000);
+        assertThat(catalog.get(1).getPlans().get(1).getTierId()).isEqualTo(pro.getTierId());
+    }
+
+    private static TierPlan planOf(Tier tier, int months, int price) {
+        return TierPlan.builder().planId(UUID.randomUUID()).tier(tier).durationMonths(months)
+                .price(price).isActive(true).build();
+    }
+
+    @Test
     @DisplayName("WF-05: getMyPaymentHistory returns customer payment orders newest first")
     void getMyPaymentHistory_ReturnsCustomerOrdersNewestFirst() {
         PaymentOrder order = PaymentOrder.builder()

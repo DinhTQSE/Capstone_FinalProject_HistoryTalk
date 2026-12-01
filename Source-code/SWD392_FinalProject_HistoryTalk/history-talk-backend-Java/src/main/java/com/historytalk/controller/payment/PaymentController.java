@@ -11,6 +11,7 @@ import com.historytalk.dto.payment.PayOSReturnResponse;
 import com.historytalk.dto.payment.TierResponse;
 import com.historytalk.dto.payment.UpgradeQuoteResponse;
 import com.historytalk.entity.enums.PaymentOrderStatus;
+import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.service.payment.PaymentService;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -38,7 +39,7 @@ public class PaymentController {
     public ResponseEntity<ApiResponse<CreatePaymentResponse>> createCheckout(
             @RequestBody CreatePaymentRequest request) throws Exception {
         UUID uid = UUID.fromString(SecurityUtils.getUserId());
-        CreatePaymentResponse response = paymentService.createPayOSCheckout(uid, request.getTierId());
+        CreatePaymentResponse response = paymentService.createPayOSCheckout(uid, request.resolvedPlanId());
         return ResponseEntity.ok(ApiResponse.success(response, "Tạo phiên thanh toán thành công"));
     }
 
@@ -49,9 +50,15 @@ public class PaymentController {
      */
     @GetMapping("/upgrade-quote")
     @PreAuthorize("hasAnyRole('CUSTOMER','SCHOOL_ADMIN')")
-    public ResponseEntity<ApiResponse<UpgradeQuoteResponse>> getUpgradeQuote(@RequestParam String tierId) {
+    public ResponseEntity<ApiResponse<UpgradeQuoteResponse>> getUpgradeQuote(@RequestParam(required = false) String planId,
+            @RequestParam(required = false) @Deprecated String tierId) {
+        boolean hasPlan = planId != null && !planId.isBlank();
+        boolean hasTier = tierId != null && !tierId.isBlank();
+        if (hasPlan == hasTier) {
+            throw new InvalidRequestException("Cần truyền đúng một trong hai tham số planId hoặc tierId");
+        }
         UUID uid = UUID.fromString(SecurityUtils.getUserId());
-        UpgradeQuoteResponse response = paymentService.getUpgradeQuote(uid, tierId);
+        UpgradeQuoteResponse response = paymentService.getUpgradeQuote(uid, hasPlan ? planId : tierId);
         return ResponseEntity.ok(ApiResponse.success(response, "Tính giá nâng cấp gói thành công"));
     }
 
@@ -85,9 +92,15 @@ public class PaymentController {
     }
 
     /**
-     * Lists all active tiers available for purchase.
+     * Plan catalog: active paid tiers, each with its active plans, ordered by level then duration.
      * Public — no authentication required.
      */
+    @GetMapping("/plans")
+    public ResponseEntity<ApiResponse<List<com.historytalk.dto.gamification.TierResponse>>> listPlans() {
+        return ResponseEntity.ok(ApiResponse.success(paymentService.listPlanCatalog(), "Lấy danh sách gói hội viên thành công"));
+    }
+
+    /** Compat flat list: one entry per purchasable plan. Public. */
     @GetMapping("/tiers")
     public ResponseEntity<ApiResponse<List<TierResponse>>> listTiers() {
         List<TierResponse> tiers = paymentService.listActiveTiers();
