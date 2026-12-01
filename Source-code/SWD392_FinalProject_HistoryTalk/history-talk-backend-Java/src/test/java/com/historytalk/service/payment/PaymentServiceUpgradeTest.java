@@ -260,6 +260,9 @@ class PaymentServiceUpgradeTest {
         assertThat(order.getPaidAt()).isNotNull();
         assertThat(order.getBonusDays()).isEqualTo(31);
         assertThat(order.getPaymentLinkId()).isNull();
+        assertThat(order.getUpgradeFromUserTier()).isSameAs(plusSub);
+        assertThat(order.getUpgradeCreditAmount()).isEqualTo(99_000);
+        assertThat(order.getExpiredAt()).isNull();
         verify(payOS, never()).paymentRequests();
         verify(paymentFulfillmentService, org.mockito.Mockito.times(1)).fulfillLockedPaidOrder(order);
         assertThat(res.getStatus()).isEqualTo("PAID");
@@ -279,6 +282,21 @@ class PaymentServiceUpgradeTest {
         assertThatThrownBy(() -> service.createPayOSCheckout(uid, proPlan.getPlanId().toString()))
                 .isInstanceOf(DataConflictException.class)
                 .hasMessage("Không thể kích hoạt gói. Vui lòng thử lại sau.");
+    }
+
+    @Test
+    void concurrentZeroAmountUpgradeRefusedWhenChainChanged() {
+        UserTier plusSub = activeHalfway(plusPlan, 49_000);
+        UserTier newProRow = activeHalfway(proPlan, 99_000);
+        when(userTierRepository.findPaidChainByUid(eq(uid), any()))
+                .thenReturn(List.of(plusSub)).thenReturn(List.of(newProRow));
+        org.mockito.Mockito.doReturn(zeroQuote(plusSub)).doReturn(zeroQuote(newProRow))
+                .when(tierUpgradeCalculator).quote(any(), any(), any());
+
+        assertThatThrownBy(() -> service.createPayOSCheckout(uid, proPlan.getPlanId().toString()))
+                .isInstanceOf(DataConflictException.class)
+                .hasMessage("Gói của bạn vừa thay đổi. Vui lòng tải lại và thử lại.");
+        verify(paymentFulfillmentService, never()).fulfillLockedPaidOrder(any());
     }
 
     @Test
@@ -311,8 +329,8 @@ class PaymentServiceUpgradeTest {
 
         assertThat(q.getCurrentEndTime()).isEqualTo(java.time.format.DateTimeFormatter.ISO_INSTANT
                 .format(second.getEndTime().atZone(ZoneOffset.UTC).toInstant()));
-        assertThat(q.getCurrentDaysRemaining()).isBetween(45, 46);
-        assertThat(q.getBonusDays()).isNotNull();
+        assertThat(q.getCurrentDaysRemaining()).isEqualTo(46);
+        assertThat(q.getBonusDays()).isZero();
     }
 
     private static TierPlan plan(String title, int level, int price, int months) {
