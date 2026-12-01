@@ -5,6 +5,8 @@ import com.historytalk.dto.gamification.TierPlanResponse;
 import com.historytalk.dto.gamification.TierResponse;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
+import com.historytalk.exception.DataConflictException;
+import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.TierRepository;
@@ -14,6 +16,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -75,7 +79,7 @@ public class TierServiceImpl implements TierService {
     @Override
     @Transactional(readOnly = true)
     public List<TierResponse> getAllTiers() {
-        return tierRepository.findAll().stream()
+        return tierRepository.findAllNotDeletedWithPlans().stream()
                 .map(this::mapToResponse)
                 .toList();
     }
@@ -83,16 +87,21 @@ public class TierServiceImpl implements TierService {
     @Override
     @Transactional(readOnly = true)
     public TierResponse getTierById(String id) {
-        Tier tier = tierRepository.findById(UUID.fromString(id))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gói hội viên: " + id));
-        return mapToResponse(tier);
+        return mapToResponse(findTier(id));
     }
 
     @Override
     @Transactional
     public TierResponse createTier(CreateTierRequest request) {
+        String code = request.getCode().trim().toUpperCase();
+        if (tierRepository.existsByCodeAndDeletedAtIsNull(code)) {
+            throw new DataConflictException("Mã gói hội viên đã tồn tại: " + code);
+        }
+        if (tierRepository.existsByLevelAndDeletedAtIsNull(request.getLevel())) {
+            throw new DataConflictException("Cấp độ gói hội viên đã tồn tại: " + request.getLevel());
+        }
         Tier tier = Tier.builder()
-                .code(request.getCode())
+                .code(code)
                 .title(request.getTitle())
                 .level(request.getLevel())
                 .dailyToken(request.getDailyToken())
@@ -105,11 +114,21 @@ public class TierServiceImpl implements TierService {
     @Override
     @Transactional
     public TierResponse updateTier(String id, CreateTierRequest request) {
-        Tier tier = tierRepository.findById(UUID.fromString(id))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gói hội viên: " + id));
-        if (request.getCode() != null && !request.getCode().isBlank()) tier.setCode(request.getCode());
+        Tier tier = findTier(id);
+        if (request.getCode() != null && !request.getCode().isBlank()) {
+            String code = request.getCode().trim().toUpperCase();
+            if (tierRepository.existsByCodeAndDeletedAtIsNullAndTierIdNot(code, tier.getTierId())) {
+                throw new DataConflictException("Mã gói hội viên đã tồn tại: " + code);
+            }
+            tier.setCode(code);
+        }
+        if (request.getLevel() != null) {
+            if (tierRepository.existsByLevelAndDeletedAtIsNullAndTierIdNot(request.getLevel(), tier.getTierId())) {
+                throw new DataConflictException("Cấp độ gói hội viên đã tồn tại: " + request.getLevel());
+            }
+            tier.setLevel(request.getLevel());
+        }
         if (request.getTitle() != null && !request.getTitle().isBlank()) tier.setTitle(request.getTitle());
-        if (request.getLevel() != null) tier.setLevel(request.getLevel());
         if (request.getDailyToken() != null) tier.setDailyToken(request.getDailyToken());
         if (request.getIsActive() != null) tier.setIsActive(request.getIsActive());
         Tier saved = tierRepository.save(tier);
@@ -119,9 +138,23 @@ public class TierServiceImpl implements TierService {
     @Override
     @Transactional
     public void deleteTier(String id) {
-        Tier tier = tierRepository.findById(UUID.fromString(id))
+        Tier tier = findTier(id);
+        if ("FREE".equalsIgnoreCase(tier.getCode())) {
+            throw new InvalidRequestException("Không thể xóa gói miễn phí");
+        }
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (tier.getPlans() != null) {
+            tier.getPlans().stream()
+                    .filter(p -> p.getDeletedAt() == null)
+                    .forEach(p -> p.setDeletedAt(now));
+        }
+        tier.setDeletedAt(now);
+        tierRepository.save(tier);
+    }
+
+    private Tier findTier(String id) {
+        return tierRepository.findNotDeletedWithPlansById(UUID.fromString(id))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy gói hội viên: " + id));
-        tierRepository.delete(tier);
     }
 
     private TierResponse mapToResponse(Tier t) {

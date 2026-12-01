@@ -22,4 +22,13 @@ public interface TierPlanRepository extends JpaRepository<TierPlan, UUID> {
     List<TierPlan> findPurchasable();
 
     boolean existsByTier_TierIdAndDurationMonthsAndDeletedAtIsNull(UUID tierId, Integer durationMonths);
+
+    boolean existsByTier_TierIdAndDurationMonthsAndDeletedAtIsNullAndPlanIdNot(UUID tierId, Integer durationMonths, UUID planId);
+
+    @Query("""
+            SELECT p FROM TierPlan p JOIN FETCH p.tier t
+            WHERE p.deletedAt IS NULL AND t.deletedAt IS NULL
+            ORDER BY t.level, p.durationMonths
+            """)
+    List<TierPlan> findAllNotDeleted();
 }

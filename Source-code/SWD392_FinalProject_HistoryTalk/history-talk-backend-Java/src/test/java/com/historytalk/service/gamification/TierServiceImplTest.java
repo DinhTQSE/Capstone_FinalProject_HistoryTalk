@@ -4,6 +4,8 @@ import com.historytalk.dto.gamification.CreateTierRequest;
 import com.historytalk.dto.gamification.TierResponse;
 import com.historytalk.entity.payment.Tier;
 import com.historytalk.entity.payment.TierPlan;
+import com.historytalk.exception.DataConflictException;
+import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.TierRepository;
@@ -78,8 +80,8 @@ class TierServiceImplTest {
                 .isActive(true)
                 .build();
 
-        when(tierRepository.findAll()).thenReturn(List.of(tier));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(tier));
+        when(tierRepository.findAllNotDeletedWithPlans()).thenReturn(List.of(tier));
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(tier));
 
         List<TierResponse> all = tierService.getAllTiers();
         TierResponse single = tierService.getTierById(tierId.toString());
@@ -119,7 +121,7 @@ class TierServiceImplTest {
                 .dailyToken(10000)
                 .isActive(true)
                 .build();
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(existing));
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(existing));
 
         CreateTierRequest updateReq = new CreateTierRequest("PRO", "pro-max", 2, 12000, false);
         TierResponse updated = tierService.updateTier(tierId.toString(), updateReq);
@@ -128,16 +130,64 @@ class TierServiceImplTest {
         assertThat(updated.getIsActive()).isFalse();
 
         tierService.deleteTier(tierId.toString());
-        verify(tierRepository).delete(existing);
+        verify(tierRepository, org.mockito.Mockito.times(2)).save(existing);
+        assertThat(existing.getDeletedAt()).isNotNull();
     }
 
     @Test
     @DisplayName("getTierById throws ResourceNotFoundException when tier does not exist")
     void getTierById_NotFound_ThrowsException() {
         UUID tierId = UUID.randomUUID();
-        when(tierRepository.findById(tierId)).thenReturn(Optional.empty());
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> tierService.getTierById(tierId.toString()))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("createTier refuses a duplicate level")
+    void createRejectsDuplicateLevel() {
+        when(tierRepository.existsByLevelAndDeletedAtIsNull(2)).thenReturn(true);
+
+        assertThatThrownBy(() -> tierService.createTier(new CreateTierRequest("max", "max", 2, 20000, true)))
+                .isInstanceOf(DataConflictException.class);
+    }
+
+    @Test
+    @DisplayName("createTier uppercases the code and refuses a duplicate code")
+    void createUppercasesAndRejectsDuplicateCode() {
+        when(tierRepository.existsByCodeAndDeletedAtIsNull("PRO")).thenReturn(true);
+
+        assertThatThrownBy(() -> tierService.createTier(new CreateTierRequest("pro", "pro", 5, 20000, true)))
+                .isInstanceOf(DataConflictException.class);
+    }
+
+    @Test
+    @DisplayName("deleteTier refuses the FREE tier")
+    void deleteFreeTierRefused() {
+        UUID tierId = UUID.randomUUID();
+        Tier free = Tier.builder().tierId(tierId).code("FREE").title("free").level(0).dailyToken(1500).build();
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(free));
+
+        assertThatThrownBy(() -> tierService.deleteTier(tierId.toString()))
+                .isInstanceOf(InvalidRequestException.class);
+    }
+
+    @Test
+    @DisplayName("deleteTier soft-deletes the tier together with its plans")
+    void deleteTierSoftDeletesItsPlans() {
+        UUID tierId = UUID.randomUUID();
+        Tier plus = Tier.builder().tierId(tierId).code("PLUS").title("plus").level(1).dailyToken(5000).build();
+        TierPlan p1 = TierPlan.builder().planId(UUID.randomUUID()).tier(plus).durationMonths(1).price(49000).build();
+        TierPlan p2 = TierPlan.builder().planId(UUID.randomUUID()).tier(plus).durationMonths(12).price(499000).build();
+        plus.setPlans(List.of(p1, p2));
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(plus));
+
+        tierService.deleteTier(tierId.toString());
+
+        assertThat(plus.getDeletedAt()).isNotNull();
+        assertThat(p1.getDeletedAt()).isNotNull();
+        assertThat(p2.getDeletedAt()).isNotNull();
+        verify(tierRepository).save(plus);
     }
 }

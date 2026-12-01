@@ -17,6 +17,27 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
 
     long countByIsActiveTrueAndDeletedAtIsNull();
 
+    @Query("""
+            SELECT DISTINCT t FROM PaymentTier t LEFT JOIN FETCH t.plans
+            WHERE t.deletedAt IS NULL
+            ORDER BY t.level
+            """)
+    List<Tier> findAllNotDeletedWithPlans();
+
+    @Query("""
+            SELECT t FROM PaymentTier t LEFT JOIN FETCH t.plans
+            WHERE t.tierId = :tierId AND t.deletedAt IS NULL
+            """)
+    java.util.Optional<Tier> findNotDeletedWithPlansById(@org.springframework.data.repository.query.Param("tierId") UUID tierId);
+
+    boolean existsByCodeAndDeletedAtIsNull(String code);
+
+    boolean existsByCodeAndDeletedAtIsNullAndTierIdNot(String code, UUID tierId);
+
+    boolean existsByLevelAndDeletedAtIsNull(Integer level);
+
+    boolean existsByLevelAndDeletedAtIsNullAndTierIdNot(Integer level, UUID tierId);
+
     @Query(value = """
             SELECT MIN(CAST(t.tier_id AS text)) AS "tierId",
                    LOWER(t.title) AS "tierTitle",
