@@ -134,6 +134,42 @@ class TierServiceImplTest {
         assertThat(existing.getDeletedAt()).isNotNull();
     }
 
+    private Tier freeTier() {
+        UUID tierId = UUID.randomUUID();
+        Tier free = Tier.builder().tierId(tierId).code("FREE").title("free").level(0).dailyToken(1500).isActive(true).build();
+        when(tierRepository.findNotDeletedWithPlansById(tierId)).thenReturn(Optional.of(free));
+        return free;
+    }
+
+    @Test
+    @DisplayName("updateTier refuses changing the FREE tier level")
+    void updateTier_freeLevelChangeRefused() {
+        Tier free = freeTier();
+        assertThatThrownBy(() -> tierService.updateTier(free.getTierId().toString(),
+                new CreateTierRequest("FREE", "free", 3, 1500, true)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("gói miễn phí");
+    }
+
+    @Test
+    @DisplayName("updateTier refuses deactivating the FREE tier")
+    void updateTier_freeDeactivateRefused() {
+        Tier free = freeTier();
+        assertThatThrownBy(() -> tierService.updateTier(free.getTierId().toString(),
+                new CreateTierRequest("FREE", "free", 0, 1500, false)))
+                .isInstanceOf(InvalidRequestException.class);
+    }
+
+    @Test
+    @DisplayName("updateTier allows editing the FREE tier daily token")
+    void updateTier_freeDailyTokenAllowed() {
+        Tier free = freeTier();
+        when(tierRepository.save(any(Tier.class))).thenAnswer(inv -> inv.getArgument(0));
+        TierResponse r = tierService.updateTier(free.getTierId().toString(),
+                new CreateTierRequest("free", "free", 0, 2000, true));
+        assertThat(r.getDailyToken()).isEqualTo(2000);
+    }
+
     @Test
     @DisplayName("getTierById throws ResourceNotFoundException when tier does not exist")
     void getTierById_NotFound_ThrowsException() {

@@ -333,6 +333,20 @@ class PaymentFulfillmentServiceTest {
         verify(userTierRepository, never()).save(any(UserTier.class));
     }
 
+    @Test
+    void softDeletedPlanStillFulfillsPaidOrder() {
+        User user = customer(0);
+        Tier tier = tierOf("plus", 1, 100);
+        TierPlan plan = planOf(tier, 49_000, 1);
+        plan.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        PaymentOrder order = paidOrder(user, plan, 500000005L);
+        stubFulfillment(order);
+
+        assertThat(paymentFulfillmentService.fulfillPaidOrder(order.getOrderCode())).isTrue();
+        assertThat(order.getFulfillmentStatus()).isEqualTo(PaymentFulfillmentStatus.FULFILLED);
+        verify(userTierRepository).save(any(UserTier.class));
+    }
+
     private void stubFulfillment(PaymentOrder order) {
         when(paymentOrderRepository.findByOrderCodeForUpdate(order.getOrderCode())).thenReturn(Optional.of(order));
         when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));

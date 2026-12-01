@@ -5,7 +5,7 @@
 
 -- 1. tier: code + level, limited_token becomes daily_token, amount/no_month turn nullable (kept for rollback only).
 ALTER TABLE historical_schema.tier
-    ADD COLUMN IF NOT EXISTS code  VARCHAR(30),
+    ADD COLUMN IF NOT EXISTS code  VARCHAR(50),
     ADD COLUMN IF NOT EXISTS level INTEGER;
 ALTER TABLE historical_schema.tier RENAME COLUMN limited_token TO daily_token;
 ALTER TABLE historical_schema.tier ALTER COLUMN amount   DROP NOT NULL;

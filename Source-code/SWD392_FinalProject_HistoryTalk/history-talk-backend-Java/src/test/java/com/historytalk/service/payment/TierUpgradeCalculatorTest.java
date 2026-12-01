@@ -71,7 +71,8 @@ class TierUpgradeCalculatorTest {
         UserTier pro = sub(plan(PRO, 1, 99_000), order(99_000, null), at(2026, 11, 1), at(2026, 12, 1));
         assertThatThrownBy(() -> calc.quote(List.of(pro), plan(PLUS, 1, 49_000), at(2026, 11, 16)))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("thấp hơn");
+                .hasMessageContaining("thấp hơn")
+                .hasMessageContaining("2026-12-01T00:00:00Z");
     }
 
     @Test

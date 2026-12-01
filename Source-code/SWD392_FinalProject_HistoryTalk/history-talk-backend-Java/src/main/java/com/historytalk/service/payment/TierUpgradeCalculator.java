@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 
@@ -76,7 +78,7 @@ public class TierUpgradeCalculator {
             throw new InvalidRequestException(
                     "Không thể chuyển xuống gói thấp hơn khi gói hiện tại còn hạn. Gói hiện tại: '"
                             + (top.getTier() != null ? top.getTier().getTitle() : "unknown")
-                            + "', hết hạn " + top.getEndTime() + ".");
+                            + "', hết hạn " + DateTimeFormatter.ISO_INSTANT.format(top.getEndTime().atZone(ZoneOffset.UTC).toInstant()) + ".");
         }
 
         int credit = paidChain.stream().mapToInt(ut -> credit(ut, now)).sum();

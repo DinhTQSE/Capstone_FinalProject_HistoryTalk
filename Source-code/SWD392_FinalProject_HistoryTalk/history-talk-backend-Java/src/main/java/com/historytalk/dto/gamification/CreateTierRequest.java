@@ -3,6 +3,7 @@ package com.historytalk.dto.gamification;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 @Getter
@@ -12,6 +13,7 @@ import lombok.*;
 public class CreateTierRequest {
 
     @NotBlank(message = "Mã gói không được để trống")
+    @Size(max = 50, message = "Mã gói tối đa 50 ký tự")
     private String code;
 
     @NotBlank(message = "Title không được để trống")

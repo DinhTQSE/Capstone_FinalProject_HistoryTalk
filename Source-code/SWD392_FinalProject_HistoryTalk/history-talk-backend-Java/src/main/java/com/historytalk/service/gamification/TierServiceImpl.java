@@ -115,6 +115,15 @@ public class TierServiceImpl implements TierService {
     @Transactional
     public TierResponse updateTier(String id, CreateTierRequest request) {
         Tier tier = findTier(id);
+        if ("FREE".equals(tier.getCode())) {
+            boolean codeChanged = request.getCode() != null && !request.getCode().isBlank()
+                    && !"FREE".equals(request.getCode().trim().toUpperCase());
+            boolean levelChanged = request.getLevel() != null && request.getLevel() != 0;
+            boolean deactivated = Boolean.FALSE.equals(request.getIsActive());
+            if (codeChanged || levelChanged || deactivated) {
+                throw new InvalidRequestException("Không thể thay đổi mã, cấp độ hoặc tắt gói miễn phí");
+            }
+        }
         if (request.getCode() != null && !request.getCode().isBlank()) {
             String code = request.getCode().trim().toUpperCase();
             if (tierRepository.existsByCodeAndDeletedAtIsNullAndTierIdNot(code, tier.getTierId())) {

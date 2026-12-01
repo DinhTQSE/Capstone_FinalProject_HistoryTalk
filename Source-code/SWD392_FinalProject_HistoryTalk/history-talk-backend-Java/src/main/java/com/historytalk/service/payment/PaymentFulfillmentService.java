@@ -98,7 +98,7 @@ public class PaymentFulfillmentService {
             if (user == null || user.getDeletedAt() != null) {
                 throw new IllegalStateException("Người dùng của đơn hàng không tồn tại hoặc đã bị xóa");
             }
-            if (plan == null || plan.getDeletedAt() != null || plan.getTier() == null) {
+            if (plan == null || plan.getTier() == null) {
                 throw new IllegalStateException("Gói hội viên của đơn hàng không tồn tại hoặc đã bị xóa");
             }
             Tier newTier = plan.getTier();

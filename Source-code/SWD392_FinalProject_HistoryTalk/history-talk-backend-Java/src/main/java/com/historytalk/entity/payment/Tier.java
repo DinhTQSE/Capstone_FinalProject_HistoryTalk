@@ -30,7 +30,7 @@ public class Tier {
     private UUID tierId;
 
     /** Stable identifier, e.g. "FREE", "PLUS", "PRO" */
-    @Column(name = "code", length = 30)
+    @Column(name = "code", length = 50)
     private String code;
 
     @Column(name = "title", length = 50, nullable = false)
