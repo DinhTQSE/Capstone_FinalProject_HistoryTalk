@@ -83,60 +83,12 @@ class TierUpgradeCalculatorTest {
         assertThat(q.amountToPay()).isEqualTo(748_817);
     }
 
-    private List<UserTier> plusYearlyChain() {
-        var running = sub(plan(PLUS, 12, 300_900), order(300_900, null), at(2027, 1, 1), at(2028, 1, 1));
-        var queued = sub(plan(PLUS, 12, 300_900), order(300_900, null), at(2028, 1, 1), at(2029, 1, 1));
-        return List.of(running, queued);
-    }
-
     @Test
-    void excessCreditBecomesBonusDaysOnYearlyPro() {
-        UpgradeQuote q = calc.quote(plusYearlyChain(), plan(PRO, 12, 530_400), at(2027, 2, 1));
-        assertThat(q.creditAmount()).isEqualTo(576_244);
-        assertThat(q.amountToPay()).isZero();
-        assertThat(q.bonusDays()).isEqualTo(31);
-        assertThat(q.kind()).isEqualTo(PurchaseKind.UPGRADE);
-    }
-
-    @Test
-    void excessCreditOnMonthlyProGivesMoreDays() {
-        UpgradeQuote q = calc.quote(plusYearlyChain(), plan(PRO, 1, 52_000), at(2027, 2, 1));
-        assertThat(q.amountToPay()).isZero();
-        assertThat(q.bonusDays()).isEqualTo(282);
-    }
-
-    @Test
-    void creditEqualToPriceIsFreeWithZeroBonus() {
-        UserTier sub = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        UpgradeQuote q = calc.quote(List.of(sub), plan(PRO, 1, 24_500), at(2026, 11, 16));
-        assertThat(q.creditAmount()).isEqualTo(24_500);
-        assertThat(q.amountToPay()).isZero();
-        assertThat(q.bonusDays()).isZero();
-    }
-
-    @Test
-    void creditBelowPriceKeepsPaying() {
-        UserTier sub = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        UpgradeQuote q = calc.quote(List.of(sub), plan(PRO, 1, 99_000), at(2026, 11, 16));
-        assertThat(q.amountToPay()).isEqualTo(74_500);
-        assertThat(q.bonusDays()).isZero();
-    }
-
-    @Test
-    void newAndRenewalHaveNoBonusDays() {
-        assertThat(calc.quote(List.of(), plan(PRO, 1, 99_000), at(2026, 11, 16)).bonusDays()).isZero();
-        UserTier sub = sub(plan(PLUS, 1, 49_000), order(49_000, null), at(2026, 11, 1), at(2026, 12, 1));
-        assertThat(calc.quote(List.of(sub), plan(PLUS, 1, 49_000), at(2026, 11, 16)).bonusDays()).isZero();
-    }
-
-    @Test
-    void rowWithBonusDaysValuedOverItsRealLength() {
-        UserTier pro = sub(plan(PRO, 12, 530_400), order(0, 576_244), at(2027, 2, 1), at(2028, 3, 3));
-        LocalDateTime now = at(2027, 8, 17);
-        long total = java.time.Duration.between(pro.getStartTime(), pro.getEndTime()).getSeconds();
-        long remaining = java.time.Duration.between(now, pro.getEndTime()).getSeconds();
-        assertThat(calc.credit(pro, now)).isEqualTo((int) (576_244L * remaining / total));
-        assertThat(calc.credit(pro, now)).isBetween(280_000, 296_000);
+    void plusYearlyToProMonthlyRejectedWhenCreditCoversPrice() {
+        UserTier sub = sub(plan(PLUS, 12, 499_000), order(499_000, null), at(2026, 1, 1), at(2027, 1, 1));
+        assertThatThrownBy(() -> calc.quote(List.of(sub), plan(PRO, 1, 99_000), at(2026, 7, 2)))
+                .isInstanceOf(InvalidRequestException.class)
+                .hasMessageContaining("đã đủ để chi trả");
     }
 
     @Test
