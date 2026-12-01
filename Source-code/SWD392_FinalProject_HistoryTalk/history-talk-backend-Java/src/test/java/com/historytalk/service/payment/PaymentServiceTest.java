@@ -160,6 +160,7 @@ class PaymentServiceTest {
         assertThat(response.getAmount()).isEqualTo(49_000);
         assertThat(response.getCheckoutUrl()).isEqualTo("https://pay.payos.vn/web/plink_123456");
         assertThat(response.getPaymentLinkId()).isEqualTo("plink_123456");
+        assertThat(response.getExpiredAt()).endsWith("Z");
         verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
         verify(paymentOrderRepository).save(any(PaymentOrder.class));
     }

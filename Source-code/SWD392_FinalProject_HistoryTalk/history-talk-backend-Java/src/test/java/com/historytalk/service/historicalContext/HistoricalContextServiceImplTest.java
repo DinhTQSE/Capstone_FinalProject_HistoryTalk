@@ -174,8 +174,7 @@ class HistoricalContextServiceImplTest {
         UUID uid = signIn();
         when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
         when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
-        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VIDEO)).thenReturn(false);
-        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)).thenReturn(true);
+        when(featureAccessService.featuresOf(uid)).thenReturn(java.util.Set.of(com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL));
 
         HistoricalContextResponse response =
                 historicalContextService.getContextById(context.getContextId().toString(), "CUSTOMER");
@@ -193,8 +192,7 @@ class HistoricalContextServiceImplTest {
         UUID uid = signIn();
         when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
         when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
-        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VIDEO)).thenReturn(true);
-        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)).thenReturn(false);
+        when(featureAccessService.featuresOf(uid)).thenReturn(java.util.Set.of(com.historytalk.entity.enums.FeatureCode.VIDEO));
 
         HistoricalContextResponse response =
                 historicalContextService.getContextById(context.getContextId().toString(), "CUSTOMER");
@@ -209,8 +207,7 @@ class HistoricalContextServiceImplTest {
         context.setVideoUrl("https://cdn/video.mp4");
         UUID uid = signIn();
         when(contextRepository.findAllSimple(any(), eq(false), eq(false))).thenReturn(List.of(context));
-        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VIDEO)).thenReturn(false);
-        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)).thenReturn(false);
+        when(featureAccessService.featuresOf(uid)).thenReturn(java.util.Set.of());
 
         List<HistoricalContextResponse> list = historicalContextService.getAllContextsSimple(null, "CUSTOMER");
 

@@ -104,6 +104,10 @@ public class PaymentFulfillmentService {
 
             // Buying ahead is refused at quote time, so any paid chain still present is replaced by this purchase.
             List<UserTier> chain = userTierRepository.findPaidChainByUid(user.getUid(), now);
+            if (order.getUpgradeFromUserTier() == null && !chain.isEmpty()) {
+                log.warn("Order {} is not an upgrade but user {} still has a paid chain; replacing {} row(s)",
+                        order.getOrderCode(), user.getUid(), chain.size());
+            }
             LocalDateTime start = now;
 
             UserTier newSub = userTierRepository.save(UserTier.builder()

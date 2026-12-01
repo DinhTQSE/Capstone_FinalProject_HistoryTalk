@@ -4,6 +4,7 @@ import com.historytalk.dto.document.DocumentMediaMetadataResponse;
 import com.historytalk.dto.document.SignedViewUrlResponse;
 import com.historytalk.entity.document.DocumentMediaMetadata;
 import com.historytalk.entity.enums.EntityType;
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.enums.MediaType;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -15,6 +16,7 @@ import com.historytalk.repository.DocumentMediaMetadataRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.service.media.MediaService;
+import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.service.media.DirectBinaryUploadStrategy;
 import com.historytalk.service.media.VideoFileValidator;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +48,7 @@ public class DocumentMediaServiceImpl implements MediaService {
     private final SupabaseDocumentStorageService supabaseDocumentStorageService;
     private final DirectBinaryUploadStrategy directBinaryUploadStrategy;
     private final org.springframework.core.env.Environment environment;
+    private final FeatureAccessService featureAccessService;
 
     // Polymorphic MediaService interface methods
     @Override
@@ -143,6 +146,11 @@ public class DocumentMediaServiceImpl implements MediaService {
                 .max(Comparator.comparing(DocumentMediaMetadata::getCreatedAt,
                         Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder())))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy media metadata: " + entityType + ":" + entityId));
+
+        // Context videos are a tier feature; anonymous callers are not gated
+        if (entityType == EntityType.CONTEXT && metadata.getMediaType() == MediaType.VIDEO && userId != null) {
+            featureAccessService.require(UUID.fromString(userId), FeatureCode.VIDEO);
+        }
 
         String viewUrl = supabaseDocumentStorageService.createSignedUrl(
                 metadata.getStoragePath(), VIEW_URL_EXPIRES_IN_SECONDS);

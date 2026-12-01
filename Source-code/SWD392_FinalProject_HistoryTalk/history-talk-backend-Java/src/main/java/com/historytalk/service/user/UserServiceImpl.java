@@ -67,10 +67,10 @@ public class UserServiceImpl implements UserService {
         UUID uid = user.getUid();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        // Current tier = highest-level running row; queued renewals do not count yet
+        // Current tier = highest-level running row; legacy queued rows do not count yet
         Optional<UserTier> activeSubOpt = userTierRepository.findCurrentActiveByUid(uid, now);
         Tier activeTier = activeSubOpt.map(UserTier::getTier).orElse(null);
-        // The free plan never expires; the paid end time is the end of the whole paid chain, including queued renewals
+        // The free plan never expires; the paid end time is the end of the whole paid chain, including legacy queued rows
         List<UserTier> paidChain = userTierRepository.findPaidChainByUid(uid, now);
         LocalDateTime subEndTime = paidChain.isEmpty() ? null : paidChain.get(paidChain.size() - 1).getEndTime();
 

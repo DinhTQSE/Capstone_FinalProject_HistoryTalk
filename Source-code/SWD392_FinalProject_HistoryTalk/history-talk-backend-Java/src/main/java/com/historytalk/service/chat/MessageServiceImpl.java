@@ -2,6 +2,8 @@ package com.historytalk.service.chat;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.dto.chat.GetMessagesResponse;
 import com.historytalk.dto.chat.MessageResponse;
 import com.historytalk.dto.chat.SendMessageRequest;
@@ -61,7 +63,7 @@ public class MessageServiceImpl implements MessageService {
     private final ExamSessionService examSessionService;
     private final ChatTokenCharger chatTokenCharger;
     private final TransactionTemplate transactionTemplate;
-    private final com.historytalk.service.payment.FeatureAccessService featureAccessService;
+    private final FeatureAccessService featureAccessService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssignmentSubmissionRepository assignmentSubmissionRepository;
@@ -320,7 +322,7 @@ public class MessageServiceImpl implements MessageService {
         }
 
         featureAccessService.require(UUID.fromString(userId),
-                session.getMode() == ChatSessionMode.EXAM ? com.historytalk.entity.enums.FeatureCode.EXAM : com.historytalk.entity.enums.FeatureCode.CHAT);
+                session.getMode() == ChatSessionMode.EXAM ? FeatureCode.EXAM : FeatureCode.CHAT);
 
         verifyUserTokenAndSubscriptionBeforeChat(session.getUser());
 

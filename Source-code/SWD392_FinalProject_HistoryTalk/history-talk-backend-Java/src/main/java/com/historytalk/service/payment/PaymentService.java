@@ -145,7 +145,7 @@ public class PaymentService {
                 .originalAmount(quote.originalAmount())
                 .upgradeCreditAmount(quote.creditAmount())
                 .status(order.getStatus().name())
-                .expiredAt(order.getExpiredAt() != null ? order.getExpiredAt().toString() : null)
+                .expiredAt(formatUtcIso(order.getExpiredAt()))
                 .build();
     }
 
@@ -212,7 +212,7 @@ public class PaymentService {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         List<UserTier> chain = userTierRepository.findPaidChainByUid(uid, now);
         UpgradeQuote quote = tierUpgradeCalculator.quote(chain, plan, now);
-        // The "current" subscription is the running paid row, for renewals and upgrades alike
+        // The "current" subscription is the running paid row, for fresh purchases and upgrades alike
         UserTier current = running(chain);
 
         return UpgradeQuoteResponse.builder()
@@ -256,7 +256,7 @@ public class PaymentService {
         return plan;
     }
 
-    /** Prices the purchase against the user's paid chain (running + queued rows). */
+    /** Prices the purchase against the user's paid chain (running + any legacy queued rows). */
     private UpgradeQuote resolveQuote(UUID uid, TierPlan target, LocalDateTime now) {
         return tierUpgradeCalculator.quote(userTierRepository.findPaidChainByUid(uid, now), target, now);
     }
@@ -547,7 +547,7 @@ public class PaymentService {
                 .checkoutUrl(order.getCheckoutUrl())
                 .qrCode(order.getQrCode())
                 .status(order.getStatus().name())
-                .expiredAt(order.getExpiredAt() != null ? order.getExpiredAt().toString() : null)
+                .expiredAt(formatUtcIso(order.getExpiredAt()))
                 .createdAt(order.getCreatedAt() != null ? order.getCreatedAt().toString() : null)
                 .build();
     }

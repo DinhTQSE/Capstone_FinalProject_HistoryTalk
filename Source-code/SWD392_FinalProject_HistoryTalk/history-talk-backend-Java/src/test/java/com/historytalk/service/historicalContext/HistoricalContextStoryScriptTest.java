@@ -61,7 +61,7 @@ class HistoricalContextStoryScriptTest {
 
     @org.junit.jupiter.api.BeforeEach
     void grantAllFeatures() {
-        org.mockito.Mockito.lenient().when(featureAccessService.has(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+        org.mockito.Mockito.lenient().when(featureAccessService.featuresOf(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.EnumSet.allOf(com.historytalk.entity.enums.FeatureCode.class));
     }
 
     @InjectMocks

@@ -20,6 +20,7 @@ import com.historytalk.repository.DocumentRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.security.ContentAccessPolicy;
+import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,7 +49,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         private final ContentAccessPolicy contentAccessPolicy;
         private final com.historytalk.service.chat.AiServiceClient aiServiceClient;
         private final ContextCascadeRestorer contextCascadeRestorer;
-        private final com.historytalk.service.payment.FeatureAccessService featureAccessService;
+        private final FeatureAccessService featureAccessService;
     
     /**
      * Get all historical contexts with pagination and search
@@ -228,7 +229,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         return mapToResponse(updatedContext);
     }
     
-    /**
+        /**
          * Delete a historical context (only creator or admin)
          */
     @Transactional
@@ -398,8 +399,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
             return responses;
         }
         UUID uid = UUID.fromString(userId);
-        boolean hideVideo = !featureAccessService.has(uid, FeatureCode.VIDEO);
-        boolean hideStory = !featureAccessService.has(uid, FeatureCode.VISUAL_NOVEL);
+        Set<FeatureCode> features = featureAccessService.featuresOf(uid);
+        boolean hideVideo = !features.contains(FeatureCode.VIDEO);
+        boolean hideStory = !features.contains(FeatureCode.VISUAL_NOVEL);
         for (HistoricalContextResponse r : responses) {
             if (hideVideo) r.setVideoUrl(null);
             if (hideStory) r.setStoryScript(null);

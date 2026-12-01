@@ -899,7 +899,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         Optional<UserTier> activeTier = userTierRepository.findCurrentActiveByUid(userUid, LocalDateTime.now(ZoneOffset.UTC));
         String currentTier = activeTier.map(ut -> ut.getTier() != null ? ut.getTier().getTitle() : "FREE").orElse("FREE");
         // The free plan never expires, so it has no expiry date to show
-        // The paid end time is the end of the whole paid chain, including queued renewals
+        // The paid end time is the end of the whole paid chain, including legacy queued rows
         List<UserTier> paidChain = userTierRepository.findPaidChainByUid(userUid, LocalDateTime.now(ZoneOffset.UTC));
         LocalDateTime tierExpiresAt = paidChain.isEmpty() ? null : paidChain.get(paidChain.size() - 1).getEndTime();
         int currentTokens = user.getToken() != null ? user.getToken() : 0;
