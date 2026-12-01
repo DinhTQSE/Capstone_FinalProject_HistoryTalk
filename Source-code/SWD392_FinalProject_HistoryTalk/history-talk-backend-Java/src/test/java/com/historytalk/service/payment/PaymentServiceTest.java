@@ -12,6 +12,8 @@ import com.historytalk.dto.school.CreateSchoolTokenPurchaseRequest;
 import com.historytalk.dto.school.SchoolTokenPurchaseHistoryResponse;
 import com.historytalk.dto.school.SchoolTokenPurchaseResponse;
 import com.historytalk.entity.enums.PaymentOrderType;
+import com.historytalk.entity.enums.SubscriptionEndReason;
+import com.historytalk.dto.payment.SubscriptionResponse;
 import com.historytalk.entity.school.School;
 import com.historytalk.security.AuthenticatedPrincipal;
 import org.springframework.data.domain.Page;
@@ -617,5 +619,41 @@ class PaymentServiceTest {
         assertThat(item.getTierId()).isNull();
         assertThat(item.getTierTitle()).isEqualTo("Nạp quỹ token trường — THPT Demo WF1");
         assertThat(item.getCreatedAt()).isEqualTo("2026-11-25T10:40:00Z");
+    }
+
+    @Test
+    @DisplayName("timeline derives a status for each row")
+    void timelineDerivesStatusPerRow() {
+        UUID uid = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        Tier plus = Tier.builder().tierId(UUID.randomUUID()).code("PLUS").title("Plus").level(1).build();
+        Tier free = Tier.builder().tierId(UUID.randomUUID()).code("FREE").title("Free").level(0).build();
+        TierPlan plan = planOf(plus, 1, 100_000);
+
+        UserTier running = UserTier.builder().id(UUID.randomUUID()).tier(plus).plan(plan)
+                .startTime(now.minusDays(10)).endTime(now.plusDays(20)).build();
+        UserTier queued = UserTier.builder().id(UUID.randomUUID()).tier(plus).plan(plan)
+                .startTime(now.plusDays(20)).endTime(now.plusDays(51)).build();
+        UserTier replacedRow = UserTier.builder().id(UUID.randomUUID()).tier(plus).plan(plan)
+                .startTime(now.minusDays(40)).endTime(now.minusDays(10))
+                .endedAt(now.minusDays(10)).endedReason(SubscriptionEndReason.REPLACED)
+                .replacedBy(running).build();
+        UserTier freeRow = UserTier.builder().id(UUID.randomUUID()).tier(free)
+                .startTime(now.minusDays(15)).build();
+        when(userTierRepository.findTimelineByUid(uid))
+                .thenReturn(List.of(queued, running, replacedRow, freeRow));
+
+        List<SubscriptionResponse> result = paymentService.getMySubscriptions(uid);
+
+        assertThat(result).extracting(SubscriptionResponse::getStatus)
+                .containsExactly("SCHEDULED", "ACTIVE", "REPLACED", "ACTIVE");
+        assertThat(result.get(2).getEndedReason()).isEqualTo("REPLACED");
+        assertThat(result.get(2).getReplacedById()).isEqualTo(running.getId().toString());
+        assertThat(result.get(0).getPlanId()).isEqualTo(plan.getPlanId().toString());
+        assertThat(result.get(0).getDurationMonths()).isEqualTo(1);
+        SubscriptionResponse free0 = result.get(3);
+        assertThat(free0.getPlanId()).isNull();
+        assertThat(free0.getEndTime()).isNull();
+        assertThat(free0.getTierCode()).isEqualTo("FREE");
     }
 }

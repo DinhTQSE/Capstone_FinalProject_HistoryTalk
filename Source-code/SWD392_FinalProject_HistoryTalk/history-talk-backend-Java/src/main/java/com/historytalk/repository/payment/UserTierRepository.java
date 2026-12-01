@@ -142,4 +142,20 @@ public interface UserTierRepository extends JpaRepository<UserTier, UUID> {
     long countExpiringSoonSubscriptions(
             @Param("now") LocalDateTime now,
             @Param("until") LocalDateTime until);
+
+    /**
+     * Returns every non-deleted subscription row of a user (running, queued, expired, replaced,
+     * cancelled), newest start first. Used for the customer's subscription timeline.
+     */
+    @Query("""
+            SELECT ut FROM UserTier ut
+            JOIN FETCH ut.tier
+            LEFT JOIN FETCH ut.plan
+            LEFT JOIN FETCH ut.paymentOrder
+            LEFT JOIN FETCH ut.replacedBy
+            WHERE ut.user.uid = :uid
+              AND ut.deletedAt IS NULL
+            ORDER BY ut.startTime DESC
+        """)
+    List<UserTier> findTimelineByUid(@Param("uid") UUID uid);
 }

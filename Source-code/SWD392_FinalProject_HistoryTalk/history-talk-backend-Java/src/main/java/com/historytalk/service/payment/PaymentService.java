@@ -9,6 +9,8 @@ import com.historytalk.dto.payment.PayOSReturnRequest;
 import com.historytalk.dto.payment.PayOSReturnResponse;
 import com.historytalk.dto.gamification.TierPlanResponse;
 import com.historytalk.dto.payment.TierResponse;
+import com.historytalk.dto.payment.SubscriptionResponse;
+import com.historytalk.entity.enums.SubscriptionStatus;
 import com.historytalk.dto.payment.UpgradeQuoteResponse;
 import com.historytalk.dto.school.CreateSchoolTokenPurchaseRequest;
 import com.historytalk.dto.school.SchoolTokenPurchaseHistoryResponse;
@@ -261,6 +263,27 @@ public class PaymentService {
 
     private static UserTier replaced(UpgradeQuote quote) {
         return quote.kind() == PurchaseKind.UPGRADE ? quote.replacedSubscriptions().get(0) : null;
+    }
+
+    @Transactional(readOnly = true)
+    public List<SubscriptionResponse> getMySubscriptions(UUID uid) {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        return userTierRepository.findTimelineByUid(uid).stream()
+                .map(ut -> SubscriptionResponse.builder()
+                        .id(ut.getId().toString())
+                        .tierCode(ut.getTier().getCode())
+                        .tierTitle(ut.getTier().getTitle())
+                        .planId(ut.getPlan() != null ? ut.getPlan().getPlanId().toString() : null)
+                        .durationMonths(ut.getPlan() != null ? ut.getPlan().getDurationMonths() : null)
+                        .startTime(formatUtcIso(ut.getStartTime()))
+                        .endTime(formatUtcIso(ut.getEndTime()))
+                        .status(SubscriptionStatus.of(ut, now).name())
+                        .endedAt(formatUtcIso(ut.getEndedAt()))
+                        .endedReason(ut.getEndedReason() != null ? ut.getEndedReason().name() : null)
+                        .replacedById(ut.getReplacedBy() != null ? ut.getReplacedBy().getId().toString() : null)
+                        .orderCode(ut.getPaymentOrder() != null ? ut.getPaymentOrder().getOrderCode() : null)
+                        .build())
+                .toList();
     }
 
     @Transactional(readOnly = true)

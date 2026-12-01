@@ -8,6 +8,7 @@ import com.historytalk.dto.payment.CreatePaymentResponse;
 import com.historytalk.dto.payment.PaymentHistoryResponse;
 import com.historytalk.dto.payment.PayOSReturnRequest;
 import com.historytalk.dto.payment.PayOSReturnResponse;
+import com.historytalk.dto.payment.SubscriptionResponse;
 import com.historytalk.dto.payment.TierResponse;
 import com.historytalk.dto.payment.UpgradeQuoteResponse;
 import com.historytalk.entity.enums.PaymentOrderStatus;
@@ -72,6 +73,17 @@ public class PaymentController {
         UUID uid = UUID.fromString(SecurityUtils.getUserId());
         List<PaymentHistoryResponse> history = paymentService.getMyPaymentHistory(uid);
         return ResponseEntity.ok(ApiResponse.success(history, "Lấy lịch sử thanh toán thành công"));
+    }
+
+    /**
+     * Returns the authenticated customer's subscription timeline (running, queued, past), newest first.
+     * Requires CUSTOMER role.
+     */
+    @GetMapping("/me/subscriptions")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ResponseEntity<ApiResponse<List<SubscriptionResponse>>> getMySubscriptions() {
+        UUID uid = UUID.fromString(SecurityUtils.getUserId());
+        return ResponseEntity.ok(ApiResponse.success(paymentService.getMySubscriptions(uid), "Lấy lịch sử gói hội viên thành công"));
     }
 
     /**
