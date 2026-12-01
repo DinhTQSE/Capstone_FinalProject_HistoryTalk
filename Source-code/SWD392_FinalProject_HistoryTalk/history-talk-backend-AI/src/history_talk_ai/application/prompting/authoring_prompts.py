@@ -32,7 +32,7 @@ BỐI CẢNH: {context_name} ({year_label})
 MÔ TẢ: {context_description}
 
 NHÂN VẬT KỂ CHÍNH: {narrator_line}
-NHÂN VẬT ĐƯỢC XUẤT HIỆN ("speaker" chỉ được là một trong các id sau, hoặc "narrator"):
+NHÂN VẬT ĐƯỢC XUẤT HIỆN ("speaker" chỉ được là một trong các id sau{narrator_allowed}):
 {characters}
 
 CẢNH NỀN ĐƯỢC DÙNG ("background" chỉ được là một trong các id sau, hoặc null để giữ cảnh trước):
@@ -47,7 +47,7 @@ YÊU CẦU KỊCH BẢN
 - Có đúng {quiz_count} bước "quiz" hỏi về điều VỪA được kể ở các bước trước. 3 đáp án, 1 đáp án đúng,
   các đáp án sai phải hợp lý (không vô lý). "wrongNext" trỏ tới 1 bước "line" giải thích lại,
   bước đó có "next" trỏ về cùng bước với "next" của quiz.
-- Mở đầu bằng 1–2 bước của narrator đặt bối cảnh, sau đó nhân vật kể chính tự giới thiệu.
+- {opening_rule}
 - Chọn "expression" phù hợp cảm xúc từng câu; đổi "background" khi đổi địa điểm hoặc thời điểm.
 - Kết thúc bằng đúng 1 bước "end": "title" ngắn, "summary" 1–2 câu nêu ý chính học sinh cần nhớ.
 - Mọi "next" phải trỏ tới id có thật. Không tạo vòng lặp quay lại bước trước.
@@ -198,16 +198,25 @@ def build_story_prompts(
         voice_rule += f'; giọng điệu: {options["tone"]}'
     system = _STORY_SYSTEM.format(voice_rule=voice_rule, grade_level=options.get("gradeLevel") or "THCS")
 
+    # A chosen storyteller tells the whole story: no third-person narrator steps the author did not ask for.
     narrator_line = (
-        f'{narrator["name"]} (id: {narrator["characterId"]}). {(narrator.get("background") or "")[:300]}'
+        f'{narrator["name"]} (id: {narrator["characterId"]}). {(narrator.get("background") or "")[:300]}\n'
+        f'Toàn bộ câu chuyện do {narrator["name"]} kể ở ngôi thứ nhất (có thể xen lời các nhân vật khác trong danh sách). '
+        'KHÔNG dùng "narrator" ở bất kỳ bước nào.'
         if narrator
         else 'Không có, dùng người dẫn truyện ("narrator").'
+    )
+    opening_rule = (
+        f"Mở đầu bằng {narrator['name']} tự giới thiệu và đặt bối cảnh, ở ngôi thứ nhất."
+        if narrator
+        else "Mở đầu bằng 1–2 bước của narrator đặt bối cảnh."
     )
     user = _STORY_CONTEXT.format(
         context_name=context.get("name", ""),
         year_label=context.get("yearLabel") or "không rõ năm",
         context_description=context.get("description") or "",
         narrator_line=narrator_line,
+        narrator_allowed="" if narrator else ', hoặc "narrator"',
         characters=_lines([f'{c["characterId"]}: {c["name"]}, {(c.get("background") or "")[:150]}' for c in characters]),
         backgrounds=_lines([f'{b["id"]}: {b["name"]}' for b in backgrounds]),
     )
@@ -217,6 +226,7 @@ def build_story_prompts(
         user += _STORY_FULL.format(
             target_minutes=minutes,
             line_count=minutes * 12,
+            opening_rule=opening_rule,
             choice_count=options.get("choiceCount", 1),
             quiz_count=options.get("quizCount", 1),
         )
