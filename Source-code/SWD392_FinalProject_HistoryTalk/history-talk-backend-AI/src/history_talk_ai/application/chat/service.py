@@ -1019,7 +1019,7 @@ async def _semantic_chunking(content: str, max_chunk_chars: int = 1200) -> List[
 
     import re
     raw_sentences = re.split(r'(?<=[.!?\n])\s+', content)
-    sentences = [s.strip() for s in raw_sentences if s and s.strip()]
+    sentences = _join_list_markers([s.strip() for s in raw_sentences if s and s.strip()])
 
     if not sentences:
         return [content]
@@ -1106,6 +1106,23 @@ async def _semantic_chunking(content: str, max_chunk_chars: int = 1200) -> List[
 
 _MIN_CHUNK_CHARS = 200
 _HEADING_MAX_CHARS = 80
+# "1.", "## 2.", "1.2.", "II.", "a)": the sentence split cuts right after the dot of a numbered heading or list item
+_LIST_MARKER_RE = re.compile(r"^(#{1,6}\s*)?(\d+(\.\d+)*|[IVXLC]+|[a-zA-Z])[.)]$")
+
+
+def _join_list_markers(sentences: List[str]) -> List[str]:
+    """Glue a bare list marker to the text after it, so "## 1." + "Bối cảnh" stays the heading "## 1. Bối cảnh"."""
+    joined: List[str] = []
+    marker = ""
+    for sentence in sentences:
+        if _LIST_MARKER_RE.match(sentence):
+            marker = f"{marker} {sentence}".strip()
+            continue
+        joined.append(f"{marker} {sentence}" if marker else sentence)
+        marker = ""
+    if marker:
+        joined.append(marker)
+    return joined
 
 
 def _is_heading(sentence: str) -> bool:

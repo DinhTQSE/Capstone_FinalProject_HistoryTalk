@@ -575,6 +575,24 @@ def test_every_part_of_a_split_section_keeps_its_heading(monkeypatch):
     assert any(c.startswith("Tưởng niệm") and "Đường Lâm" in c for c in chunks)
 
 
+def test_numbered_heading_and_list_markers_are_never_a_chunk_of_their_own(monkeypatch):
+    _orthogonal_embeddings(monkeypatch)
+    doc = (
+        "# Trận Bạch Đằng năm 938\n\n## 1. Bối cảnh\n\n"
+        + "Năm 937 Kiều Công Tiễn giết Dương Đình Nghệ và cầu cứu Nam Hán. " * 4
+        + "\n\n## 2. Diễn biến\n\n1. Ngô Quyền cho đóng cọc nhọn bịt sắt dưới lòng sông Bạch Đằng.\n"
+        + "2. Ông nhử quân Nam Hán vào lúc nước triều lên.\n\n"
+        + "Khi nước rút, thuyền giặc vướng cọc và bị đánh tan. " * 4
+    )
+
+    chunks = asyncio.run(service._semantic_chunking(doc))
+
+    assert not any(c.rstrip().endswith(("1.", "2.")) for c in chunks)
+    # The title and "## 1. Bối cảnh" are consecutive headings, so they lead the same chunk
+    assert any(c.startswith("# Trận Bạch Đằng năm 938 ## 1. Bối cảnh") and "Kiều Công Tiễn" in c for c in chunks)
+    assert any(c.startswith("## 2. Diễn biến") and "1. Ngô Quyền" in c for c in chunks)
+
+
 def test_short_lines_ending_like_sentences_are_not_headings():
     assert service._is_heading("Con cái")
     assert service._is_heading("## Sự nghiệp quân sự")
