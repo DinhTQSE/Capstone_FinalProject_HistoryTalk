@@ -298,6 +298,77 @@ class MapPinServiceImplTest {
         verify(mapPinRepository).saveAll(List.of(p1));
     }
 
+    @Test
+    void createPin_studentFromOtherSchoolOnSchoolLocalContext_throwsNotFound() {
+        UUID schoolAId = UUID.randomUUID();
+        UUID schoolBId = UUID.randomUUID();
+        UUID studentBUid = UUID.randomUUID();
+        HistoricalContext schoolAContext = HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .isPublished(true)
+                .school(com.historytalk.entity.school.School.builder().id(schoolAId).build())
+                .build();
+        User studentB = User.builder()
+                .uid(studentBUid)
+                .school(com.historytalk.entity.school.School.builder().id(schoolBId).build())
+                .build();
+
+        when(contextRepository.findById(schoolAContext.getContextId())).thenReturn(Optional.of(schoolAContext));
+        when(userRepository.findById(studentBUid)).thenReturn(Optional.of(studentB));
+
+        assertThatThrownBy(() -> mapPinService.createPin(
+                schoolAContext.getContextId().toString(), createRequest(), studentBUid.toString(), "SCHOOL_STUDENT"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).save(any());
+    }
+
+    @Test
+    void createPin_externalCustomerOnSchoolLocalContext_throwsNotFound() {
+        UUID schoolAId = UUID.randomUUID();
+        UUID customerUid = UUID.randomUUID();
+        HistoricalContext schoolAContext = HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .isPublished(true)
+                .school(com.historytalk.entity.school.School.builder().id(schoolAId).build())
+                .build();
+        User customer = User.builder().uid(customerUid).school(null).build();
+
+        when(contextRepository.findById(schoolAContext.getContextId())).thenReturn(Optional.of(schoolAContext));
+        when(userRepository.findById(customerUid)).thenReturn(Optional.of(customer));
+
+        assertThatThrownBy(() -> mapPinService.createPin(
+                schoolAContext.getContextId().toString(), createRequest(), customerUid.toString(), "CUSTOMER"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).save(any());
+    }
+
+    @Test
+    void createPin_studentFromSameSchoolOnPublishedLocalContext_succeeds() {
+        UUID schoolAId = UUID.randomUUID();
+        UUID studentAUid = UUID.randomUUID();
+        com.historytalk.entity.school.School schoolA = com.historytalk.entity.school.School.builder().id(schoolAId).build();
+        HistoricalContext schoolAContext = HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .isPublished(true)
+                .school(schoolA)
+                .build();
+        User studentA = User.builder().uid(studentAUid).school(schoolA).build();
+
+        when(contextRepository.findById(schoolAContext.getContextId())).thenReturn(Optional.of(schoolAContext));
+        when(userRepository.findById(studentAUid)).thenReturn(Optional.of(studentA));
+        when(mapPinRepository.save(any(MapPin.class))).thenAnswer(inv -> {
+            MapPin saved = inv.getArgument(0);
+            saved.setPinId(UUID.randomUUID());
+            return saved;
+        });
+
+        MapPinResponse response = mapPinService.createPin(
+                schoolAContext.getContextId().toString(), createRequest(), studentAUid.toString(), "SCHOOL_STUDENT");
+
+        assertThat(response.getPinOwnerType()).isEqualTo("USER");
+        verify(mapPinRepository).save(any(MapPin.class));
+    }
+
     private HistoricalContext context(boolean published, LocalDateTime deletedAt) {
         return HistoricalContext.builder()
                 .contextId(UUID.randomUUID())

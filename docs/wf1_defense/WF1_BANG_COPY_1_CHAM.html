@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WF-01 · Bảng Copy Nhanh</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --row: #162032;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 10px;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .wrap {
+      max-width: 540px;
+      margin: 0 auto;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      margin-bottom: 8px;
+    }
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+      padding: 7px 6px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 12px;
+      text-align: center;
+      transition: all 0.12s;
+    }
+    .tab:hover { color: var(--text); border-color: var(--accent); }
+    .tab.active {
+      background: var(--accent);
+      color: #082f49;
+      border-color: var(--accent);
+    }
+    .tab.official.active {
+      background: var(--danger);
+      color: #fff;
+      border-color: var(--danger);
+    }
+    .banner {
+      padding: 6px 10px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #bae6fd;
+    }
+    .banner.official {
+      background: rgba(239, 68, 68, 0.14);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    tr { border-bottom: 1px solid var(--border); }
+    tr:last-child { border-bottom: none; }
+    tr:nth-child(even) { background: var(--row); }
+    td { padding: 5px 8px; vertical-align: middle; }
+    td.lbl {
+      width: 145px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    td.val {
+      font-family: Consolas, "Cascadia Mono", monospace;
+      font-size: 12.5px;
+      color: var(--text);
+      word-break: break-all;
+    }
+    td.act {
+      width: 68px;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn.copied {
+      background: var(--ok);
+      border-color: var(--ok);
+      color: #052e16;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .chip {
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      border-radius: 4px;
+      padding: 2px 7px;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--accent); }
+    .chip.copied { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 700; }
+    .temp-input {
+      width: 100%;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 4px;
+      padding: 3px 6px;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+    }
+    .temp-input:focus { outline: none; border-color: var(--accent); }
+    .subhead td {
+      background: #0b1220 !important;
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      padding: 4px 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="tabs" id="tabs"></div>
+    <div class="banner" id="banner"></div>
+    <table><tbody id="rows"></tbody></table>
+  </div>
+
+  <script>
+    const COMMON = {
+      startUrl: "https://historytalk.online/for-schools",
+      loginUrl: "https://historytalk.online/login",
+      rbacUrl: "https://historytalk.online/school",
+      sysEmail: "systemadmin@historytalk.com",
+      sysPass: "123456789",
+      plan: "Enterprise Medium",
+      address: "280 An Dương Vương, TP. Hồ Chí Minh",
+      newPass: "Demo@2026",
+      initStudentPass: "HistoryTalk@2026",
+      teacherName: "GV Nguyễn Thị Lan",
+      inlineFixName: "Trần Minh Tuấn",
+    };
+
+    const PROFILES = [
+      {
+        id: "practice1",
+        tab: "Lượt tập 1",
+        official: false,
+        folder: "csv_practice_1",
+        banner: "LUYỆN TẬP 1 · Folder: csv_practice_1 (@tapdemo01.edu.vn)",
+        schoolName: "THPT Luyện Tập Demo 01",
+        schoolEmail: "contact.tap1@tapdemo01.edu.vn",
+        schoolPhone: "0980000100",
+        adminName: "Quản Trị Luyện Tập 1",
+        adminEmail: "admin.tap1@tapdemo01.edu.vn",
+        adminPhone: "0980000101",
+        teacherEmail: "gv.lan.tap1@tapdemo01.edu.vn",
+        teacherPhone: "0980000201",
+        inlineCode: "TAB02",
+        manualCode: "TAB04",
+        conflictCode: "TA001",
+        transferCode: "TA030",
+        studentEmail: "ta001@tapdemo01.edu.vn",
+        csvs: [
+          "DS01a_Tap1_30_HocSinh_10A1.csv",
+          "DS01b_Tap1_LoiDong_Va_TrungMa.csv",
+          "DS01b_Tap1_ThieuCot_MSG27.csv",
+          "DS01d_Tap1_1_HocSinh_CapTruong.csv",
+          "DS01_Tap1_Khoi12_Rollover.csv",
+          "DS01c_Tap1_XungDot_Lop10_Vao_Lop12.csv",
+        ],
+      },
+      {
+        id: "practice2",
+        tab: "Lượt tập 2",
+        official: false,
+        folder: "csv_practice_2",
+        banner: "LUYỆN TẬP 2 · Folder: csv_practice_2 (@tapdemo02.edu.vn)",
+        schoolName: "THPT Luyện Tập Demo 02",
+        schoolEmail: "contact.tap2@tapdemo02.edu.vn",
+        schoolPhone: "0990000100",
+        adminName: "Quản Trị Luyện Tập 2",
+        adminEmail: "admin.tap2@tapdemo02.edu.vn",
+        adminPhone: "0990000101",
+        teacherEmail: "gv.lan.tap2@tapdemo02.edu.vn",
+        teacherPhone: "0990000201",
+        inlineCode: "TBB02",
+        manualCode: "TBB04",
+        conflictCode: "TB001",
+        transferCode: "TB030",
+        studentEmail: "tb001@tapdemo02.edu.vn",
+        csvs: [
+          "DS01a_Tap2_30_HocSinh_10A1.csv",
+          "DS01b_Tap2_LoiDong_Va_TrungMa.csv",
+          "DS01b_Tap2_ThieuCot_MSG27.csv",
+          "DS01d_Tap2_1_HocSinh_CapTruong.csv",
+          "DS01_Tap2_Khoi12_Rollover.csv",
+          "DS01c_Tap2_XungDot_Lop10_Vao_Lop12.csv",
+        ],
+      },
+      {
+        id: "demo",
+        tab: "Hội đồng · Chính",
+        official: true,
+        folder: "csv_demo",
+        banner: "CHÍNH THỨC HỘI ĐỒNG · csv_demo (@baove26.edu.vn) — KHÔNG DÙNG TẬP",
+        schoolName: "THPT Chuyên Bảo Vệ 2026",
+        schoolEmail: "contact.bv26@baove26.edu.vn",
+        schoolPhone: "0950000100",
+        adminName: "Quản Trị Hội Đồng",
+        adminEmail: "admin.bv26@baove26.edu.vn",
+        adminPhone: "0950000101",
+        teacherEmail: "gv.lan.bv26@baove26.edu.vn",
+        teacherPhone: "0950000201",
+        inlineCode: "BVB02",
+        manualCode: "BVB04",
+        conflictCode: "BV001",
+        transferCode: "BV030",
+        studentEmail: "bv001@baove26.edu.vn",
+        csvs: [
+          "DS01a_Demo_30_HocSinh_10A1.csv",
+          "DS01b_Demo_LoiDong_Va_TrungMa.csv",
+          "DS01b_Demo_ThieuCot_MSG27.csv",
+          "DS01d_Demo_1_HocSinh_CapTruong.csv",
+          "DS01_Demo_Khoi12_Rollover.csv",
+          "DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv",
+        ],
+      },
+      {
+        id: "backup",
+        tab: "Hội đồng · Dự phòng",
+        official: true,
+        folder: "csv_demo_backup",
+        banner: "DỰ PHÒNG HỘI ĐỒNG · csv_demo_backup (@baove26b.edu.vn)",
+        schoolName: "THPT Thực Hành Bảo Vệ 26",
+        schoolEmail: "contact.bp26@baove26b.edu.vn",
+        schoolPhone: "0960000100",
+        adminName: "Quản Trị Hội Đồng",
+        adminEmail: "admin.bp26@baove26b.edu.vn",
+        adminPhone: "0960000101",
+        teacherEmail: "gv.lan.bp26@baove26b.edu.vn",
+        teacherPhone: "0960000201",
+        inlineCode: "BPB02",
+        manualCode: "BPB04",
+        conflictCode: "BP001",
+        transferCode: "BP030",
+        studentEmail: "bp001@baove26b.edu.vn",
+        csvs: [
+          "DS01a_Demo_30_HocSinh_10A1.csv",
+          "DS01b_Demo_LoiDong_Va_TrungMa.csv",
+          "DS01b_Demo_ThieuCot_MSG27.csv",
+          "DS01d_Demo_1_HocSinh_CapTruong.csv",
+          "DS01_Demo_Khoi12_Rollover.csv",
+          "DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv",
+        ],
+      },
+    ];
+
+    let activeId = "practice1";
+
+    async function copyText(text, el, label = "Copy") {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          throw new Error("fallback");
+        }
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      if (!el) return;
+      const orig = el.dataset.orig || label;
+      el.dataset.orig = orig;
+      el.classList.add("copied");
+      el.textContent = "Đã copy";
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => {
+        el.classList.remove("copied");
+        el.textContent = orig;
+      }, 900);
+    }
+
+    function addSubhead(tbody, title) {
+      const tr = document.createElement("tr");
+      tr.className = "subhead";
+      tr.innerHTML = `<td colspan="3">${title}</td>`;
+      tbody.appendChild(tr);
+    }
+
+    function addRow(tbody, label, value) {
+      const tr = document.createElement("tr");
+      const tdL = document.createElement("td");
+      tdL.className = "lbl";
+      tdL.textContent = label;
+      const tdV = document.createElement("td");
+      tdV.className = "val";
+      tdV.textContent = value;
+      tdV.style.cursor = "pointer";
+      const tdA = document.createElement("td");
+      tdA.className = "act";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "Copy";
+      btn.onclick = () => copyText(value, btn, "Copy");
+      tdV.onclick = () => copyText(value, btn, "Copy");
+      tdA.appendChild(btn);
+      tr.append(tdL, tdV, tdA);
+      tbody.appendChild(tr);
+    }
+
+    function addChipsRow(tbody, label, items) {
+      const tr = document.createElement("tr");
+      const tdL = document.createElement("td");
+      tdL.className = "lbl";
+      tdL.textContent = label;
+      const tdV = document.createElement("td");
+      tdV.colSpan = 2;
+      const box = document.createElement("div");
+      box.className = "chips";
+      items.forEach((item) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.textContent = item;
+        chip.dataset.orig = item;
+        chip.onclick = () => copyText(item, chip, item);
+        box.appendChild(chip);
+      });
+      tdV.appendChild(box);
+      tr.append(tdL, tdV);
+      tbody.appendChild(tr);
+    }
+
+    function addTempRow(tbody, storageKey, label) {
+      const tr = document.createElement("tr");
+      const tdL = document.createElement("td");
+      tdL.className = "lbl";
+      tdL.textContent = label;
+      const tdV = document.createElement("td");
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "temp-input";
+      inp.placeholder = "Dán MK tạm (Ht@...) vào đây";
+      try { inp.value = localStorage.getItem(storageKey) || ""; } catch {}
+      inp.oninput = () => { try { localStorage.setItem(storageKey, inp.value); } catch {} };
+      tdV.appendChild(inp);
+      const tdA = document.createElement("td");
+      tdA.className = "act";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn";
+      btn.textContent = "Copy";
+      btn.onclick = () => { if (inp.value) copyText(inp.value, btn, "Copy"); };
+      tdA.appendChild(btn);
+      tr.append(tdL, tdV, tdA);
+      tbody.appendChild(tr);
+    }
+
+    function render() {
+      const tabsEl = document.getElementById("tabs");
+      tabsEl.innerHTML = "";
+      PROFILES.forEach((p) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `tab${p.official ? " official" : ""}${p.id === activeId ? " active" : ""}`;
+        b.textContent = p.tab;
+        b.onclick = () => { activeId = p.id; render(); };
+        tabsEl.appendChild(b);
+      });
+
+      const p = PROFILES.find((x) => x.id === activeId);
+      const bannerEl = document.getElementById("banner");
+      bannerEl.className = `banner${p.official ? " official" : ""}`;
+      bannerEl.textContent = p.banner;
+
+      const tbody = document.getElementById("rows");
+      tbody.innerHTML = "";
+
+      addSubhead(tbody, "1. URL & System Admin");
+      addRow(tbody, "Start URL", COMMON.startUrl);
+      addRow(tbody, "Login URL", COMMON.loginUrl);
+      addRow(tbody, "SysAdmin Email", COMMON.sysEmail);
+      addRow(tbody, "SysAdmin Pass", COMMON.sysPass);
+      addChipsRow(tbody, "Báo giá / Gói", ["800", "20", COMMON.plan]);
+
+      addSubhead(tbody, "2. Tạo Trường & School Admin");
+      addRow(tbody, "Tên trường", p.schoolName);
+      addRow(tbody, "Email trường", p.schoolEmail);
+      addRow(tbody, "SĐT trường", p.schoolPhone);
+      addRow(tbody, "Địa chỉ", COMMON.address);
+      addRow(tbody, "Họ tên Admin", p.adminName);
+      addRow(tbody, "Email Admin", p.adminEmail);
+      addRow(tbody, "SĐT Admin", p.adminPhone);
+      addTempRow(tbody, `wf1_tmp_admin_${p.id}`, "MK tạm Admin");
+      addRow(tbody, "MK mới (All)", COMMON.newPass);
+
+      addSubhead(tbody, "3. Giáo Viên & Lớp Học");
+      addRow(tbody, "Tên GV 1", COMMON.teacherName);
+      addRow(tbody, "Email GV 1", p.teacherEmail);
+      addRow(tbody, "SĐT GV 1", p.teacherPhone);
+      addChipsRow(tbody, "Lớp (lệch / chuẩn)", ["10A3", "10A1", "10A2", "12A1"]);
+
+      addSubhead(tbody, `4. CSV (${p.folder}) & Mã Học Sinh`);
+      addRow(tbody, "Sửa inline (" + p.inlineCode + ")", COMMON.inlineFixName);
+      addChipsRow(tbody, "Mã thao tác", [p.inlineCode, p.manualCode, p.conflictCode, p.transferCode]);
+      addChipsRow(tbody, "Thứ tự 6 file CSV", p.csvs);
+
+      addSubhead(tbody, "5. Học Sinh & RBAC");
+      addRow(tbody, "Email HS cuối", p.studentEmail);
+      addRow(tbody, "MK mặc định HS", COMMON.initStudentPass);
+      addRow(tbody, "URL test RBAC", COMMON.rbacUrl);
+    }
+
+    render();
+  </script>
+</body>
+</html>

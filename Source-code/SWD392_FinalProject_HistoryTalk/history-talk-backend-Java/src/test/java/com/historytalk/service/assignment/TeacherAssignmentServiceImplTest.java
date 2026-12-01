@@ -494,4 +494,58 @@ class TeacherAssignmentServiceImplTest {
         assertNull(assignment.getDeletedAt());
         verify(assignmentRepository).save(assignment);
     }
+
+    @Test
+    @DisplayName("Đóng bài tập (ACTIVE -> ARCHIVED) và mở lại bài tập (ARCHIVED -> ACTIVE) thành công")
+    void testUpdateAssignment_ArchiveAndReopen_Success() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID contextId = UUID.randomUUID();
+        HistoricalContext context = HistoricalContext.builder().contextId(contextId).name("Trận Bạch Đằng").build();
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .title("Đọc Trận Bạch Đằng")
+                .assignmentType(AssignmentType.CONTEXT_READING)
+                .targetId(contextId)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(context));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var archiveReq = com.historytalk.dto.assignment.UpdateAssignmentRequest.builder()
+                .status(AssignmentStatus.ARCHIVED)
+                .build();
+        var archivedResp = teacherAssignmentService.updateAssignment(assignmentId, archiveReq, teacherPrincipal);
+        assertEquals(AssignmentStatus.ARCHIVED, archivedResp.getStatus());
+
+        var reopenReq = com.historytalk.dto.assignment.UpdateAssignmentRequest.builder()
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        var reopenedResp = teacherAssignmentService.updateAssignment(assignmentId, reopenReq, teacherPrincipal);
+        assertEquals(AssignmentStatus.ACTIVE, reopenedResp.getStatus());
+    }
+
+    @Test
+    @DisplayName("Chặn chỉnh sửa hoặc mở lại bài tập đã bị hủy (CANCELLED)")
+    void testUpdateAssignment_CancelledAssignment_ThrowsInvalidRequest() {
+        UUID assignmentId = UUID.randomUUID();
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.CANCELLED)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+
+        var req = com.historytalk.dto.assignment.UpdateAssignmentRequest.builder()
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+
+        assertThrows(InvalidRequestException.class, () ->
+                teacherAssignmentService.updateAssignment(assignmentId, req, teacherPrincipal));
+    }
 }

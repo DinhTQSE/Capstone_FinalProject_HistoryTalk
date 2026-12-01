@@ -53,6 +53,7 @@ public interface QuestionRepository extends JpaRepository<Question, UUID> {
     @Query("""
             SELECT q FROM Question q
             WHERE q.deletedAt IS NULL
+            AND q.school IS NULL
             AND (:questionType IS NULL OR q.questionType = :questionType)
             AND (:difficulty IS NULL OR q.difficulty = :difficulty)
             AND (:search IS NULL OR :search = ''

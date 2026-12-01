@@ -41,14 +41,14 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                     "JOIN FETCH s.assignment a " +
                     "JOIN FETCH a.classroom c " +
                     "WHERE s.student.uid = :studentUid " +
-                    "AND a.status = 'ACTIVE' " +
+                    "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED'))) " +
                     "AND a.deletedAt IS NULL " +
                     "AND (:classroomId IS NULL OR c.id = :classroomId) " +
                     "AND (:status IS NULL OR s.status = :status)",
             countQuery = "SELECT COUNT(s) FROM AssignmentSubmission s " +
                          "JOIN s.assignment a " +
                          "WHERE s.student.uid = :studentUid " +
-                         "AND a.status = 'ACTIVE' " +
+                         "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED'))) " +
                          "AND a.deletedAt IS NULL " +
                          "AND (:classroomId IS NULL OR a.classroom.id = :classroomId) " +
                          "AND (:status IS NULL OR s.status = :status)"

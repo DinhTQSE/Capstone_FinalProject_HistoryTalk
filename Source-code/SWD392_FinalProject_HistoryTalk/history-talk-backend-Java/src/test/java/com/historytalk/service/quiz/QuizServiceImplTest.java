@@ -463,6 +463,108 @@ class QuizServiceImplTest {
                 .isInstanceOf(ResourceNotFoundException.class);
     }
 
+    @Test
+    void addQuestionToLocalQuizSetsSchoolIdForTenantIsolation() {
+        UUID schoolId = UUID.randomUUID();
+        Quiz schoolQuiz = localQuiz(schoolId);
+        ObjectMapper realMapper = new ObjectMapper();
+        QuestionRequest req = QuestionRequest.builder()
+                .content("Câu hỏi lịch sử địa phương")
+                .questionType(QuestionType.MULTIPLE_CHOICE)
+                .difficulty(QuestionDifficulty.EASY)
+                .questionData(realMapper.createObjectNode()
+                        .put("correctIndex", 0)
+                        .set("options", realMapper.createArrayNode().add("A").add("B")))
+                .build();
+
+        when(quizRepository.findById(schoolQuiz.getQuizId())).thenReturn(Optional.of(schoolQuiz));
+        when(quizQuestionRepository.findMaxOrderIndex(schoolQuiz.getQuizId())).thenReturn(-1);
+        when(questionRepository.save(any(Question.class))).thenAnswer(inv -> {
+            Question q = inv.getArgument(0);
+            q.setQuestionId(UUID.randomUUID());
+            return q;
+        });
+
+        quizService.addQuestion(schoolQuiz.getQuizId().toString(), req);
+
+        ArgumentCaptor<Question> savedCaptor = ArgumentCaptor.forClass(Question.class);
+        verify(questionRepository).save(savedCaptor.capture());
+        assertThat(savedCaptor.getValue().getSchool()).isNotNull();
+        assertThat(savedCaptor.getValue().getSchool().getId()).isEqualTo(schoolId);
+    }
+
+    @Test
+    void teacherCannotUpdateGlobalOrSharedQuestionFromLocalQuiz() {
+        UUID schoolAId = UUID.randomUUID();
+        User teacherA = User.builder()
+                .uid(UUID.randomUUID())
+                .school(School.builder().id(schoolAId).build())
+                .build();
+        setAuthPrincipal(teacherA.getUid(), "TEACHER");
+
+        Quiz schoolAQuiz = localQuiz(schoolAId);
+        Question globalQuestion = Question.builder()
+                .questionId(UUID.randomUUID())
+                .content("Câu hỏi Global")
+                .questionType(QuestionType.MULTIPLE_CHOICE)
+                .difficulty(QuestionDifficulty.MEDIUM)
+                .school(null)
+                .build();
+
+        Question sharedSchoolQuestion = Question.builder()
+                .questionId(UUID.randomUUID())
+                .content("Câu hỏi bị dùng chung với quiz Global")
+                .questionType(QuestionType.MULTIPLE_CHOICE)
+                .difficulty(QuestionDifficulty.MEDIUM)
+                .school(School.builder().id(schoolAId).build())
+                .build();
+
+        QuestionRequest updateReq = QuestionRequest.builder().content("Nội dung bị sửa đè").build();
+
+        when(userRepository.findById(teacherA.getUid())).thenReturn(Optional.of(teacherA));
+        when(quizRepository.findById(schoolAQuiz.getQuizId())).thenReturn(Optional.of(schoolAQuiz));
+        when(questionRepository.findById(globalQuestion.getQuestionId())).thenReturn(Optional.of(globalQuestion));
+        when(quizQuestionRepository.existsByQuiz_QuizIdAndQuestion_QuestionId(
+                schoolAQuiz.getQuizId(), globalQuestion.getQuestionId())).thenReturn(true);
+
+        // Case 1: question belongs to global bank (school == null)
+        assertThatThrownBy(() -> quizService.updateQuestion(
+                schoolAQuiz.getQuizId().toString(), globalQuestion.getQuestionId().toString(), updateReq))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("ngân hàng chung");
+
+        // Case 2: question has school A but is also linked to a quiz outside school A (e.g. Global quiz)
+        when(questionRepository.findById(sharedSchoolQuestion.getQuestionId())).thenReturn(Optional.of(sharedSchoolQuestion));
+        when(quizQuestionRepository.existsByQuiz_QuizIdAndQuestion_QuestionId(
+                schoolAQuiz.getQuizId(), sharedSchoolQuestion.getQuestionId())).thenReturn(true);
+        when(quizQuestionRepository.existsLinkOutsideSchool(sharedSchoolQuestion.getQuestionId(), schoolAId))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> quizService.updateQuestion(
+                schoolAQuiz.getQuizId().toString(), sharedSchoolQuestion.getQuestionId().toString(), updateReq))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("dùng chung");
+
+        verify(questionRepository, never()).save(any());
+    }
+
+    @Test
+    void contentAdminBankEndpointsRejectSchoolScopedQuestion() {
+        UUID schoolId = UUID.randomUUID();
+        Question localQuestion = Question.builder()
+                .questionId(UUID.randomUUID())
+                .content("Câu hỏi riêng của trường")
+                .school(School.builder().id(schoolId).build())
+                .build();
+        when(questionRepository.findById(localQuestion.getQuestionId())).thenReturn(Optional.of(localQuestion));
+
+        assertThatThrownBy(() -> quizService.updateBankQuestion(
+                localQuestion.getQuestionId().toString(), QuestionRequest.builder().content("Sửa").build()))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> quizService.softDeleteBankQuestion(localQuestion.getQuestionId().toString()))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
     private Quiz localQuiz(UUID schoolId) {
         School school = School.builder().id(schoolId).build();
         User creator = User.builder().uid(UUID.randomUUID()).userName("teacher").school(school).build();

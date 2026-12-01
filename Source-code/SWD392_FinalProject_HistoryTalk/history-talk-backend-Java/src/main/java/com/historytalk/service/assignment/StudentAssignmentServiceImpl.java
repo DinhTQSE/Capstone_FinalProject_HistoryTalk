@@ -97,6 +97,11 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài tập hoặc bạn chưa được giao bài tập này"));
 
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new ResourceNotFoundException("Bài tập này đã bị hủy hoặc không còn tồn tại");
+        }
+
         return mapToStudentAssignmentResponse(submission);
     }
 
@@ -110,8 +115,11 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
 
         Assignment assignment = submission.getAssignment();
-        if (assignment.getStatus() != AssignmentStatus.ACTIVE || assignment.getDeletedAt() != null) {
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
             throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ARCHIVED) {
+            throw new InvalidRequestException("Bài tập này đã đóng, không thể bắt đầu làm bài nữa");
         }
 
         if (submission.getStatus() == SubmissionStatus.NOT_STARTED) {
@@ -134,8 +142,11 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
 
         Assignment assignment = submission.getAssignment();
-        if (assignment.getStatus() != AssignmentStatus.ACTIVE || assignment.getDeletedAt() != null) {
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
             throw new InvalidRequestException("Bài tập này hiện không còn khả dụng để nộp");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ARCHIVED) {
+            throw new InvalidRequestException("Bài tập này đã đóng, không thể nộp bài nữa");
         }
 
         if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
@@ -176,6 +187,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 }
 
                 long aiMsgCount = messageRepository.countAiMessagesInSession(chatSession.getSessionId());
+                if (aiMsgCount <= 0) {
+                    throw new InvalidRequestException("Bạn cần đặt ít nhất 1 câu hỏi và nhận phản hồi từ nhân vật trước khi nộp bài");
+                }
                 int msgCount = (int) aiMsgCount;
                 submission.setMessageCount(msgCount);
                 submission.setChatSessionId(chatSession.getSessionId());

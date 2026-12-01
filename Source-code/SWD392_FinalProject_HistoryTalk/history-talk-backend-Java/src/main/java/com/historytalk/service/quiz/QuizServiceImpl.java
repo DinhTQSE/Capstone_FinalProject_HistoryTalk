@@ -505,7 +505,9 @@ public class QuizServiceImpl implements QuizService {
         Quiz quiz = quizRepository.findById(parseUuid(quizId, "quizId"))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz: " + quizId));
         assertCanModifyQuiz(quiz);
-        Question question = questionRepository.save(buildQuestion(request));
+        Question question = buildQuestion(request);
+        question.setSchool(resolveQuizSchool(quiz));
+        question = questionRepository.save(question);
         linkQuestion(quiz, question, quizQuestionRepository.findMaxOrderIndex(quiz.getQuizId()) + 1);
         return mapToQuestionResponse(question);
     }
@@ -529,6 +531,8 @@ public class QuizServiceImpl implements QuizService {
         if (!quizQuestionRepository.existsByQuiz_QuizIdAndQuestion_QuestionId(quizUuid, question.getQuestionId())) {
             throw new InvalidRequestException("Câu hỏi không thuộc về quiz: " + quizId);
         }
+
+        assertCanModifyQuestionInQuiz(quiz, question);
 
         if (request.getContent() != null && !request.getContent().isBlank()) {
             question.setContent(request.getContent());
@@ -643,7 +647,9 @@ public class QuizServiceImpl implements QuizService {
 
         int orderIndex = 0;
         for (QuestionRequest request : questionRequests) {
-            linkQuestion(quiz, questionRepository.save(buildQuestion(request)), orderIndex++);
+            Question q = buildQuestion(request);
+            q.setSchool(context.getSchool());
+            linkQuestion(quiz, questionRepository.save(q), orderIndex++);
         }
 
         log.info("importQuizFromCsv complete: quizId={} questions={}", quiz.getQuizId(), questionRequests.size());
@@ -1034,6 +1040,9 @@ public class QuizServiceImpl implements QuizService {
         if (question.getDeletedAt() != null) {
             throw new ResourceNotFoundException("Câu hỏi đã bị xóa: " + questionId);
         }
+        if (question.getSchool() != null) {
+            throw new ResourceNotFoundException("Không tìm thấy câu hỏi trong ngân hàng chung: " + questionId);
+        }
         if (request.getContent() != null && !request.getContent().isBlank()) {
             question.setContent(request.getContent());
         }
@@ -1061,6 +1070,9 @@ public class QuizServiceImpl implements QuizService {
         log.info("softDeleteBankQuestion: questionId={}", questionId);
         Question question = questionRepository.findById(parseUuid(questionId, "questionId"))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy câu hỏi: " + questionId));
+        if (question.getSchool() != null) {
+            throw new ResourceNotFoundException("Không tìm thấy câu hỏi trong ngân hàng chung: " + questionId);
+        }
         question.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
         questionRepository.save(question);
     }
@@ -1080,6 +1092,11 @@ public class QuizServiceImpl implements QuizService {
 
         if (question.getDeletedAt() != null) {
             throw new InvalidRequestException("Không thể thêm câu hỏi đã bị xóa vào quiz");
+        }
+        UUID quizSchoolId = resolveQuizSchoolId(quiz);
+        UUID questionSchoolId = question.getSchool() != null ? question.getSchool().getId() : null;
+        if (questionSchoolId != null && !questionSchoolId.equals(quizSchoolId)) {
+            throw new InvalidRequestException("Không thể gắn câu hỏi nội bộ của trường khác vào bộ đề này");
         }
         if (quizQuestionRepository.existsByQuiz_QuizIdAndQuestion_QuestionId(quizUuid, questionUuid)) {
             throw new DataConflictException("Câu hỏi đã được liên kết với quiz này");
@@ -1146,8 +1163,33 @@ public class QuizServiceImpl implements QuizService {
         return (context != null && context.getSchool() != null) ? context.getSchool().getId() : null;
     }
 
+    private School resolveQuizSchool(Quiz quiz) {
+        return (quiz != null && quiz.getHistoricalContext() != null)
+                ? quiz.getHistoricalContext().getSchool()
+                : null;
+    }
+
     private UUID resolveQuizSchoolId(Quiz quiz) {
         return quiz != null ? resolveContextSchoolId(quiz.getHistoricalContext()) : null;
+    }
+
+    private void assertCanModifyQuestionInQuiz(Quiz quiz, Question question) {
+        UUID quizSchoolId = resolveQuizSchoolId(quiz);
+        UUID questionSchoolId = question.getSchool() != null ? question.getSchool().getId() : null;
+
+        if (quizSchoolId != null) {
+            if (questionSchoolId == null) {
+                throw new AccessDeniedException(
+                        "Không thể chỉnh sửa câu hỏi thuộc ngân hàng chung của hệ thống từ bộ đề của trường");
+            }
+            if (!quizSchoolId.equals(questionSchoolId)) {
+                throw new AccessDeniedException("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường khác");
+            }
+            if (quizQuestionRepository.existsLinkOutsideSchool(question.getQuestionId(), quizSchoolId)) {
+                throw new AccessDeniedException(
+                        "Không thể chỉnh sửa câu hỏi đang được dùng chung bởi bộ đề hệ thống hoặc trường khác");
+            }
+        }
     }
 
     private boolean isSchoolScopedStaffRole(String role) {

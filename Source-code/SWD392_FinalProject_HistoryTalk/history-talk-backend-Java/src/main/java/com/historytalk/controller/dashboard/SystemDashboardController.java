@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/system-admin/dashboard")
@@ -41,10 +42,11 @@ public class SystemDashboardController {
     @GetMapping("/overview")
     @Operation(summary = "Get dashboard overview", description = "Returns first-screen System Admin dashboard cards")
     public ResponseEntity<ApiResponse<DashboardOverviewResponse>> getOverview(
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/overview - scope: {}", scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/overview - scope: {}, schoolId: {}", scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getOverview(scope),
+                dashboardService.getOverview(scope, schoolId),
                 "Lấy tổng quan dashboard thành công"
         ));
     }
@@ -55,11 +57,12 @@ public class SystemDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false, defaultValue = "day") String granularity,
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/users - from: {}, to: {}, granularity: {}, scope: {}",
-                from, to, granularity, scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/users - from: {}, to: {}, granularity: {}, scope: {}, schoolId: {}",
+                from, to, granularity, scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getUserAnalytics(from, to, granularity, scope),
+                dashboardService.getUserAnalytics(from, to, granularity, scope, schoolId),
                 "Lấy thống kê người dùng thành công"
         ));
     }
@@ -67,10 +70,11 @@ public class SystemDashboardController {
     @GetMapping("/content")
     @Operation(summary = "Get content summary", description = "Returns historical context, character, and document inventory")
     public ResponseEntity<ApiResponse<DashboardContentSummaryResponse>> getContentSummary(
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/content - scope: {}", scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/content - scope: {}, schoolId: {}", scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getContentSummary(scope),
+                dashboardService.getContentSummary(scope, schoolId),
                 "Lấy tổng hợp nội dung thành công"
         ));
     }
@@ -81,11 +85,12 @@ public class SystemDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false, defaultValue = "day") String granularity,
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/chat-activity - from: {}, to: {}, granularity: {}, scope: {}",
-                from, to, granularity, scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/chat-activity - from: {}, to: {}, granularity: {}, scope: {}, schoolId: {}",
+                from, to, granularity, scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getChatActivity(from, to, granularity, scope),
+                dashboardService.getChatActivity(from, to, granularity, scope, schoolId),
                 "Lấy thống kê hoạt động trò chuyện thành công"
         ));
     }
@@ -106,11 +111,12 @@ public class SystemDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false, defaultValue = "day") String granularity,
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/revenue - from: {}, to: {}, granularity: {}, scope: {}",
-                from, to, granularity, scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/revenue - from: {}, to: {}, granularity: {}, scope: {}, schoolId: {}",
+                from, to, granularity, scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getRevenue(from, to, granularity, scope),
+                dashboardService.getRevenue(from, to, granularity, scope, schoolId),
                 "Lấy thống kê doanh thu thành công"
         ));
     }
@@ -121,11 +127,12 @@ public class SystemDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false, defaultValue = "day") String granularity,
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/payments - from: {}, to: {}, granularity: {}, scope: {}",
-                from, to, granularity, scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/payments - from: {}, to: {}, granularity: {}, scope: {}, schoolId: {}",
+                from, to, granularity, scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getPayments(from, to, granularity, scope),
+                dashboardService.getPayments(from, to, granularity, scope, schoolId),
                 "Lấy thống kê thanh toán thành công"
         ));
     }
@@ -150,11 +157,12 @@ public class SystemDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false, defaultValue = "day") String granularity,
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/quiz - from: {}, to: {}, granularity: {}, scope: {}",
-                from, to, granularity, scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/quiz - from: {}, to: {}, granularity: {}, scope: {}, schoolId: {}",
+                from, to, granularity, scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getQuiz(from, to, granularity, scope),
+                dashboardService.getQuiz(from, to, granularity, scope, schoolId),
                 "Lấy thống kê quiz thành công"
         ));
     }
@@ -165,11 +173,12 @@ public class SystemDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false, defaultValue = "day") String granularity,
-            @RequestParam(required = false, defaultValue = "ALL") String scope) {
-        log.info("GET /api/v1/system-admin/dashboard/tokens - from: {}, to: {}, granularity: {}, scope: {}",
-                from, to, granularity, scope);
+            @RequestParam(required = false, defaultValue = "ALL") String scope,
+            @RequestParam(required = false) UUID schoolId) {
+        log.info("GET /api/v1/system-admin/dashboard/tokens - from: {}, to: {}, granularity: {}, scope: {}, schoolId: {}",
+                from, to, granularity, scope, schoolId);
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getTokens(from, to, granularity, scope),
+                dashboardService.getTokens(from, to, granularity, scope, schoolId),
                 "Lấy thống kê sử dụng token thành công"
         ));
     }

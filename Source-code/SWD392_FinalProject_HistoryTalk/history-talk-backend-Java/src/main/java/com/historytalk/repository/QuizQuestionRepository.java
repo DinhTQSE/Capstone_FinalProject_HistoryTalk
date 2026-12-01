@@ -36,4 +36,18 @@ public interface QuizQuestionRepository extends JpaRepository<QuizQuestion, Quiz
 
     @Query("SELECT COALESCE(MAX(qq.orderIndex), -1) FROM QuizQuestion qq WHERE qq.quiz.quizId = :quizId")
     Integer findMaxOrderIndex(@Param("quizId") UUID quizId);
+
+    /**
+     * True if this question is linked to any non-deleted quiz outside {@code schoolId}
+     * (either a Global quiz where context.school IS NULL or another school's quiz).
+     */
+    @Query("""
+            SELECT COUNT(qq) > 0 FROM QuizQuestion qq
+            JOIN qq.quiz z
+            LEFT JOIN z.historicalContext hc
+            WHERE qq.question.questionId = :questionId
+              AND z.deletedAt IS NULL
+              AND (hc.school IS NULL OR hc.school.id <> :schoolId)
+            """)
+    boolean existsLinkOutsideSchool(@Param("questionId") UUID questionId, @Param("schoolId") UUID schoolId);
 }

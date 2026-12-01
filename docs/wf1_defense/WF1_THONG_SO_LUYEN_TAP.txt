@@ -1,0 +1,61 @@
+[ LUOT 1 - csv_practice_1 ]
+Field              | Value
+-------------------+----------------------------------------
+Start URL          | https://historytalk.online/for-schools
+Login URL          | https://historytalk.online/login
+RBAC URL           | https://historytalk.online/school
+SysAdmin Email     | systemadmin@historytalk.com
+SysAdmin Pass      | 123456789
+Quote Calc         | 800 / 20
+School Name        | THPT Luyện Tập Demo 01
+Plan               | Enterprise Medium
+School Email       | contact.tap1@tapdemo01.edu.vn
+School Phone       | 0980000100
+School Address     | 280 An Dương Vương, TP. Hồ Chí Minh
+Admin Name         | Quản Trị Luyện Tập 1
+Admin Email        | admin.tap1@tapdemo01.edu.vn
+Admin Phone        | 0980000101
+Admin Temp Pass    | 
+New Pass (All)     | Demo@2026
+Teacher Name       | GV Nguyễn Thị Lan
+Teacher Email      | gv.lan.tap1@tapdemo01.edu.vn
+Teacher Phone      | 0980000201
+Grade Mismatch     | 10A3
+Classes            | 10A1 / 10A2 / 12A1
+Inline Fix (TAB02) | Trần Minh Tuấn
+Manual Add (10A2)  | TAB04
+Conflict (12A1)    | TA001
+Transfer (10A1->2) | TA030
+Student Email      | ta001@tapdemo01.edu.vn
+Student Init Pass  | HistoryTalk@2026
+
+[ LUOT 2 - csv_practice_2 ]
+Field              | Value
+-------------------+----------------------------------------
+Start URL          | https://historytalk.online/for-schools
+Login URL          | https://historytalk.online/login
+RBAC URL           | https://historytalk.online/school
+SysAdmin Email     | systemadmin@historytalk.com
+SysAdmin Pass      | 123456789
+Quote Calc         | 800 / 20
+School Name        | THPT Luyện Tập Demo 02
+Plan               | Enterprise Medium
+School Email       | contact.tap2@tapdemo02.edu.vn
+School Phone       | 0990000100
+School Address     | 280 An Dương Vương, TP. Hồ Chí Minh
+Admin Name         | Quản Trị Luyện Tập 2
+Admin Email        | admin.tap2@tapdemo02.edu.vn
+Admin Phone        | 0990000101
+Admin Temp Pass    | 
+New Pass (All)     | Demo@2026
+Teacher Name       | GV Nguyễn Thị Lan
+Teacher Email      | gv.lan.tap2@tapdemo02.edu.vn
+Teacher Phone      | 0990000201
+Grade Mismatch     | 10A3
+Classes            | 10A1 / 10A2 / 12A1
+Inline Fix (TBB02) | Trần Minh Tuấn
+Manual Add (10A2)  | TBB04
+Conflict (12A1)    | TB001
+Transfer (10A1->2) | TB030
+Student Email      | tb001@tapdemo02.edu.vn
+Student Init Pass  | HistoryTalk@2026

@@ -8,9 +8,11 @@ import com.historytalk.dto.school.SchoolResponse;
 import com.historytalk.dto.school.StudentResponse;
 import com.historytalk.dto.school.TopUpSchoolTokensRequest;
 import com.historytalk.dto.school.UpdateSchoolTokenPolicyRequest;
+import com.historytalk.entity.assignment.Assignment;
 import com.historytalk.entity.classroom.ClassStudent;
 import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.AccountStatus;
+import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.EnterprisePackage;
 import com.historytalk.entity.enums.SchoolStatus;
 import com.historytalk.entity.enums.UserRole;
@@ -20,6 +22,7 @@ import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.exception.UnauthorizedException;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.repository.classroom.ClassroomRepository;
 import com.historytalk.repository.school.SchoolRepository;
@@ -51,6 +54,7 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
     private final ClassroomRepository classroomRepository;
     private final ClassStudentRepository classStudentRepository;
     private final UserRepository userRepository;
+    private final AssignmentRepository assignmentRepository;
 
     @Override
     @Transactional
@@ -327,6 +331,18 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
             }
         }
         classroomRepository.saveAll(oldYearClasses);
+
+        if (!oldYearClasses.isEmpty()) {
+            List<UUID> archivedClassroomIds = oldYearClasses.stream().map(Classroom::getId).toList();
+            List<Assignment> activeAssignments = assignmentRepository.findByClassroomIdInAndStatusAndDeletedAtIsNull(
+                    archivedClassroomIds, AssignmentStatus.ACTIVE);
+            if (!activeAssignments.isEmpty()) {
+                for (Assignment assignment : activeAssignments) {
+                    assignment.setStatus(AssignmentStatus.ARCHIVED);
+                }
+                assignmentRepository.saveAll(activeAssignments);
+            }
+        }
 
         // Reset daily counters on student accounts (tokens remain 100% in school.unallocatedTokenQuota)
         resetAllStudentDailyCounters(school);

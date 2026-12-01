@@ -1,0 +1,61 @@
+[ BO CHINH - csv_demo ] (CHI DUNG TRUOC HOI DONG)
+Field              | Value
+-------------------+----------------------------------------
+Start URL          | https://historytalk.online/for-schools
+Login URL          | https://historytalk.online/login
+RBAC URL           | https://historytalk.online/school
+SysAdmin Email     | systemadmin@historytalk.com
+SysAdmin Pass      | 123456789
+Quote Calc         | 800 / 20
+School Name        | THPT Chuyên Bảo Vệ 2026
+Plan               | Enterprise Medium
+School Email       | contact.bv26@baove26.edu.vn
+School Phone       | 0950000100
+School Address     | 280 An Dương Vương, TP. Hồ Chí Minh
+Admin Name         | Quản Trị Hội Đồng
+Admin Email        | admin.bv26@baove26.edu.vn
+Admin Phone        | 0950000101
+Admin Temp Pass    | 
+New Pass (All)     | Demo@2026
+Teacher Name       | GV Nguyễn Thị Lan
+Teacher Email      | gv.lan.bv26@baove26.edu.vn
+Teacher Phone      | 0950000201
+Grade Mismatch     | 10A3
+Classes            | 10A1 / 10A2 / 12A1
+Inline Fix (BVB02) | Trần Minh Tuấn
+Manual Add (10A2)  | BVB04
+Conflict (12A1)    | BV001
+Transfer (10A1->2) | BV030
+Student Email      | bv001@baove26.edu.vn
+Student Init Pass  | HistoryTalk@2026
+
+[ BO DU PHONG - csv_demo_backup ]
+Field              | Value
+-------------------+----------------------------------------
+Start URL          | https://historytalk.online/for-schools
+Login URL          | https://historytalk.online/login
+RBAC URL           | https://historytalk.online/school
+SysAdmin Email     | systemadmin@historytalk.com
+SysAdmin Pass      | 123456789
+Quote Calc         | 800 / 20
+School Name        | THPT Thực Hành Bảo Vệ 26
+Plan               | Enterprise Medium
+School Email       | contact.bp26@baove26b.edu.vn
+School Phone       | 0960000100
+School Address     | 280 An Dương Vương, TP. Hồ Chí Minh
+Admin Name         | Quản Trị Hội Đồng
+Admin Email        | admin.bp26@baove26b.edu.vn
+Admin Phone        | 0960000101
+Admin Temp Pass    | 
+New Pass (All)     | Demo@2026
+Teacher Name       | GV Nguyễn Thị Lan
+Teacher Email      | gv.lan.bp26@baove26b.edu.vn
+Teacher Phone      | 0960000201
+Grade Mismatch     | 10A3
+Classes            | 10A1 / 10A2 / 12A1
+Inline Fix (BPB02) | Trần Minh Tuấn
+Manual Add (10A2)  | BPB04
+Conflict (12A1)    | BP001
+Transfer (10A1->2) | BP030
+Student Email      | bp001@baove26b.edu.vn
+Student Init Pass  | HistoryTalk@2026

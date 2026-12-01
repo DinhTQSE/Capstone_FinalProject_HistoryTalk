@@ -77,6 +77,15 @@ class CharacterSpeechServiceImplTest {
     }
 
     @Test
+    void narrationWithoutACharacterUsesTheDefault() {
+        when(aiServiceClient.synthesizeSpeech("Quân ta cắm cọc.", CharacterVoices.DEFAULT_VOICE)).thenReturn(AUDIO);
+
+        assertThat(service.synthesize(null, "Quân ta cắm cọc.")).isEqualTo(AUDIO);
+        assertThat(service.synthesize(" ", "Quân ta cắm cọc.")).isEqualTo(AUDIO);
+        verify(characterRepository, never()).findById(any());
+    }
+
+    @Test
     void deletedCharacterCannotSpeak() {
         stubCharacter(Character.builder().characterId(characterId).name("Ngô Quyền").deletedAt(LocalDateTime.now(ZoneOffset.UTC)).build());
 
