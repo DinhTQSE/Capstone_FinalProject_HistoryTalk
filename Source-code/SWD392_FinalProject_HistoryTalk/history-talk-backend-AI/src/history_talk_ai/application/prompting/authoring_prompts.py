@@ -21,7 +21,7 @@ QUY TẮC BẮT BUỘC
 MẪU JSON
 {{"title": "...", "startId": "s1", "steps": [BƯỚC, ...]}}
 Mỗi BƯỚC là một trong bốn loại:
-- {{"id": "s1", "type": "line", "speaker": "narrator hoặc id nhân vật", "text": "...", "expression": "neutral|happy|serious|sad|angry|surprised", "background": "id cảnh nền hoặc null", "sources": ["..."], "next": "id bước sau"}}
+- {{"id": "s1", "type": "line", "speaker": "narrator hoặc id nhân vật", "text": "...", "expression": "neutral|happy|serious|sad|angry|surprised", "background": "id cảnh nền hoặc null", "sceneQuery": "từ khoá tiếng Anh tìm tranh cho cảnh, hoặc null", "sources": ["..."], "next": "id bước sau"}}
 - {{"id": "s2", "type": "choice", "speaker": "...", "prompt": "câu hỏi lựa chọn", "options": [{{"label": "...", "next": "..."}}, {{"label": "...", "next": "..."}}]}}
 - {{"id": "s3", "type": "quiz", "speaker": "...", "question": "...", "answers": ["...", "...", "..."], "correctIndex": 0, "explanation": "...", "sources": ["..."], "next": "...", "wrongNext": "id bước giải thích lại hoặc null"}}
 - {{"id": "s9", "type": "end", "title": "...", "summary": "..."}}
@@ -49,6 +49,9 @@ YÊU CẦU KỊCH BẢN
   bước đó có "next" trỏ về cùng bước với "next" của quiz.
 - Mở đầu bằng 1–2 bước của narrator đặt bối cảnh, sau đó nhân vật kể chính tự giới thiệu.
 - Chọn "expression" phù hợp cảm xúc từng câu; đổi "background" khi đổi địa điểm hoặc thời điểm.
+- Ở bước "line" đầu tiên và mỗi khi đổi địa điểm hoặc thời điểm, ghi "sceneQuery": 2–6 từ khoá TIẾNG ANH
+  (không dấu) mô tả cảnh để tìm tranh, ảnh di tích, bản đồ minh hoạ, ví dụ "Bach Dang river wooden stakes"
+  hoặc "Southern Han war junks 938". Các bước còn lại để "sceneQuery": null.
 - Kết thúc bằng đúng 1 bước "end": "title" ngắn, "summary" 1–2 câu nêu ý chính học sinh cần nhớ.
 - Mọi "next" phải trỏ tới id có thật. Không tạo vòng lặp quay lại bước trước.
 """
