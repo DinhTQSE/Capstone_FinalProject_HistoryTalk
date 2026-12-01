@@ -187,6 +187,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 }
 
                 long aiMsgCount = messageRepository.countAiMessagesInSession(chatSession.getSessionId());
+                if (aiMsgCount <= 0) {
+                    throw new InvalidRequestException("Bạn cần đặt ít nhất 1 câu hỏi và nhận phản hồi từ nhân vật trước khi nộp bài");
+                }
                 int msgCount = (int) aiMsgCount;
                 submission.setMessageCount(msgCount);
                 submission.setChatSessionId(chatSession.getSessionId());
