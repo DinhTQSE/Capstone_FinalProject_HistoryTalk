@@ -578,4 +578,52 @@ class StudentAssignmentServiceImplTest {
         assertThrows(com.historytalk.exception.ResourceNotFoundException.class, () ->
                 studentAssignmentService.getAssignmentDetail(assignmentId, studentPrincipal));
     }
+
+    @Test
+    @DisplayName("Chặn nộp bài AI Chat khi học sinh chưa đặt câu hỏi nào (chỉ có câu chào mở đầu)")
+    void testSubmitAssignment_AiChat_BlocksWhenZeroRepliesAfterStudentQuestion() {
+        UUID characterId = UUID.randomUUID();
+        UUID chatSessionId = UUID.randomUUID();
+
+        Character character = new Character();
+        character.setCharacterId(characterId);
+
+        ChatSession chatSession = ChatSession.builder()
+                .sessionId(chatSessionId)
+                .character(character)
+                .user(student)
+                .build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
+                .targetId(characterId)
+                .minRequirement(1)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.IN_PROGRESS)
+                .build();
+
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
+                .chatSessionId(chatSessionId)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(chatSessionId, studentUid))
+                .thenReturn(Optional.of(chatSession));
+        when(assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(eq(chatSessionId), any()))
+                .thenReturn(false);
+        when(messageRepository.countAiMessagesInSession(chatSessionId)).thenReturn(0L);
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal));
+        assertTrue(ex.getMessage().contains("đặt ít nhất 1 câu hỏi"));
+    }
 }
