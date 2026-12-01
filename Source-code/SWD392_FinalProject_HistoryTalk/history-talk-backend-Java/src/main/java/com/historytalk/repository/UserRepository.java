@@ -357,7 +357,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
                 JOIN tier t ON t.tier_id = ut.tier_id
                 WHERE ut.deleted_at IS NULL
                   AND ut.is_active = true
-                  AND ut.end_time > CURRENT_TIMESTAMP
+                  AND ut.start_time <= CURRENT_TIMESTAMP
+                  AND (ut.end_time IS NULL OR ut.end_time > CURRENT_TIMESTAMP)
                   AND t.deleted_at IS NULL
             )
             SELECT MIN(CAST(t.tier_id AS text)) AS "tierId",

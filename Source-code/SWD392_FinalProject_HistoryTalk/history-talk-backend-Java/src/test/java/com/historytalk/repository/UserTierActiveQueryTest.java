@@ -1,5 +1,7 @@
 package com.historytalk.repository;
 
+import com.historytalk.repository.payment.PaymentOrderRepository;
+import com.historytalk.repository.payment.TierRepository;
 import com.historytalk.repository.payment.UserTierRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.jpa.repository.Query;
@@ -11,17 +13,52 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Repositories are mocked in service tests, so the JPQL text is the only place the free-tier rule can be pinned.
- * The free plan is permanent (BUS-SPEC §2.7): its user_tier row must count as active whatever its endTime.
+ * Repositories are mocked in service tests, so the query text is the only place the active-row rule can be pinned.
  */
 class UserTierActiveQueryTest {
 
     @Test
-    void activeQueriesIgnoreEndTimeForFreeTier() {
-        for (String name : List.of("findCurrentActiveByUid", "findAllActiveByUid", "findCurrentActiveByUidForUpdate")) {
-            assertThat(queryOf(name)).as(name)
-                    .containsPattern("(?s)AND\\s+\\(ut\\.endTime > :now OR t\\.level = 0\\)");
+    void activeQueriesRequireStartedAndNotEnded() {
+        for (String n : List.of("findCurrentActiveByUid", "findAllActiveByUid", "findCurrentActiveByUidForUpdate")) {
+            assertThat(queryOf(n)).as(n)
+                    .contains("ut.startTime <= :now")
+                    .containsPattern("\\(ut\\.endTime IS NULL OR ut\\.endTime > :now\\)");
         }
+    }
+
+    @Test
+    void currentRowPrefersHighestLevel() {
+        assertThat(queryOf("findCurrentActiveByUid")).contains("ORDER BY t.level DESC");
+        assertThat(queryOf("findCurrentActiveByUidForUpdate")).contains("ORDER BY t.level DESC");
+    }
+
+    @Test
+    void paidChainIncludesQueuedRowsInStartOrder() {
+        assertThat(queryOf("findPaidChainByUid")).contains("t.level > 0").contains("ut.endTime > :now")
+                .doesNotContain("startTime <= :now").contains("ORDER BY ut.startTime");
+    }
+
+    @Test
+    void subscriptionCountsIgnoreQueuedRows() {
+        assertThat(queryOf("countActiveSubscriptions")).contains("ut.startTime <= :now").contains("t.level > 0");
+        assertThat(queryOf("countExpiringSoonSubscriptions")).contains("ut.startTime <= :now").contains("t.level > 0");
+    }
+
+    @Test
+    void noTierQueryUsesTierAmount() {
+        for (Class<?> repo : List.of(UserTierRepository.class, TierRepository.class, PaymentOrderRepository.class,
+                MessageRepository.class, UserRepository.class)) {
+            allQueries(repo).forEach(q -> assertThat(q).as(repo.getSimpleName())
+                    .doesNotContainPattern("\\bt\\.amount\\b"));
+        }
+    }
+
+    private static List<String> allQueries(Class<?> repo) {
+        return Arrays.stream(repo.getDeclaredMethods())
+                .map(m -> m.getAnnotation(Query.class))
+                .filter(q -> q != null)
+                .map(Query::value)
+                .toList();
     }
 
     private static String queryOf(String methodName) {
