@@ -1,8 +1,6 @@
 package com.historytalk.controller.map;
 
 import com.historytalk.dto.ApiResponse;
-import com.historytalk.entity.enums.FeatureCode;
-import com.historytalk.security.RequiresFeature;
 import com.historytalk.dto.map.CreateMapFocusRequest;
 import com.historytalk.dto.map.MapFocusResponse;
 import com.historytalk.dto.map.ReorderMapFocusRequest;
@@ -26,7 +24,7 @@ import java.util.List;
  *
  * A Map Focus defines a named geographic camera position (lat/lng/zoom) that
  * the frontend uses to pan and zoom the map when a historical context is opened.
- * Admins manage focus points; signed-in users with the MAP feature can read the active list.
+ * Admins manage focus points; all clients (including guests) can read the active list.
  *
  * Base path: /api/v1/historical-contexts/{contextId}/map-focuses
  */
@@ -41,17 +39,15 @@ public class MapFocusController {
 
     // ─────────────────────────────────────────────────────────────────────────
     // GET /api/v1/historical-contexts/{contextId}/map-focuses
-    // Login required (map is not public). Admin JWT reveals inactive focuses.
+    // Public — JWT optional. Admin JWT reveals inactive focuses.
     // ─────────────────────────────────────────────────────────────────────────
 
-    @RequiresFeature(FeatureCode.MAP)
     @GetMapping
     @Operation(
             summary = "List map focus points for a context",
             description = """
                     Returns focus points ordered by order_index.
-                    Requires login; customers need the MAP feature of their tier.
-                    - Signed-in user: only active (is_active=true) focuses.
+                    - Guest / authenticated user: only active (is_active=true) focuses.
                     - Admin / Staff: all non-deleted focuses including inactive ones.
                     """)
     public ResponseEntity<ApiResponse<List<MapFocusResponse>>> getFocuses(
@@ -70,7 +66,6 @@ public class MapFocusController {
     // Admin / Staff only.
     // ─────────────────────────────────────────────────────────────────────────
 
-    @RequiresFeature(FeatureCode.MAP)
     @PostMapping
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -101,7 +96,6 @@ public class MapFocusController {
     // Admin / Staff only. PATCH semantics — only non-null fields are applied.
     // ─────────────────────────────────────────────────────────────────────────
 
-    @RequiresFeature(FeatureCode.MAP)
     @PutMapping("/{focusId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -133,7 +127,6 @@ public class MapFocusController {
     // Admin / Staff only.
     // ─────────────────────────────────────────────────────────────────────────
 
-    @RequiresFeature(FeatureCode.MAP)
     @PatchMapping("/reorder")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -164,7 +157,6 @@ public class MapFocusController {
     // Admin / Staff only. Soft-delete.
     // ─────────────────────────────────────────────────────────────────────────
 
-    @RequiresFeature(FeatureCode.MAP)
     @DeleteMapping("/{focusId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(

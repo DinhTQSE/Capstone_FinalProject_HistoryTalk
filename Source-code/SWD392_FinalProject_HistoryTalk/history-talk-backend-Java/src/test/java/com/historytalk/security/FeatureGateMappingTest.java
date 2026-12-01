@@ -1,7 +1,6 @@
 package com.historytalk.security;
 
 import com.historytalk.controller.chat.ChatController;
-import com.historytalk.controller.map.MapFocusController;
 import com.historytalk.controller.map.MapPinController;
 import com.historytalk.controller.quiz.QuizController;
 import com.historytalk.entity.enums.FeatureCode;
@@ -31,17 +30,15 @@ class FeatureGateMappingTest {
     }
 
     @Test
-    void mapHandlersRequireMap() {
-        for (Class<?> c : new Class<?>[] {MapPinController.class, MapFocusController.class}) {
-            Method[] handlers = Arrays.stream(c.getDeclaredMethods())
-                    .filter(m -> Modifier.isPublic(m.getModifiers()))
-                    .toArray(Method[]::new);
-            assertThat(handlers).as(c.getSimpleName()).isNotEmpty();
-            for (Method m : handlers) {
-                RequiresFeature rf = m.getAnnotation(RequiresFeature.class);
-                assertThat(rf).as(c.getSimpleName() + "." + m.getName()).isNotNull();
-                assertThat(rf.value()).isEqualTo(FeatureCode.MAP);
-            }
+    void mapPinHandlersRequireMap() {
+        Method[] handlers = Arrays.stream(MapPinController.class.getDeclaredMethods())
+                .filter(m -> Modifier.isPublic(m.getModifiers()))
+                .toArray(Method[]::new);
+        assertThat(handlers).isNotEmpty();
+        for (Method m : handlers) {
+            RequiresFeature rf = m.getAnnotation(RequiresFeature.class);
+            assertThat(rf).as("MapPinController." + m.getName()).isNotNull();
+            assertThat(rf.value()).isEqualTo(FeatureCode.MAP);
         }
     }
 
