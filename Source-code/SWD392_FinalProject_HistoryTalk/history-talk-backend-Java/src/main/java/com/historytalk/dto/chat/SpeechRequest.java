@@ -10,7 +10,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class SpeechRequest {
 
-    @NotBlank(message = "Yêu cầu characterId")
+    /** Blank for narration that belongs to no character (story narrator, battle map): it uses the default voice. */
     @JsonProperty("characterId")
     private String characterId;
 

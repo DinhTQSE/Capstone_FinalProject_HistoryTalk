@@ -92,6 +92,9 @@ public class CharacterSpeechServiceImpl implements CharacterSpeechService {
     }
 
     private String voiceOf(String characterId) {
+        if (characterId == null || characterId.isBlank()) {
+            return CharacterVoices.DEFAULT_VOICE;
+        }
         Character character = characterRepository.findById(UUID.fromString(characterId))
                 .filter(c -> c.getDeletedAt() == null)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân vật với ID: " + characterId));
