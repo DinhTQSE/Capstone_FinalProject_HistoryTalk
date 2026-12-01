@@ -242,8 +242,8 @@ public interface MessageRepository extends JpaRepository<Message, UUID> {
                 JOIN tier t2 ON t2.tier_id = ut.tier_id
                 WHERE ut.deleted_at IS NULL
                   AND ut.is_active = true
-                  AND ut.start_time <= CURRENT_TIMESTAMP
-                  AND (ut.end_time IS NULL OR ut.end_time > CURRENT_TIMESTAMP)
+                  AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+                  AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
                   AND t2.deleted_at IS NULL
             ) rt ON rt.uid = u.uid AND rt.rn = 1
             LEFT JOIN tier t ON (

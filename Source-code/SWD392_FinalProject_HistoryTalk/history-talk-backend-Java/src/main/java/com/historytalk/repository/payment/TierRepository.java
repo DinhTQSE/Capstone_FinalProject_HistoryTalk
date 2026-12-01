@@ -26,8 +26,8 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
               ON ut.tier_id = t.tier_id
              AND ut.deleted_at IS NULL
              AND ut.is_active = true
-             AND ut.start_time <= CURRENT_TIMESTAMP
-             AND (ut.end_time IS NULL OR ut.end_time > CURRENT_TIMESTAMP)
+             AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+             AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
              AND t.level > 0
             LEFT JOIN "user" u
               ON (
@@ -40,8 +40,8 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
                       WHERE ut2.uid = u.uid
                         AND ut2.deleted_at IS NULL
                         AND ut2.is_active = true
-                        AND ut2.start_time <= CURRENT_TIMESTAMP
-                        AND (ut2.end_time IS NULL OR ut2.end_time > CURRENT_TIMESTAMP)
+                        AND ut2.start_time <= (now() AT TIME ZONE 'UTC')
+                        AND (ut2.end_time IS NULL OR ut2.end_time > (now() AT TIME ZONE 'UTC'))
                         AND t2.deleted_at IS NULL
                         AND t2.level > 0
                   ))
@@ -63,8 +63,8 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
               AND u.role = 'CUSTOMER'
               AND ut.deleted_at IS NULL
               AND ut.is_active = true
-              AND ut.start_time <= CURRENT_TIMESTAMP
-              AND (ut.end_time IS NULL OR ut.end_time > CURRENT_TIMESTAMP)
+              AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+              AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
               AND t.deleted_at IS NULL
               AND t.level > 0
             """, nativeQuery = true)
@@ -82,8 +82,8 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
                   WHERE ut.uid = u.uid
                     AND ut.deleted_at IS NULL
                     AND ut.is_active = true
-                    AND ut.start_time <= CURRENT_TIMESTAMP
-                    AND (ut.end_time IS NULL OR ut.end_time > CURRENT_TIMESTAMP)
+                    AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+                    AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
                     AND t.deleted_at IS NULL
                     AND t.level > 0
               )
