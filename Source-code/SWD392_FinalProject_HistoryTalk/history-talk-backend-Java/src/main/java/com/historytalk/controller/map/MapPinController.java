@@ -1,6 +1,8 @@
 package com.historytalk.controller.map;
 
 import com.historytalk.dto.ApiResponse;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.security.RequiresFeature;
 import com.historytalk.dto.map.CreateMapPinRequest;
 import com.historytalk.dto.map.MapPinResponse;
 import com.historytalk.dto.map.UpdateMapPinRequest;
@@ -43,6 +45,7 @@ public class MapPinController {
      * - Authenticated user: ADMIN pins + caller's own USER pins.
      * - Admin role: ADMIN pins only (manages their own; user pins are private).
      */
+    @RequiresFeature(FeatureCode.MAP)
     @GetMapping
     @Operation(
             summary = "Load map pins for a timeline year",
@@ -73,6 +76,7 @@ public class MapPinController {
      * - Pin manager: creates an educational ADMIN pin.
      * - Learner: creates a personal USER pin on a live context.
      */
+    @RequiresFeature(FeatureCode.MAP)
     @PostMapping
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -105,6 +109,7 @@ public class MapPinController {
      * - User: can only update their own USER pin.
      * Returns 404 on any mismatch (no info leakage).
      */
+    @RequiresFeature(FeatureCode.MAP)
     @PutMapping("/{pinId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -140,6 +145,7 @@ public class MapPinController {
      * - User: can only delete their own USER pin.
      * Returns 404 on any mismatch (no info leakage).
      */
+    @RequiresFeature(FeatureCode.MAP)
     @DeleteMapping("/{pinId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(

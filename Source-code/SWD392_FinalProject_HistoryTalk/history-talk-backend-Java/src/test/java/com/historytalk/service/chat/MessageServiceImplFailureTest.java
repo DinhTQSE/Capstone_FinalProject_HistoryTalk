@@ -70,12 +70,15 @@ class MessageServiceImplFailureTest {
     private ChatSession session;
     private SendMessageRequest request;
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @BeforeEach
     void setUp() {
         service = new MessageServiceImpl(messageRepository, chatSessionRepository, aiServiceClient, new ObjectMapper(),
                 userRepository, gamificationService, dailyTokenAllowanceService, examSessionService,
                 new ChatTokenCharger(userRepository, dailyTokenAllowanceService),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), featureAccessService);
 
         User user = new User();
         user.setUid(userId);

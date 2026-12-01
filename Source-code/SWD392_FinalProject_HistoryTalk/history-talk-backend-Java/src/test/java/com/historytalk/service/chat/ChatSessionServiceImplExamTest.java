@@ -73,6 +73,9 @@ class ChatSessionServiceImplExamTest {
     @Spy
     private TransactionTemplate transactionTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @InjectMocks
     private ChatSessionServiceImpl chatSessionService;
 
@@ -93,13 +96,38 @@ class ChatSessionServiceImplExamTest {
         request = new CreateChatSessionRequest();
         ReflectionTestUtils.setField(request, "characterId", characterId.toString());
 
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(characterRepository.findById(characterId)).thenReturn(Optional.of(character));
+        lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        lenient().when(characterRepository.findById(characterId)).thenReturn(Optional.of(character));
         lenient().when(chatSessionRepository.save(any(ChatSession.class))).thenAnswer(invocation -> {
             ChatSession session = invocation.getArgument(0);
             session.setSessionId(UUID.randomUUID());
             return session;
         });
+    }
+
+    @Test
+    void examSessionRequiresExamFeature() {
+        ReflectionTestUtils.setField(request, "mode", ChatSessionMode.EXAM);
+        org.mockito.Mockito.doThrow(new com.historytalk.exception.FeatureLockedException(com.historytalk.entity.enums.FeatureCode.EXAM))
+                .when(featureAccessService).require(userId, com.historytalk.entity.enums.FeatureCode.EXAM);
+
+        assertThatThrownBy(() -> chatSessionService.createSession(userId.toString(), "USER", request))
+                .isInstanceOf(com.historytalk.exception.FeatureLockedException.class);
+
+        verify(chatSessionRepository, never()).save(any(ChatSession.class));
+    }
+
+    @Test
+    void chatSessionRequiresChatFeature() {
+        ReflectionTestUtils.setField(request, "mode", ChatSessionMode.CHAT);
+        org.mockito.Mockito.doThrow(new com.historytalk.exception.FeatureLockedException(com.historytalk.entity.enums.FeatureCode.CHAT))
+                .when(featureAccessService).require(userId, com.historytalk.entity.enums.FeatureCode.CHAT);
+
+        assertThatThrownBy(() -> chatSessionService.createSession(userId.toString(), "USER", request))
+                .isInstanceOf(com.historytalk.exception.FeatureLockedException.class);
+
+        verify(featureAccessService).require(userId, com.historytalk.entity.enums.FeatureCode.CHAT);
+        verify(chatSessionRepository, never()).save(any(ChatSession.class));
     }
 
     @Test

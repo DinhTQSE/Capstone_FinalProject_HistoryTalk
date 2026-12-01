@@ -13,6 +13,8 @@ import com.historytalk.dto.chat.SendMessageRequest;
 import com.historytalk.dto.chat.SendMessageResponse;
 import com.historytalk.dto.chat.SpeechRequest;
 import com.historytalk.entity.enums.EventEra;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.security.RequiresFeature;
 import com.historytalk.service.chat.ChatHistoryService;
 import com.historytalk.service.chat.ChatSessionService;
 import com.historytalk.service.chat.MessageService;
@@ -132,6 +134,7 @@ public class ChatController {
      * POST /v1/chat/tts
      * Reads text aloud in the character's own voice, so every device hears the same voice.
      */
+    @RequiresFeature(FeatureCode.VOICE)
     @PostMapping("/tts")
     public ResponseEntity<byte[]> synthesizeSpeech(@Valid @RequestBody SpeechRequest request) {
         byte[] audio = characterSpeechService.synthesize(request.getCharacterId(), request.getText());
@@ -146,6 +149,7 @@ public class ChatController {
      * Same voice as /chat/tts, but sends raw PCM while it is being generated so playback starts sooner.
      * The format is in the X-Audio-Format header, e.g. pcm_s16le;rate=24000;channels=1.
      */
+    @RequiresFeature(FeatureCode.VOICE)
     @PostMapping("/tts/stream")
     public ResponseEntity<StreamingResponseBody> streamSpeech(@Valid @RequestBody SpeechRequest request) {
         SpeechStream speech = characterSpeechService.openStream(request.getCharacterId(), request.getText());

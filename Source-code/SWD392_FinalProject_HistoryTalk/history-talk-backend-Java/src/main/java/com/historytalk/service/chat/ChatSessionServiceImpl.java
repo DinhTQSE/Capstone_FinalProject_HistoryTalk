@@ -65,6 +65,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     private final ExamSessionService examSessionService;
     private final TransactionTemplate transactionTemplate;
     private final UserTierRepository userTierRepository;
+    private final com.historytalk.service.payment.FeatureAccessService featureAccessService;
 
     @Transactional(readOnly = true)
     public List<ChatSessionResponse> getSessions(String userId, String characterId) {
@@ -194,6 +195,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     }
 
     private PreparedSession prepareSession(String userId, String userRole, CreateChatSessionRequest request) {
+        featureAccessService.require(UUID.fromString(userId),
+                request.getMode() == ChatSessionMode.EXAM ? com.historytalk.entity.enums.FeatureCode.EXAM : com.historytalk.entity.enums.FeatureCode.CHAT);
         log.info("Creating chat session for user={} context={} character={}", userId, request.getContextId(),
                 request.getCharacterId());
 

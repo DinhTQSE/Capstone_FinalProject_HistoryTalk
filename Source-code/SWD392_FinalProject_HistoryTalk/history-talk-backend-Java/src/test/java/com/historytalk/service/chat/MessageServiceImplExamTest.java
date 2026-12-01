@@ -67,12 +67,15 @@ class MessageServiceImplExamTest {
     private SendMessageRequest request;
     private ExamProgressResponse progress;
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @BeforeEach
     void setUp() {
         service = new MessageServiceImpl(messageRepository, chatSessionRepository, aiServiceClient, objectMapper,
                 userRepository, gamificationService, dailyTokenAllowanceService, examSessionService,
                 new ChatTokenCharger(userRepository, dailyTokenAllowanceService),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), featureAccessService);
 
         session = ChatSession.builder()
                 .sessionId(UUID.randomUUID())
@@ -86,6 +89,24 @@ class MessageServiceImplExamTest {
 
         when(chatSessionRepository.findActiveBySessionIdAndUserUid(session.getSessionId(), userId))
                 .thenReturn(Optional.of(session));
+    }
+
+    @Test
+    void sendMessageChecksSessionMode() {
+        when(examSessionService.submitAnswer(session.getSessionId(), request)).thenReturn(examTurn());
+
+        service.sendMessage(userId.toString(), request);
+
+        verify(featureAccessService).require(userId, com.historytalk.entity.enums.FeatureCode.EXAM);
+    }
+
+    @Test
+    void sendMessageStreamChecksSessionMode() {
+        org.mockito.Mockito.doThrow(new com.historytalk.exception.FeatureLockedException(com.historytalk.entity.enums.FeatureCode.EXAM))
+                .when(featureAccessService).require(userId, com.historytalk.entity.enums.FeatureCode.EXAM);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.sendMessageStream(userId.toString(), request))
+                .isInstanceOf(com.historytalk.exception.FeatureLockedException.class);
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.historytalk.controller.map;
 
 import com.historytalk.dto.ApiResponse;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.security.RequiresFeature;
 import com.historytalk.dto.map.CreateMapFocusRequest;
 import com.historytalk.dto.map.MapFocusResponse;
 import com.historytalk.dto.map.ReorderMapFocusRequest;
@@ -42,6 +44,7 @@ public class MapFocusController {
     // Public — JWT optional. Admin JWT reveals inactive focuses.
     // ─────────────────────────────────────────────────────────────────────────
 
+    @RequiresFeature(FeatureCode.MAP)
     @GetMapping
     @Operation(
             summary = "List map focus points for a context",
@@ -66,6 +69,7 @@ public class MapFocusController {
     // Admin / Staff only.
     // ─────────────────────────────────────────────────────────────────────────
 
+    @RequiresFeature(FeatureCode.MAP)
     @PostMapping
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -96,6 +100,7 @@ public class MapFocusController {
     // Admin / Staff only. PATCH semantics — only non-null fields are applied.
     // ─────────────────────────────────────────────────────────────────────────
 
+    @RequiresFeature(FeatureCode.MAP)
     @PutMapping("/{focusId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -127,6 +132,7 @@ public class MapFocusController {
     // Admin / Staff only.
     // ─────────────────────────────────────────────────────────────────────────
 
+    @RequiresFeature(FeatureCode.MAP)
     @PatchMapping("/reorder")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -157,6 +163,7 @@ public class MapFocusController {
     // Admin / Staff only. Soft-delete.
     // ─────────────────────────────────────────────────────────────────────────
 
+    @RequiresFeature(FeatureCode.MAP)
     @DeleteMapping("/{focusId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(

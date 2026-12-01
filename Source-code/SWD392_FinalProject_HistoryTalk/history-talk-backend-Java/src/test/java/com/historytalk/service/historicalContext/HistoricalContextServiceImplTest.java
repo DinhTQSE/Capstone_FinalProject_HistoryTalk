@@ -52,6 +52,12 @@ class HistoricalContextServiceImplTest {
     @Mock
     private ContextCascadeRestorer contextCascadeRestorer;
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
+    @org.mockito.Spy
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
     @InjectMocks
     private HistoricalContextServiceImpl historicalContextService;
 
@@ -158,6 +164,83 @@ class HistoricalContextServiceImplTest {
         assertThatThrownBy(() -> historicalContextService.restoreContext(uuid.toString()))
                 .isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(contextCascadeRestorer);
+    }
+
+    @Test
+    void contextHidesVideoWithoutFeature() {
+        HistoricalContext context = activeContext();
+        context.setVideoUrl("https://cdn/video.mp4");
+        context.setStoryScript("{\"version\":1,\"status\":\"published\"}");
+        UUID uid = signIn();
+        when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
+        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
+        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VIDEO)).thenReturn(false);
+        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)).thenReturn(true);
+
+        HistoricalContextResponse response =
+                historicalContextService.getContextById(context.getContextId().toString(), "CUSTOMER");
+
+        assertThat(response.getVideoUrl()).isNull();
+        assertThat(response.getStoryScript()).isNotNull();
+        assertThat(context.getVideoUrl()).isEqualTo("https://cdn/video.mp4");
+    }
+
+    @Test
+    void contextHidesStoryWithoutVisualNovel() {
+        HistoricalContext context = activeContext();
+        context.setVideoUrl("https://cdn/video.mp4");
+        context.setStoryScript("{\"version\":1,\"status\":\"published\"}");
+        UUID uid = signIn();
+        when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
+        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
+        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VIDEO)).thenReturn(true);
+        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)).thenReturn(false);
+
+        HistoricalContextResponse response =
+                historicalContextService.getContextById(context.getContextId().toString(), "CUSTOMER");
+
+        assertThat(response.getStoryScript()).isNull();
+        assertThat(response.getVideoUrl()).isEqualTo("https://cdn/video.mp4");
+    }
+
+    @Test
+    void contextListHidesLockedFieldsForCustomer() {
+        HistoricalContext context = activeContext();
+        context.setVideoUrl("https://cdn/video.mp4");
+        UUID uid = signIn();
+        when(contextRepository.findAllSimple(any(), eq(false), eq(false))).thenReturn(List.of(context));
+        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VIDEO)).thenReturn(false);
+        when(featureAccessService.has(uid, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)).thenReturn(false);
+
+        List<HistoricalContextResponse> list = historicalContextService.getAllContextsSimple(null, "CUSTOMER");
+
+        assertThat(list.get(0).getVideoUrl()).isNull();
+    }
+
+    @Test
+    void anonymousCallerKeepsVideoAndStory() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        HistoricalContext context = activeContext();
+        context.setVideoUrl("https://cdn/video.mp4");
+        when(contentAccessPolicy.canView(any(HistoricalContext.class), any())).thenReturn(true);
+        when(contextRepository.findById(context.getContextId())).thenReturn(java.util.Optional.of(context));
+
+        HistoricalContextResponse response = historicalContextService.getContextById(context.getContextId().toString(), null);
+
+        assertThat(response.getVideoUrl()).isEqualTo("https://cdn/video.mp4");
+        verifyNoInteractions(featureAccessService);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearAuth() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+
+    private UUID signIn() {
+        UUID uid = UUID.randomUUID();
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.TestingAuthenticationToken(uid.toString(), "x"));
+        return uid;
     }
 
     private HistoricalContext activeContext() {

@@ -11,6 +11,7 @@ import com.historytalk.entity.enums.ContentStatus;
 import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.EventCategory;
 import com.historytalk.entity.enums.EventEra;
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
@@ -47,6 +48,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         private final ContentAccessPolicy contentAccessPolicy;
         private final com.historytalk.service.chat.AiServiceClient aiServiceClient;
         private final ContextCascadeRestorer contextCascadeRestorer;
+        private final com.historytalk.service.payment.FeatureAccessService featureAccessService;
     
     /**
      * Get all historical contexts with pagination and search
@@ -73,11 +75,11 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         log.info("Fetching all historical contexts with search: {}", search);
         boolean includeDraft = isStaffOrAdmin(role);
         boolean includeDeleted = false;
-        return contextRepository
+        return withFeatureGates(contextRepository
                 .findAllSimple(normalize(search), includeDraft, includeDeleted)
                 .stream()
                 .map(this::mapToResponse)
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
     }
     
     /**
@@ -95,7 +97,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
             throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
         
-        return mapToResponse(context);
+        return withFeatureGates(mapToResponse(context));
     }
     
     /**
@@ -226,7 +228,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         return mapToResponse(updatedContext);
     }
     
-        /**
+    /**
          * Delete a historical context (only creator or admin)
          */
     @Transactional
@@ -369,9 +371,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
             Page<HistoricalContext> page) {
         
         return PaginatedResponse.<HistoricalContextResponse>builder()
-                .content(page.getContent().stream()
+                .content(withFeatureGates(page.getContent().stream()
                         .map(this::mapToResponse)
-                        .toList())
+                        .toList()))
                 .totalElements(page.getTotalElements())
                 .totalPages(page.getTotalPages())
                 .currentPage(page.getNumber() + 1)
@@ -379,6 +381,30 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
                 .hasNext(page.hasNext())
                 .hasPrevious(page.hasPrevious())
                 .build();
+    }
+
+    /**
+     * A signed-in caller whose tier lacks VIDEO or VISUAL_NOVEL gets those fields emptied on the response copy.
+     * Anonymous callers are left as they are.
+     */
+    private HistoricalContextResponse withFeatureGates(HistoricalContextResponse response) {
+        withFeatureGates(List.of(response));
+        return response;
+    }
+
+    private List<HistoricalContextResponse> withFeatureGates(List<HistoricalContextResponse> responses) {
+        String userId = SecurityUtils.getUserId();
+        if (userId == null || responses.isEmpty()) {
+            return responses;
+        }
+        UUID uid = UUID.fromString(userId);
+        boolean hideVideo = !featureAccessService.has(uid, FeatureCode.VIDEO);
+        boolean hideStory = !featureAccessService.has(uid, FeatureCode.VISUAL_NOVEL);
+        for (HistoricalContextResponse r : responses) {
+            if (hideVideo) r.setVideoUrl(null);
+            if (hideStory) r.setStoryScript(null);
+        }
+        return responses;
     }
 
         private String normalize(String value) {

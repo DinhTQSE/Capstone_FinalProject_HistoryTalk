@@ -56,6 +56,14 @@ class HistoricalContextStoryScriptTest {
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void grantAllFeatures() {
+        org.mockito.Mockito.lenient().when(featureAccessService.has(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
+    }
+
     @InjectMocks
     private HistoricalContextServiceImpl service;
 

@@ -61,6 +61,9 @@ class ChatSessionServiceImplTest {
     @Spy
     private TransactionTemplate transactionTemplate = new TransactionTemplate(mock(PlatformTransactionManager.class));
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @InjectMocks
     private ChatSessionServiceImpl chatSessionService;
 
