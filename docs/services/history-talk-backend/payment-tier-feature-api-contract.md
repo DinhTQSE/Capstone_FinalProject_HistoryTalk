@@ -56,14 +56,14 @@ Với giá mặc định, quan hệ superset là: PLUS lên PRO được; FREE k
 
 ### 1.5 Thời gian
 
-Mọi thời gian trong các API payment/subscription là ISO-8601 UTC có hậu tố `Z`, ví dụ `2026-12-01T08:30:00Z`. FE tự đổi sang giờ local khi hiển thị. Ngoại lệ đã biết: `expiredAt` của `POST /payments/checkout` (xem mục 7, Lưu ý).
+Mọi thời gian trong các API payment/subscription là ISO-8601 UTC có hậu tố `Z`, ví dụ `2026-12-01T08:30:00Z`. FE tự đổi sang giờ local khi hiển thị.
 
 ### 1.6 Envelope chung
 
 Thành công:
 
 ```json
-{ "success": true, "message": "…", "data": { }, "timestamp": "2026-12-01T08:30:00.123" }
+{ "success": true, "message": "…", "data": { }, "timestamp": "2026-12-01T08:30:00.123Z" }
 ```
 
 Lỗi (HTTP status khác 2xx), các field null bị bỏ:
@@ -75,7 +75,7 @@ Lỗi (HTTP status khác 2xx), các field null bị bỏ:
   "message": "…",
   "errors": { },
   "status": "BAD_REQUEST",
-  "timestamp": "2026-12-01T08:30:00.123"
+  "timestamp": "2026-12-01T08:30:00.123Z"
 }
 ```
 
@@ -103,13 +103,13 @@ Danh mục tính năng theo `displayOrder`. Không có tham số.
 | Field | Kiểu | Ghi chú |
 |---|---|---|
 | code | string | một trong 8 mã ở mục 1.2 |
-| name | string | tên hiển thị |
-| description | string | mô tả |
+| name | string | tên hiển thị (seed: "Xem video", "Visual novel", "Chat", "Vấn đáp", "Giọng nói", "Video call", "Quiz", "Bản đồ") |
+| description | string | mô tả, có thể null (dữ liệu seed để null) |
 | displayOrder | int | thứ tự |
 
 ```json
 { "success": true, "message": "Lấy danh sách tính năng thành công",
-  "data": [ { "code": "VIDEO", "name": "Video", "description": "…", "displayOrder": 1 } ] }
+  "data": [ { "code": "VIDEO", "name": "Xem video", "description": null, "displayOrder": 1 } ] }
 ```
 
 Lỗi: 401, 403.
@@ -352,7 +352,7 @@ Tạo link thanh toán PayOS. Áp cùng luật của quote (tính lại phía se
 ```json
 { "data": { "orderId": "…", "orderCode": 123456789, "paymentLinkId": "…", "checkoutUrl": "https://pay.payos.vn/web/…",
   "qrCode": "…", "amount": 300900, "originalAmount": 300900, "upgradeCreditAmount": 0,
-  "status": "PENDING", "expiredAt": "2026-12-01T08:45:00" } }
+  "status": "PENDING", "expiredAt": "2026-12-01T08:45:00Z" } }
 ```
 
 Lỗi: 400 giống quote (không phải superset, credit >= giá, plan ngừng bán, FREE); 404 plan hoặc user không tồn tại; 409 đang có phiên thanh toán khác không đóng được ("Bạn đang có một phiên thanh toán khác đang mở" hoặc "Phiên thanh toán trước của bạn đang được xử lý"); 403 sai role.
@@ -403,7 +403,7 @@ Timeline gói của chính user, mới nhất trước. Không tham số.
 - Các endpoint admin về user (danh sách, chi tiết, sửa, đổi role, khôi phục) trả `features: null`.
 
 ```json
-{ "data": { "uid": "…", "tierId": "…", "tierTitle": "plus", "subscriptionEndTime": "2026-12-31T08:30:00",
+{ "data": { "uid": "…", "tierId": "…", "tierTitle": "plus", "subscriptionEndTime": "2026-12-31T08:30:00Z",
   "features": ["VIDEO", "VISUAL_NOVEL", "CHAT", "VOICE", "QUIZ", "MAP"] } }
 ```
 
@@ -413,7 +413,7 @@ Lưu ý: sau `PATCH /users/me`, `features` đúng nhưng `tierId`, `tierTitle`, 
 
 ## 6. Bảng tính năng bị khoá
 
-Chỉ áp cho CUSTOMER. Tính năng bị khoá trả **403** (trừ riêng VIDEO/VISUAL_NOVEL, mục dưới).
+Chỉ áp cho CUSTOMER. Tính năng bị khoá trả **403**, trừ các response bối cảnh lịch sử (VIDEO, VISUAL_NOVEL) bị cắt field thay vì lỗi, xem mục dưới.
 
 | Tính năng | Endpoint / hành vi |
 |---|---|
@@ -422,11 +422,13 @@ Chỉ áp cho CUSTOMER. Tính năng bị khoá trả **403** (trừ riêng VIDEO
 | VOICE | `POST /chat/tts`, `POST /chat/tts/stream` |
 | QUIZ | `POST /quizzes/{quizId}/start`, `POST /quizzes/submit` |
 | MAP | `GET/POST /historical-contexts/{contextId}/map-focuses`, `PUT .../map-focuses/{focusId}`, `PATCH .../map-focuses/reorder`, `DELETE .../map-focuses/{focusId}`; `GET/POST /historical-contexts/{contextId}/map-pins`, `PUT/DELETE .../map-pins/{pinId}` |
-| VIDEO | không trả 403: trong response bối cảnh lịch sử, `videoUrl` = null |
-| VISUAL_NOVEL | không trả 403: `storyScript` = null |
+| VIDEO | `videoUrl` = null trong response bối cảnh lịch sử; `GET /historical-contexts/{contextId}/media/view-url` với media VIDEO trả 403 |
+| VISUAL_NOVEL | `storyScript` = null trong response bối cảnh lịch sử (không trả 403) |
 | VIDEO_CALL | **chỉ ở FE**, backend không chặn endpoint nào |
 
-Với VIDEO / VISUAL_NOVEL: các API `GET /historical-contexts` (danh sách phân trang), `GET /historical-contexts/{contextId}` và danh sách đơn giản bối cảnh lịch sử, khi **đã đăng nhập** là CUSTOMER thiếu tính năng thì field tương ứng là `null`. Người chưa đăng nhập vẫn nhận nguyên dữ liệu. FE hiển thị trạng thái "cần nâng cấp" khi field null và `features` không chứa mã tương ứng.
+Với VIDEO / VISUAL_NOVEL: hai endpoint `GET /historical-contexts` (danh sách phân trang) và `GET /historical-contexts/{contextId}`, khi **đã đăng nhập** là CUSTOMER thiếu tính năng thì `videoUrl` (thiếu VIDEO) và/hoặc `storyScript` (thiếu VISUAL_NOVEL) là `null`. Thêm nữa, `GET /historical-contexts/{contextId}/media/view-url` (và alias `GET /contexts/{contextId}/media/view-url`) trả **403 `FEATURE_LOCKED`** với CUSTOMER thiếu VIDEO khi media được chọn là `VIDEO` (không trả signed URL); ảnh `IMAGE_2D` không bị chặn. FE hiển thị trạng thái "cần nâng cấp" khi field null và `features` không chứa mã tương ứng.
+
+Người chưa đăng nhập không bị chặn ở bất cứ chỗ nào: mọi cổng chỉ áp cho user đã đăng nhập. Ví dụ `GET .../map-pins` và `GET .../map-focuses` là endpoint công khai, nên chỉ CUSTOMER đã đăng nhập mà không có MAP mới nhận 403; khách vãng lai vẫn đọc được. Cùng logic, người chưa đăng nhập vẫn nhận nguyên `videoUrl` / `storyScript`.
 
 VIDEO_CALL: FE chỉ hiển thị chế độ gọi 2D lip-sync khi `features` chứa `VIDEO_CALL`, ngược lại ẩn.
 
@@ -439,11 +441,25 @@ VIDEO_CALL: FE chỉ hiển thị chế độ gọi 2D lip-sync khi `features` c
   "message": "FEATURE_LOCKED:VOICE: Gói hiện tại của bạn chưa có tính năng này. Vui lòng nâng cấp gói.",
   "errors": { "feature": "VOICE" },
   "status": "FORBIDDEN",
-  "timestamp": "2026-12-01T08:30:00.123"
+  "timestamp": "2026-12-01T08:30:00.123Z"
 }
 ```
 
 Lưu ý: `errorCode` là số 403, không phải chuỗi. Để nhận diện khoá tính năng hãy đọc `errors.feature` (mã tính năng) hoặc kiểm tra `message` bắt đầu bằng `FEATURE_LOCKED:`. Các 403 khác (sai role) không có `errors.feature`. Với endpoint chat, 403 này có thể đến cả với stream/tts, hãy xử lý trước khi parse audio.
+
+### Body lỗi từ Spring Security (401 và một số 403)
+
+401 (chưa đăng nhập hoặc token sai) và các 403 sai role bị chặn ở tầng Spring Security (`RestAuthenticationEntryPoint`, `CustomAccessDeniedHandler`) **không** dùng envelope `success/errorCode/...` ở trên. Body của chúng có dạng khác:
+
+```json
+{ "status": 401, "error": "Unauthorized", "message": "Bạn cần đăng nhập để truy cập tài nguyên này", "path": "/payments/me" }
+```
+
+```json
+{ "status": 403, "error": "Forbidden", "message": "…", "path": "/system-admin/features" }
+```
+
+Các field: `status` (số, trùng HTTP status), `error` (`Unauthorized` hoặc `Forbidden`), `message`, `path` (servlet path của request, không kèm context path `/Historical-tell`); không có `success`, `errorCode`, `errors`, `timestamp`. FE nên đọc HTTP status trước, rồi mới parse body theo một trong hai dạng. Riêng `FEATURE_LOCKED` luôn dùng envelope đầy đủ ở trên.
 
 ## 7. Ghi chú migration cho FE
 
@@ -453,9 +469,3 @@ Lưu ý: `errorCode` là số 403, không phải chuỗi. Để nhận diện kh
 4. **Tier admin payload mới**: `TierResponse` có `code`, `level`, `plans[]` (mỗi plan có `planId`, `durationMonths`, `price`, `label`, `displayOrder`, `isActive`) và `features[]`. Giá không còn nằm trực tiếp trên tier; sửa giá và thời hạn qua `/system-admin/tier-plans`, sửa tính năng qua `PUT /system-admin/tiers/{id}/features` hoặc `featureCodes` trong body tier.
 5. **Khoá UI bằng `features` của profile**, không dựa vào tên hay level của gói.
 6. Plan chỉ có thời hạn 1 hoặc 12 tháng. Form tạo plan nên là dropdown 2 giá trị.
-
-### Các điểm lệch cần biết
-
-- `expiredAt` trong response checkout là giờ UTC nhưng **không có `Z`** (vd `2026-12-01T08:45:00`). Hãy tự coi là UTC khi parse.
-- `subscriptionEndTime` trong profile cũng là `LocalDateTime` UTC không có `Z`.
-- `timestamp` trong envelope là UTC không có `Z`.
