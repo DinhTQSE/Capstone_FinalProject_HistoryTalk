@@ -531,3 +531,52 @@ def test_short_documents_are_not_embellished():
 
     assert "KHÔNG thêm chi tiết, hình ảnh ví von" in content
     assert "ta không còn nhớ rõ chi tiết" in content
+
+
+_FAMILY_DOC = (
+    "Ngô Quyền là người đánh tan quân Nam Hán trên sông Bạch Đằng năm 938, mở ra thời kỳ độc lập lâu dài.\n\n"
+    "Con cái\n\n"
+    "Thiên Sách Vương Ngô Xương Ngập: Là con trai trưởng của Ngô Quyền, bị Dương Tam Kha cướp ngôi nên phải bỏ trốn. "
+    "Năm 950 ông được em là Ngô Xương Văn đón về, hai anh em cùng làm vua.\n\n"
+    "Nam Tấn Vương Ngô Xương Văn: Là con trai thứ hai của Ngô Quyền, mẹ là Dương hậu, phế truất Dương Bình Vương.\n\n"
+    "Ngô Nam Hưng: Là con trai của Ngô Quyền, mẹ là Dương hậu. Không được sử sách đề cập gì thêm.\n\n"
+    "Tưởng niệm\n\n"
+    "Hiện nay ở làng Đường Lâm có đền thờ và lăng Ngô Quyền, được xếp hạng di tích lịch sử quốc gia."
+)
+
+
+def _orthogonal_embeddings(monkeypatch):
+    """Every sentence far from its neighbours: the distance rule alone would cut at every boundary."""
+
+    async def fake_batch(texts):
+        return [[1.0 if j == i else 0.0 for j in range(len(texts))] for i in range(len(texts))]
+
+    monkeypatch.setattr(service, "get_embeddings_batch", fake_batch)
+
+
+def test_heading_is_never_a_chunk_of_its_own(monkeypatch):
+    _orthogonal_embeddings(monkeypatch)
+
+    chunks = asyncio.run(service._semantic_chunking(_FAMILY_DOC))
+
+    assert "Con cái" not in chunks
+    assert "Tưởng niệm" not in chunks
+    family = next(c for c in chunks if c.startswith("Con cái"))
+    assert "Ngô Xương Ngập" in family
+
+
+def test_every_part_of_a_split_section_keeps_its_heading(monkeypatch):
+    _orthogonal_embeddings(monkeypatch)
+
+    chunks = asyncio.run(service._semantic_chunking(_FAMILY_DOC))
+
+    for son in ("Ngô Xương Ngập", "Ngô Xương Văn", "Ngô Nam Hưng"):
+        assert any(son in c and c.startswith("Con cái") for c in chunks), son
+    assert any(c.startswith("Tưởng niệm") and "Đường Lâm" in c for c in chunks)
+
+
+def test_short_lines_ending_like_sentences_are_not_headings():
+    assert service._is_heading("Con cái")
+    assert service._is_heading("## Sự nghiệp quân sự")
+    assert not service._is_heading("Năm 954 ông mất.")
+    assert not service._is_heading("![Ngô Quyền](/historical-images/published/ngo-quyen.png)")

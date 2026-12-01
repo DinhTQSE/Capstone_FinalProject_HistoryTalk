@@ -1051,26 +1051,67 @@ async def _semantic_chunking(content: str, max_chunk_chars: int = 1200) -> List[
     else:
         threshold = 0.35
 
-    chunks = []
-    current_chunk_sentences = [valid_sentences[0]]
-    current_len = len(valid_sentences[0])
-
-    for i in range(len(distances)):
-        dist = distances[i]
-        next_sentence = valid_sentences[i + 1]
-
-        if dist >= threshold or (current_len + len(next_sentence) > max_chunk_chars):
-            chunks.append(" ".join(current_chunk_sentences))
-            current_chunk_sentences = [next_sentence]
-            current_len = len(next_sentence)
+    # A heading ("Con cái", "Tưởng niệm") is far in meaning from both its neighbours, so the distance rule alone
+    # stores it as a chunk of its own: retrieval then finds the heading and the model never sees the section.
+    # So the text is first cut into sections at headings, the distance rule only splits inside a section,
+    # and every part of a section starts with its heading.
+    sections: List[tuple[str | None, List[int]]] = []
+    for idx, sentence in enumerate(valid_sentences):
+        if _is_heading(sentence):
+            if sections and sections[-1][0] and not sections[-1][1]:
+                # Consecutive headings ("Gia đình", "Con cái") lead the same section
+                sections[-1] = (f"{sections[-1][0]} {sentence}", [])
+            else:
+                sections.append((sentence, []))
         else:
-            current_chunk_sentences.append(next_sentence)
-            current_len += len(next_sentence) + 1
+            if not sections:
+                sections.append((None, []))
+            sections[-1][1].append(idx)
 
-    if current_chunk_sentences:
-        chunks.append(" ".join(current_chunk_sentences))
+    chunks = []
+    for heading, body in sections:
+        if not body:
+            # A heading with nothing under it (end of the document) adds nothing on its own
+            if chunks:
+                chunks[-1] = f"{chunks[-1]} {heading}"
+            else:
+                chunks.append(heading)
+            continue
+
+        parts: List[List[int]] = []
+        current = [body[0]]
+        current_len = len(valid_sentences[body[0]])
+        for idx in body[1:]:
+            sentence = valid_sentences[idx]
+            # Body indices are consecutive, so distances[idx - 1] is the gap to the previous sentence
+            if current_len + len(sentence) > max_chunk_chars or (
+                distances[idx - 1] >= threshold and current_len >= _MIN_CHUNK_CHARS
+            ):
+                parts.append(current)
+                current = [idx]
+                current_len = len(sentence)
+            else:
+                current.append(idx)
+                current_len += len(sentence) + 1
+        if parts and current_len < _MIN_CHUNK_CHARS:
+            parts[-1].extend(current)
+        else:
+            parts.append(current)
+
+        prefix = f"{heading} " if heading else ""
+        chunks.extend(prefix + " ".join(valid_sentences[i] for i in part) for part in parts)
 
     return chunks
+
+
+_MIN_CHUNK_CHARS = 200
+_HEADING_MAX_CHARS = 80
+
+
+def _is_heading(sentence: str) -> bool:
+    """A short line that does not end like a sentence, e.g. "Con cái" or "Sự nghiệp quân sự"."""
+    text = sentence.strip().lstrip("#").strip()
+    return 0 < len(text) <= _HEADING_MAX_CHARS and not text.endswith((".", "!", "?", "…", ":", ";", ",", '"', "”", ")"))
 
 async def process_document(request: ProcessDocumentRequest):
     """Process a document by semantic chunking, embedding, and storing in Supabase."""
