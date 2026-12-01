@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from history_talk_ai.application.authoring.jobs import Progress
 from history_talk_ai.application.authoring.sources import format_sources, keep_known_sources, retrieve_sources
@@ -27,8 +27,16 @@ class LineStep(BaseModel):
     text: str = Field(min_length=1, max_length=220)
     expression: Expression = "neutral"
     background: str | None = None
+    # English keywords for a picture of the scene; the editor searches free images (Wikimedia Commons) with them.
+    sceneQuery: str | None = None
     sources: list[str] = []
     next: str | None = None
+
+    @field_validator("sceneQuery")
+    @classmethod
+    def _short_query(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        return value[:100] or None
 
 
 class ChoiceStep(BaseModel):
