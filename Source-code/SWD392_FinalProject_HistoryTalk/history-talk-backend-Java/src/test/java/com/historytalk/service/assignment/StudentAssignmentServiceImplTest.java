@@ -519,4 +519,63 @@ class StudentAssignmentServiceImplTest {
         assertEquals(new BigDecimal("10.00"), resp.getScore());
         assertEquals(freshSessionId, submission.getChatSessionId());
     }
+
+    @Test
+    @DisplayName("Bài tập đã đóng (ARCHIVED): chặn học sinh start/submit nhưng vẫn cho xem lại chi tiết bài đã nộp")
+    void testArchivedAssignment_BlocksStartAndSubmit_AllowsViewDetail() {
+        Classroom cls = Classroom.builder().id(UUID.randomUUID()).className("11A2").build();
+        Assignment archivedAssignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(cls)
+                .title("Bài tập đã đóng")
+                .assignmentType(AssignmentType.CONTEXT_READING)
+                .targetId(UUID.randomUUID())
+                .status(AssignmentStatus.ARCHIVED)
+                .build();
+
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(archivedAssignment)
+                .student(student)
+                .status(SubmissionStatus.SUBMITTED)
+                .score(new BigDecimal("9.50"))
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+
+        var detail = studentAssignmentService.getAssignmentDetail(assignmentId, studentPrincipal);
+        assertEquals("Bài tập đã đóng", detail.getTitle());
+        assertEquals(new BigDecimal("9.50"), detail.getScore());
+
+        InvalidRequestException startEx = assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.startAssignment(assignmentId, studentPrincipal));
+        assertTrue(startEx.getMessage().contains("đã đóng"));
+
+        InvalidRequestException submitEx = assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal));
+        assertTrue(submitEx.getMessage().contains("đã đóng"));
+    }
+
+    @Test
+    @DisplayName("Bài tập đã hủy (CANCELLED): học sinh xem chi tiết sẽ nhận ResourceNotFoundException")
+    void testCancelledAssignment_GetDetail_ThrowsNotFound() {
+        Assignment cancelledAssignment = Assignment.builder()
+                .id(assignmentId)
+                .status(AssignmentStatus.CANCELLED)
+                .build();
+
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(cancelledAssignment)
+                .student(student)
+                .status(SubmissionStatus.NOT_STARTED)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+
+        assertThrows(com.historytalk.exception.ResourceNotFoundException.class, () ->
+                studentAssignmentService.getAssignmentDetail(assignmentId, studentPrincipal));
+    }
 }

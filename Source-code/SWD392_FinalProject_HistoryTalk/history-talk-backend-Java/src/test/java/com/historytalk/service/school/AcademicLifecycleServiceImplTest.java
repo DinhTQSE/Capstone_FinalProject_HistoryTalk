@@ -7,8 +7,10 @@ import com.historytalk.dto.school.RenewSchoolSubscriptionRequest;
 import com.historytalk.dto.school.SchoolResponse;
 import com.historytalk.dto.school.StudentResponse;
 import com.historytalk.dto.school.TopUpSchoolTokensRequest;
+import com.historytalk.entity.assignment.Assignment;
 import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.AccountStatus;
+import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.EnterprisePackage;
 import com.historytalk.entity.enums.SchoolStatus;
 import com.historytalk.entity.enums.UserRole;
@@ -16,6 +18,7 @@ import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.repository.classroom.ClassroomRepository;
 import com.historytalk.repository.school.SchoolRepository;
@@ -52,6 +55,9 @@ class AcademicLifecycleServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private AssignmentRepository assignmentRepository;
 
     @InjectMocks
     private AcademicLifecycleServiceImpl academicLifecycleService;
@@ -334,9 +340,19 @@ class AcademicLifecycleServiceImplTest {
                 .token(500)
                 .build();
 
+        Assignment activeAssignment = Assignment.builder()
+                .id(UUID.randomUUID())
+                .classroom(grade10)
+                .title("Bài tập năm cũ")
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+
         when(schoolRepository.findById(school.getId())).thenReturn(Optional.of(school));
         when(classroomRepository.findBySchoolIdAndAcademicYearAndDeletedAtIsNull(school.getId(), 2025))
                 .thenReturn(List.of(grade10, grade12));
+        when(assignmentRepository.findByClassroomIdInAndStatusAndDeletedAtIsNull(
+                List.of(grade10.getId(), grade12.getId()), AssignmentStatus.ACTIVE))
+                .thenReturn(List.of(activeAssignment));
         when(classStudentRepository.findEnrolledStudentUids(grade12.getId()))
                 .thenReturn(List.of(gradStudent.getUid()));
         when(userRepository.findBySchoolIdAndRoleAndDeletedAtIsNull(school.getId(), UserRole.SCHOOL_STUDENT))
@@ -356,6 +372,8 @@ class AcademicLifecycleServiceImplTest {
         assertEquals(2, response.getArchivedClassroomsCount());
         assertEquals("ARCHIVED", grade10.getStatus());
         assertEquals("ARCHIVED", grade12.getStatus());
+        assertEquals(AssignmentStatus.ARCHIVED, activeAssignment.getStatus());
+        verify(assignmentRepository).saveAll(List.of(activeAssignment));
         assertEquals(0L, response.getReclaimedTokensToPool());
         assertEquals(1, response.getDeactivatedGraduatedStudentsCount());
         assertEquals(AccountStatus.DEACTIVATED, gradStudent.getAccountStatus());
