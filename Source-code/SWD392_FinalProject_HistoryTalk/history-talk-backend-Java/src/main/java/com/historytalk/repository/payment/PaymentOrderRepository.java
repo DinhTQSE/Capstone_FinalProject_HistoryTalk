@@ -192,6 +192,23 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
             @Param("orderType") PaymentOrderType orderType);
 
     @Query("""
+        SELECT COALESCE(SUM(o.amount), 0)
+        FROM PaymentOrder o
+        WHERE o.deletedAt IS NULL
+          AND o.school.id = :schoolId
+          AND o.status = :status
+          AND o.orderType = :orderType
+          AND o.paidAt >= :from
+          AND o.paidAt < :to
+    """)
+    Long sumAmountBySchoolIdAndStatusAndOrderTypeAndPaidAtBetween(
+            @Param("schoolId") UUID schoolId,
+            @Param("status") PaymentOrderStatus status,
+            @Param("orderType") PaymentOrderType orderType,
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to);
+
+    @Query("""
         SELECT COALESCE(SUM(o.topupTokens), 0)
         FROM PaymentOrder o
         WHERE o.deletedAt IS NULL
@@ -222,6 +239,19 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
             GROUP BY status
             """, nativeQuery = true)
     List<DashboardStatusCountProjection> countOrdersByStatusAndOrderType(@Param("orderType") String orderType);
+
+    @Query(value = """
+            SELECT status AS status,
+                   COUNT(*) AS count
+            FROM payment_order
+            WHERE deleted_at IS NULL
+              AND order_type = :orderType
+              AND school_id = :schoolId
+            GROUP BY status
+            """, nativeQuery = true)
+    List<DashboardStatusCountProjection> countOrdersByStatusAndOrderTypeAndSchoolId(
+            @Param("orderType") String orderType,
+            @Param("schoolId") UUID schoolId);
 
     @Query(value = """
             SELECT to_char(
@@ -276,6 +306,36 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
             @Param("to") LocalDateTime to,
             @Param("bucket") String bucket,
             @Param("orderType") String orderType);
+
+    @Query(value = """
+            SELECT to_char(
+                CASE
+                    WHEN :bucket = 'year' THEN date_trunc('year', paid_at)
+                    WHEN :bucket = 'month' THEN date_trunc('month', paid_at)
+                    WHEN :bucket = 'week' THEN date_trunc('week', paid_at)
+                    ELSE date_trunc('day', paid_at)
+                END,
+                'YYYY-MM-DD'
+            ) AS period,
+            COALESCE(SUM(amount), 0) AS revenue,
+            COUNT(*) AS "paidOrders"
+            FROM payment_order
+            WHERE deleted_at IS NULL
+              AND status = 'PAID'
+              AND order_type = :orderType
+              AND school_id = :schoolId
+              AND paid_at IS NOT NULL
+              AND paid_at >= :from
+              AND paid_at < :to
+            GROUP BY 1
+            ORDER BY 1
+            """, nativeQuery = true)
+    List<DashboardPeriodRevenueProjection> sumPaidRevenueByPeriodAndOrderTypeAndSchoolId(
+            @Param("from") LocalDateTime from,
+            @Param("to") LocalDateTime to,
+            @Param("bucket") String bucket,
+            @Param("orderType") String orderType,
+            @Param("schoolId") UUID schoolId);
 
     @Query(value = """
             SELECT MIN(CAST(t.tier_id AS text)) AS "tierId",

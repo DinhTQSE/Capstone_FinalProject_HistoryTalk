@@ -3,13 +3,16 @@ package com.historytalk.service.dashboard;
 import com.historytalk.dto.dashboard.DashboardChatActivityResponse;
 import com.historytalk.dto.dashboard.DashboardContentSummaryResponse;
 import com.historytalk.dto.dashboard.DashboardOverviewResponse;
+import com.historytalk.dto.dashboard.DashboardPaymentResponse;
 import com.historytalk.dto.dashboard.DashboardQuizAnalyticsResponse;
 import com.historytalk.dto.dashboard.DashboardRevenueResponse;
 import com.historytalk.dto.dashboard.DashboardTokenUsageResponse;
+import com.historytalk.dto.dashboard.DashboardUserAnalyticsResponse;
 import com.historytalk.entity.enums.PaymentOrderStatus;
 import com.historytalk.entity.enums.PaymentOrderType;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.exception.InvalidRequestException;
+import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
 import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.DocumentRepository;
@@ -19,6 +22,8 @@ import com.historytalk.repository.QuizAnswerDetailRepository;
 import com.historytalk.repository.QuizRepository;
 import com.historytalk.repository.QuizSessionRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.dashboard.DashboardPeriodRevenueProjection;
+import com.historytalk.repository.dashboard.DashboardStatusCountProjection;
 import com.historytalk.repository.dashboard.DashboardTokenBalanceSummaryProjection;
 import com.historytalk.repository.dashboard.DashboardTokenSummaryProjection;
 import com.historytalk.repository.dashboard.DashboardTopCharacterProjection;
@@ -27,6 +32,7 @@ import com.historytalk.repository.payment.PaymentOrderRepository;
 import com.historytalk.repository.payment.PaymentTransactionRepository;
 import com.historytalk.repository.payment.TierRepository;
 import com.historytalk.repository.payment.UserTierRepository;
+import com.historytalk.repository.school.SchoolRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +50,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -67,6 +74,8 @@ class SystemDashboardServiceImplTest {
     @Mock private QuizSessionRepository quizSessionRepository;
     @Mock private QuizAnswerDetailRepository quizAnswerDetailRepository;
     @Mock private ObjectProvider<HealthEndpoint> healthEndpointProvider;
+    @Mock private SchoolRepository schoolRepository;
+    @Mock private AnalyticsDashboardService analyticsDashboardService;
 
     private SystemDashboardServiceImpl service;
 
@@ -87,7 +96,9 @@ class SystemDashboardServiceImplTest {
                 quizSessionRepository,
                 quizAnswerDetailRepository,
                 new SimpleMeterRegistry(),
-                healthEndpointProvider
+                healthEndpointProvider,
+                schoolRepository,
+                analyticsDashboardService
         );
     }
 
@@ -275,5 +286,143 @@ class SystemDashboardServiceImplTest {
         assertEquals(List.of("2025-01-01", "2026-01-01"),
                 result.getTrend().stream().map(DashboardChatActivityResponse.ChatTrendPoint::getDate).toList());
         assertThrows(InvalidRequestException.class, () -> service.getChatActivity(from, to, "quarter", "ALL"));
+    }
+
+    @Test
+    @DisplayName("getOverview with schoolId delegates to school overview and preserves real system health")
+    void getOverview_WithSchoolId_DelegatesAndOverlaysSystemHealth() {
+        UUID schoolId = UUID.randomUUID();
+        DashboardOverviewResponse delegated = DashboardOverviewResponse.builder()
+                .users(DashboardOverviewResponse.UserOverview.builder().total(25L).active(24L).build())
+                .schoolTokenOverview(DashboardOverviewResponse.SchoolTokenOverview.builder()
+                        .schoolId(schoolId)
+                        .schoolName("THPT Lê Hồng Phong")
+                        .schoolCode("LHP-HCM")
+                        .totalSchoolTokenQuota(435_750_000)
+                        .build())
+                .build();
+        when(analyticsDashboardService.getSchoolAdminOverview(schoolId)).thenReturn(delegated);
+
+        DashboardOverviewResponse result = service.getOverview("B2B", schoolId);
+
+        verify(analyticsDashboardService).getSchoolAdminOverview(schoolId);
+        assertEquals(25L, result.getUsers().getTotal());
+        assertNotNull(result.getSchoolTokenOverview());
+        assertEquals("LHP-HCM", result.getSchoolTokenOverview().getSchoolCode());
+        assertEquals("UP", result.getSystemHealth().getStatus());
+        assertNotNull(result.getSystemHealth().getLastCheckedAt());
+    }
+
+    @Test
+    @DisplayName("analytics endpoints delegate to school analytics when schoolId is provided")
+    void analyticsEndpoints_WithSchoolId_DelegateToAnalyticsService() {
+        UUID schoolId = UUID.randomUUID();
+        LocalDate from = LocalDate.of(2026, 11, 1);
+        LocalDate to = LocalDate.of(2026, 11, 15);
+
+        DashboardUserAnalyticsResponse expectedUsers = DashboardUserAnalyticsResponse.builder().build();
+        DashboardContentSummaryResponse expectedContent = DashboardContentSummaryResponse.builder().build();
+        DashboardChatActivityResponse expectedChat = DashboardChatActivityResponse.builder().build();
+        DashboardQuizAnalyticsResponse expectedQuiz = DashboardQuizAnalyticsResponse.builder().build();
+        DashboardTokenUsageResponse expectedTokens = DashboardTokenUsageResponse.builder().build();
+
+        when(analyticsDashboardService.getSchoolAdminUserAnalytics(schoolId, from, to, "day")).thenReturn(expectedUsers);
+        when(analyticsDashboardService.getSchoolAdminContentSummary(schoolId)).thenReturn(expectedContent);
+        when(analyticsDashboardService.getSchoolAdminChatActivity(schoolId, from, to, "day")).thenReturn(expectedChat);
+        when(analyticsDashboardService.getSchoolAdminQuizAnalytics(schoolId, from, to, "day")).thenReturn(expectedQuiz);
+        when(analyticsDashboardService.getSchoolAdminTokenAnalytics(schoolId, from, to, "day")).thenReturn(expectedTokens);
+
+        assertSame(expectedUsers, service.getUserAnalytics(from, to, "day", "B2B", schoolId));
+        assertSame(expectedContent, service.getContentSummary("B2B", schoolId));
+        assertSame(expectedChat, service.getChatActivity(from, to, "day", "B2B", schoolId));
+        assertSame(expectedQuiz, service.getQuiz(from, to, "day", "B2B", schoolId));
+        assertSame(expectedTokens, service.getTokens(from, to, "day", "B2B", schoolId));
+    }
+
+    @Test
+    @DisplayName("getRevenue and getPayments filter B2B top-up orders and transactions by schoolId")
+    void getRevenueAndPayments_WithSchoolId_FilterBySchoolId() {
+        UUID schoolId = UUID.randomUUID();
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+        when(schoolRepository.existsById(schoolId)).thenReturn(true);
+        when(paymentOrderRepository.sumAmountBySchoolIdAndStatusAndOrderType(
+                schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(600_000L);
+        when(paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(2L);
+        when(paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                schoolId, PaymentOrderStatus.PENDING, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(1L);
+        when(paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                schoolId, PaymentOrderStatus.CANCELLED, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(0L);
+        when(paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                schoolId, PaymentOrderStatus.EXPIRED, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(0L);
+        when(paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                schoolId, PaymentOrderStatus.FAILED, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(1L);
+
+        DashboardPeriodRevenueProjection revPoint = mock(DashboardPeriodRevenueProjection.class);
+        when(revPoint.getPeriod()).thenReturn(today.toString());
+        when(revPoint.getRevenue()).thenReturn(300_000L);
+        when(revPoint.getPaidOrders()).thenReturn(1L);
+        when(paymentOrderRepository.sumPaidRevenueByPeriodAndOrderTypeAndSchoolId(
+                any(), any(), eq("day"), eq("SCHOOL_TOKEN_TOPUP"), eq(schoolId)))
+                .thenReturn(List.of(revPoint));
+
+        when(paymentOrderRepository.sumAmountBySchoolIdAndStatusAndOrderTypeAndPaidAtBetween(
+                eq(schoolId), eq(PaymentOrderStatus.PAID), eq(PaymentOrderType.SCHOOL_TOKEN_TOPUP), any(), any()))
+                .thenReturn(300_000L);
+
+        DashboardStatusCountProjection paidStatusRow = mock(DashboardStatusCountProjection.class);
+        when(paidStatusRow.getStatus()).thenReturn("PAID");
+        when(paidStatusRow.getCount()).thenReturn(2L);
+        when(paymentOrderRepository.countOrdersByStatusAndOrderTypeAndSchoolId("SCHOOL_TOKEN_TOPUP", schoolId))
+                .thenReturn(List.of(paidStatusRow));
+
+        when(paymentTransactionRepository.countTransactionsByPeriodAndOrderTypeAndSchoolId(
+                any(), any(), eq("day"), eq("SCHOOL_TOKEN_TOPUP"), eq(schoolId)))
+                .thenReturn(Collections.emptyList());
+        when(paymentTransactionRepository.countByStatusAndOrderTypeAndSchoolId(
+                "SUCCESS", "SCHOOL_TOKEN_TOPUP", schoolId)).thenReturn(2L);
+        when(paymentTransactionRepository.countByStatusAndOrderTypeAndSchoolId(
+                "FAILED", "SCHOOL_TOKEN_TOPUP", schoolId)).thenReturn(1L);
+
+        DashboardRevenueResponse revenue = service.getRevenue(today, today, "day", "B2B", schoolId);
+        assertEquals(600_000L, revenue.getSummary().getTotalRevenue());
+        assertEquals(2L, revenue.getSummary().getPaidOrders());
+        assertEquals(300_000L, revenue.getSummary().getAverageOrderValue());
+        assertTrue(revenue.getRevenueByTier().isEmpty());
+        assertEquals(1, revenue.getTrend().size());
+        assertEquals(300_000L, revenue.getTrend().get(0).getRevenue());
+        assertEquals(2L, revenue.getOrdersByStatus().stream()
+                .filter(s -> "PAID".equals(s.getStatus()))
+                .findFirst().orElseThrow().getCount());
+
+        DashboardPaymentResponse payments = service.getPayments(today, today, "day", "B2B", schoolId);
+        assertEquals(4L, payments.getSummary().getTotalOrders());
+        assertEquals(2L, payments.getSummary().getPaidOrders());
+        assertEquals(1L, payments.getSummary().getPendingOrders());
+        assertEquals(1L, payments.getSummary().getFailedOrders());
+        assertEquals(2L, payments.getSummary().getSuccessfulTransactions());
+        assertEquals(1L, payments.getSummary().getFailedTransactions());
+    }
+
+    @Test
+    @DisplayName("schoolId with B2C scope throws InvalidRequestException and unknown school throws ResourceNotFoundException")
+    void schoolId_RejectsB2cScopeAndUnknownSchool() {
+        UUID schoolId = UUID.randomUUID();
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+        assertThrows(InvalidRequestException.class, () -> service.getOverview("B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getOverview("GLOBAL", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getUserAnalytics(today, today, "day", "B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getContentSummary("B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getChatActivity(today, today, "day", "B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getRevenue(today, today, "day", "B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getPayments(today, today, "day", "B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getQuiz(today, today, "day", "B2C", schoolId));
+        assertThrows(InvalidRequestException.class, () -> service.getTokens(today, today, "day", "B2C", schoolId));
+
+        when(schoolRepository.existsById(schoolId)).thenReturn(false);
+        assertThrows(ResourceNotFoundException.class, () -> service.getRevenue(today, today, "day", "B2B", schoolId));
+        assertThrows(ResourceNotFoundException.class, () -> service.getPayments(today, today, "day", "B2B", schoolId));
     }
 }

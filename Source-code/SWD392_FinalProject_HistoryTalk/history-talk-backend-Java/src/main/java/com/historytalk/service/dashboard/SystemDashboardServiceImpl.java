@@ -15,6 +15,7 @@ import com.historytalk.entity.enums.PaymentOrderType;
 import com.historytalk.entity.enums.PaymentTransactionStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.exception.InvalidRequestException;
+import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
 import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.DocumentRepository;
@@ -42,6 +43,7 @@ import com.historytalk.repository.payment.PaymentOrderRepository;
 import com.historytalk.repository.payment.PaymentTransactionRepository;
 import com.historytalk.repository.payment.TierRepository;
 import com.historytalk.repository.payment.UserTierRepository;
+import com.historytalk.repository.school.SchoolRepository;
 import io.micrometer.core.instrument.Measurement;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -66,6 +68,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -98,15 +101,26 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     private final QuizAnswerDetailRepository quizAnswerDetailRepository;
     private final MeterRegistry meterRegistry;
     private final ObjectProvider<HealthEndpoint> healthEndpointProvider;
+    private final SchoolRepository schoolRepository;
+    private final AnalyticsDashboardService analyticsDashboardService;
 
     @Override
-    public DashboardOverviewResponse getOverview(String scope) {
+    public DashboardOverviewResponse getOverview(String scope, UUID schoolId) {
         DashboardScope resolvedScope = normalizeScope(scope);
+        validateSchoolScope(resolvedScope, schoolId);
+        DashboardSystemHealthResponse health = getSystemHealth();
+        if (schoolId != null) {
+            DashboardOverviewResponse schoolOverview = analyticsDashboardService.getSchoolAdminOverview(schoolId);
+            schoolOverview.setSystemHealth(DashboardOverviewResponse.SystemHealthOverview.builder()
+                    .status(health.getStatus())
+                    .lastCheckedAt(health.getLastCheckedAt())
+                    .build());
+            return schoolOverview;
+        }
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         LocalDateTime todayStart = today.atStartOfDay();
         LocalDateTime tomorrowStart = today.plusDays(1).atStartOfDay();
         LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
-        DashboardSystemHealthResponse health = getSystemHealth();
 
         List<DashboardOverviewResponse.TopCharacterOverview> topGlobalCharacters = messageRepository
                 .findTopCharactersForDashboard(10)
@@ -200,10 +214,15 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     }
 
     @Override
-    public DashboardUserAnalyticsResponse getUserAnalytics(LocalDate from, LocalDate to, String granularity, String scope) {
+    public DashboardUserAnalyticsResponse getUserAnalytics(
+            LocalDate from, LocalDate to, String granularity, String scope, UUID schoolId) {
         DateRange range = resolveDateRange(from, to);
         String bucket = normalizeGranularity(granularity);
         DashboardScope resolvedScope = normalizeScope(scope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            return analyticsDashboardService.getSchoolAdminUserAnalytics(schoolId, from, to, granularity);
+        }
 
         Map<String, Long> newUsersByPeriod;
         Map<String, Long> activeUsersByPeriod;
@@ -279,8 +298,12 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     }
 
     @Override
-    public DashboardContentSummaryResponse getContentSummary(String scope) {
+    public DashboardContentSummaryResponse getContentSummary(String scope, UUID schoolId) {
         DashboardScope resolvedScope = normalizeScope(scope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            return analyticsDashboardService.getSchoolAdminContentSummary(schoolId);
+        }
 
         DashboardContentSummaryResponse.InventoryStats globalContexts = DashboardContentSummaryResponse.InventoryStats.builder()
                 .total(historicalContextRepository.countCurrent())
@@ -316,10 +339,15 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     }
 
     @Override
-    public DashboardChatActivityResponse getChatActivity(LocalDate from, LocalDate to, String granularity, String scope) {
+    public DashboardChatActivityResponse getChatActivity(
+            LocalDate from, LocalDate to, String granularity, String scope, UUID schoolId) {
         DateRange range = resolveDateRange(from, to);
         String bucket = normalizeGranularity(granularity);
         DashboardScope resolvedScope = normalizeScope(scope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            return analyticsDashboardService.getSchoolAdminChatActivity(schoolId, from, to, granularity);
+        }
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         LocalDateTime todayStart = today.atStartOfDay();
         LocalDateTime tomorrowStart = today.plusDays(1).atStartOfDay();
@@ -390,11 +418,18 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     }
 
     @Override
-    public DashboardRevenueResponse getRevenue(LocalDate from, LocalDate to, String granularity, String scope) {
+    public DashboardRevenueResponse getRevenue(
+            LocalDate from, LocalDate to, String granularity, String scope, UUID schoolId) {
         DateRange range = resolveDateRange(from, to);
         String bucket = normalizeGranularity(granularity);
         DashboardScope resolvedScope = normalizeScope(scope);
-        PaymentOrderType orderType = resolveOrderType(resolvedScope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            validateSchoolExists(schoolId);
+        }
+        PaymentOrderType orderType = schoolId != null
+                ? PaymentOrderType.SCHOOL_TOKEN_TOPUP
+                : resolveOrderType(resolvedScope);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         LocalDateTime todayStart = today.atStartOfDay();
         LocalDateTime tomorrowStart = today.plusDays(1).atStartOfDay();
@@ -402,19 +437,58 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
         LocalDateTime yearStart = today.withDayOfYear(1).atStartOfDay();
         LocalDateTime nextYearStart = today.plusYears(1).withDayOfYear(1).atStartOfDay();
 
-        long totalRevenue = orderType == null
-                ? toLong(paymentOrderRepository.sumAmountByStatus(PaymentOrderStatus.PAID))
-                : toLong(paymentOrderRepository.sumAmountByStatusAndOrderType(PaymentOrderStatus.PAID, orderType));
-        long paidOrders = orderType == null
-                ? paymentOrderRepository.countByDeletedAtIsNullAndStatus(PaymentOrderStatus.PAID)
-                : paymentOrderRepository.countByDeletedAtIsNullAndStatusAndOrderType(PaymentOrderStatus.PAID, orderType);
-        long averageOrderValue = paidOrders == 0 ? 0 : totalRevenue / paidOrders;
+        long totalRevenue;
+        long paidOrders;
+        Map<String, DashboardPeriodRevenueProjection> revenueByPeriod;
+        long revenueToday;
+        long revenueThisMonth;
+        long revenueThisYear;
 
-        Map<String, DashboardPeriodRevenueProjection> revenueByPeriod = toRevenuePeriodMap(
-                orderType == null
-                        ? paymentOrderRepository.sumPaidRevenueByPeriod(range.fromDateTime(), range.toExclusive(), bucket)
-                        : paymentOrderRepository.sumPaidRevenueByPeriodAndOrderType(
-                                range.fromDateTime(), range.toExclusive(), bucket, orderType.name()));
+        if (schoolId != null) {
+            totalRevenue = toLong(paymentOrderRepository.sumAmountBySchoolIdAndStatusAndOrderType(
+                    schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP));
+            paidOrders = paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                    schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP);
+            revenueByPeriod = toRevenuePeriodMap(
+                    paymentOrderRepository.sumPaidRevenueByPeriodAndOrderTypeAndSchoolId(
+                            range.fromDateTime(), range.toExclusive(), bucket,
+                            PaymentOrderType.SCHOOL_TOKEN_TOPUP.name(), schoolId));
+            revenueToday = toLong(paymentOrderRepository.sumAmountBySchoolIdAndStatusAndOrderTypeAndPaidAtBetween(
+                    schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP, todayStart, tomorrowStart));
+            revenueThisMonth = toLong(paymentOrderRepository.sumAmountBySchoolIdAndStatusAndOrderTypeAndPaidAtBetween(
+                    schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP, monthStart, tomorrowStart));
+            revenueThisYear = toLong(paymentOrderRepository.sumAmountBySchoolIdAndStatusAndOrderTypeAndPaidAtBetween(
+                    schoolId, PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP, yearStart, nextYearStart));
+        } else {
+            totalRevenue = orderType == null
+                    ? toLong(paymentOrderRepository.sumAmountByStatus(PaymentOrderStatus.PAID))
+                    : toLong(paymentOrderRepository.sumAmountByStatusAndOrderType(PaymentOrderStatus.PAID, orderType));
+            paidOrders = orderType == null
+                    ? paymentOrderRepository.countByDeletedAtIsNullAndStatus(PaymentOrderStatus.PAID)
+                    : paymentOrderRepository.countByDeletedAtIsNullAndStatusAndOrderType(PaymentOrderStatus.PAID, orderType);
+            revenueByPeriod = toRevenuePeriodMap(
+                    orderType == null
+                            ? paymentOrderRepository.sumPaidRevenueByPeriod(range.fromDateTime(), range.toExclusive(), bucket)
+                            : paymentOrderRepository.sumPaidRevenueByPeriodAndOrderType(
+                                    range.fromDateTime(), range.toExclusive(), bucket, orderType.name()));
+            revenueToday = orderType == null
+                    ? toLong(paymentOrderRepository.sumAmountByStatusAndPaidAtBetween(
+                            PaymentOrderStatus.PAID, todayStart, tomorrowStart))
+                    : toLong(paymentOrderRepository.sumAmountByStatusAndOrderTypeAndPaidAtBetween(
+                            PaymentOrderStatus.PAID, orderType, todayStart, tomorrowStart));
+            revenueThisMonth = orderType == null
+                    ? toLong(paymentOrderRepository.sumAmountByStatusAndPaidAtBetween(
+                            PaymentOrderStatus.PAID, monthStart, tomorrowStart))
+                    : toLong(paymentOrderRepository.sumAmountByStatusAndOrderTypeAndPaidAtBetween(
+                            PaymentOrderStatus.PAID, orderType, monthStart, tomorrowStart));
+            revenueThisYear = orderType == null
+                    ? toLong(paymentOrderRepository.sumAmountByStatusAndPaidAtBetween(
+                            PaymentOrderStatus.PAID, yearStart, nextYearStart))
+                    : toLong(paymentOrderRepository.sumAmountByStatusAndOrderTypeAndPaidAtBetween(
+                            PaymentOrderStatus.PAID, orderType, yearStart, nextYearStart));
+        }
+
+        long averageOrderValue = paidOrders == 0 ? 0 : totalRevenue / paidOrders;
 
         List<DashboardRevenueResponse.RevenueTrendPoint> trend = initializePeriods(range.from(), range.to(), bucket)
                 .stream()
@@ -428,28 +502,13 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
                 })
                 .toList();
 
-        long revenueToday = orderType == null
-                ? toLong(paymentOrderRepository.sumAmountByStatusAndPaidAtBetween(
-                        PaymentOrderStatus.PAID, todayStart, tomorrowStart))
-                : toLong(paymentOrderRepository.sumAmountByStatusAndOrderTypeAndPaidAtBetween(
-                        PaymentOrderStatus.PAID, orderType, todayStart, tomorrowStart));
-        long revenueThisMonth = orderType == null
-                ? toLong(paymentOrderRepository.sumAmountByStatusAndPaidAtBetween(
-                        PaymentOrderStatus.PAID, monthStart, tomorrowStart))
-                : toLong(paymentOrderRepository.sumAmountByStatusAndOrderTypeAndPaidAtBetween(
-                        PaymentOrderStatus.PAID, orderType, monthStart, tomorrowStart));
-        long revenueThisYear = orderType == null
-                ? toLong(paymentOrderRepository.sumAmountByStatusAndPaidAtBetween(
-                        PaymentOrderStatus.PAID, yearStart, nextYearStart))
-                : toLong(paymentOrderRepository.sumAmountByStatusAndOrderTypeAndPaidAtBetween(
-                        PaymentOrderStatus.PAID, orderType, yearStart, nextYearStart));
-
-        List<DashboardRevenueResponse.RevenueByTier> revenueByTier = resolvedScope == DashboardScope.B2B
-                ? List.of()
-                : paymentOrderRepository.sumPaidRevenueByTier(range.fromDateTime(), range.toExclusive())
-                        .stream()
-                        .map(this::toRevenueByTier)
-                        .toList();
+        List<DashboardRevenueResponse.RevenueByTier> revenueByTier =
+                (schoolId != null || resolvedScope == DashboardScope.B2B)
+                        ? List.of()
+                        : paymentOrderRepository.sumPaidRevenueByTier(range.fromDateTime(), range.toExclusive())
+                                .stream()
+                                .map(this::toRevenueByTier)
+                                .toList();
 
         return DashboardRevenueResponse.builder()
                 .summary(DashboardRevenueResponse.RevenueSummary.builder()
@@ -460,40 +519,57 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
                         .paidOrders(paidOrders)
                         .averageOrderValue(averageOrderValue)
                         .build())
-                .ordersByStatus(buildOrderStatusCounts(orderType))
+                .ordersByStatus(buildOrderStatusCounts(orderType, schoolId))
                 .revenueByTier(revenueByTier)
                 .trend(trend)
                 .build();
     }
 
     @Override
-    public DashboardPaymentResponse getPayments(LocalDate from, LocalDate to, String granularity, String scope) {
+    public DashboardPaymentResponse getPayments(
+            LocalDate from, LocalDate to, String granularity, String scope, UUID schoolId) {
         DateRange range = resolveDateRange(from, to);
         String bucket = normalizeGranularity(granularity);
         DashboardScope resolvedScope = normalizeScope(scope);
-        PaymentOrderType orderType = resolveOrderType(resolvedScope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            validateSchoolExists(schoolId);
+        }
+        PaymentOrderType orderType = schoolId != null
+                ? PaymentOrderType.SCHOOL_TOKEN_TOPUP
+                : resolveOrderType(resolvedScope);
 
         Map<String, DashboardTransactionTrendProjection> transactionsByPeriod = toTransactionPeriodMap(
-                orderType == null
-                        ? paymentTransactionRepository.countTransactionsByPeriod(
-                                range.fromDateTime(), range.toExclusive(), bucket)
-                        : paymentTransactionRepository.countTransactionsByPeriodAndOrderType(
-                                range.fromDateTime(), range.toExclusive(), bucket, orderType.name()));
+                schoolId != null
+                        ? paymentTransactionRepository.countTransactionsByPeriodAndOrderTypeAndSchoolId(
+                                range.fromDateTime(), range.toExclusive(), bucket,
+                                PaymentOrderType.SCHOOL_TOKEN_TOPUP.name(), schoolId)
+                        : (orderType == null
+                                ? paymentTransactionRepository.countTransactionsByPeriod(
+                                        range.fromDateTime(), range.toExclusive(), bucket)
+                                : paymentTransactionRepository.countTransactionsByPeriodAndOrderType(
+                                        range.fromDateTime(), range.toExclusive(), bucket, orderType.name())));
 
-        long pendingOrders = countOrders(PaymentOrderStatus.PENDING, orderType);
-        long paidOrders = countOrders(PaymentOrderStatus.PAID, orderType);
-        long cancelledOrders = countOrders(PaymentOrderStatus.CANCELLED, orderType);
-        long expiredOrders = countOrders(PaymentOrderStatus.EXPIRED, orderType);
-        long failedOrders = countOrders(PaymentOrderStatus.FAILED, orderType);
+        long pendingOrders = countOrders(PaymentOrderStatus.PENDING, orderType, schoolId);
+        long paidOrders = countOrders(PaymentOrderStatus.PAID, orderType, schoolId);
+        long cancelledOrders = countOrders(PaymentOrderStatus.CANCELLED, orderType, schoolId);
+        long expiredOrders = countOrders(PaymentOrderStatus.EXPIRED, orderType, schoolId);
+        long failedOrders = countOrders(PaymentOrderStatus.FAILED, orderType, schoolId);
 
-        long successfulTransactions = orderType == null
-                ? paymentTransactionRepository.countByDeletedAtIsNullAndStatus(PaymentTransactionStatus.SUCCESS)
-                : paymentTransactionRepository.countByStatusAndOrderType(
-                        PaymentTransactionStatus.SUCCESS.name(), orderType.name());
-        long failedTransactions = orderType == null
-                ? paymentTransactionRepository.countByDeletedAtIsNullAndStatus(PaymentTransactionStatus.FAILED)
-                : paymentTransactionRepository.countByStatusAndOrderType(
-                        PaymentTransactionStatus.FAILED.name(), orderType.name());
+        long successfulTransactions = schoolId != null
+                ? paymentTransactionRepository.countByStatusAndOrderTypeAndSchoolId(
+                        PaymentTransactionStatus.SUCCESS.name(), PaymentOrderType.SCHOOL_TOKEN_TOPUP.name(), schoolId)
+                : (orderType == null
+                        ? paymentTransactionRepository.countByDeletedAtIsNullAndStatus(PaymentTransactionStatus.SUCCESS)
+                        : paymentTransactionRepository.countByStatusAndOrderType(
+                                PaymentTransactionStatus.SUCCESS.name(), orderType.name()));
+        long failedTransactions = schoolId != null
+                ? paymentTransactionRepository.countByStatusAndOrderTypeAndSchoolId(
+                        PaymentTransactionStatus.FAILED.name(), PaymentOrderType.SCHOOL_TOKEN_TOPUP.name(), schoolId)
+                : (orderType == null
+                        ? paymentTransactionRepository.countByDeletedAtIsNullAndStatus(PaymentTransactionStatus.FAILED)
+                        : paymentTransactionRepository.countByStatusAndOrderType(
+                                PaymentTransactionStatus.FAILED.name(), orderType.name()));
 
         List<DashboardPaymentResponse.TransactionTrendPoint> trend = initializePeriods(range.from(), range.to(), bucket)
                 .stream()
@@ -553,10 +629,15 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     }
 
     @Override
-    public DashboardQuizAnalyticsResponse getQuiz(LocalDate from, LocalDate to, String granularity, String scope) {
+    public DashboardQuizAnalyticsResponse getQuiz(
+            LocalDate from, LocalDate to, String granularity, String scope, UUID schoolId) {
         DateRange range = resolveDateRange(from, to);
         String bucket = normalizeGranularity(granularity);
         DashboardScope resolvedScope = normalizeScope(scope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            return analyticsDashboardService.getSchoolAdminQuizAnalytics(schoolId, from, to, granularity);
+        }
 
         Boolean isLocal = resolvedScope == DashboardScope.ALL ? null : (resolvedScope == DashboardScope.B2B);
 
@@ -642,10 +723,15 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     }
 
     @Override
-    public DashboardTokenUsageResponse getTokens(LocalDate from, LocalDate to, String granularity, String scope) {
+    public DashboardTokenUsageResponse getTokens(
+            LocalDate from, LocalDate to, String granularity, String scope, UUID schoolId) {
         DateRange range = resolveDateRange(from, to);
         String bucket = normalizeGranularity(granularity);
         DashboardScope resolvedScope = normalizeScope(scope);
+        validateSchoolScope(resolvedScope, schoolId);
+        if (schoolId != null) {
+            return analyticsDashboardService.getSchoolAdminTokenAnalytics(schoolId, from, to, granularity);
+        }
 
         DashboardTokenSummaryProjection tokenSummary;
         DashboardTokenBalanceSummaryProjection balanceSummary;
@@ -871,14 +957,17 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
         return result;
     }
 
-    private List<DashboardRevenueResponse.StatusCount> buildOrderStatusCounts(PaymentOrderType orderType) {
+    private List<DashboardRevenueResponse.StatusCount> buildOrderStatusCounts(PaymentOrderType orderType, UUID schoolId) {
         Map<String, Long> counts = new LinkedHashMap<>();
         for (PaymentOrderStatus status : PaymentOrderStatus.values()) {
             counts.put(status.name(), 0L);
         }
-        List<DashboardStatusCountProjection> rows = orderType == null
-                ? paymentOrderRepository.countOrdersByStatus()
-                : paymentOrderRepository.countOrdersByStatusAndOrderType(orderType.name());
+        List<DashboardStatusCountProjection> rows = schoolId != null
+                ? paymentOrderRepository.countOrdersByStatusAndOrderTypeAndSchoolId(
+                        PaymentOrderType.SCHOOL_TOKEN_TOPUP.name(), schoolId)
+                : (orderType == null
+                        ? paymentOrderRepository.countOrdersByStatus()
+                        : paymentOrderRepository.countOrdersByStatusAndOrderType(orderType.name()));
         for (DashboardStatusCountProjection row : rows) {
             counts.put(row.getStatus(), nullSafe(row.getCount()));
         }
@@ -890,10 +979,26 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
                 .toList();
     }
 
-    private long countOrders(PaymentOrderStatus status, PaymentOrderType orderType) {
+    private long countOrders(PaymentOrderStatus status, PaymentOrderType orderType, UUID schoolId) {
+        if (schoolId != null) {
+            return paymentOrderRepository.countByDeletedAtIsNullAndSchool_IdAndStatusAndOrderType(
+                    schoolId, status, PaymentOrderType.SCHOOL_TOKEN_TOPUP);
+        }
         return orderType == null
                 ? paymentOrderRepository.countByDeletedAtIsNullAndStatus(status)
                 : paymentOrderRepository.countByDeletedAtIsNullAndStatusAndOrderType(status, orderType);
+    }
+
+    private void validateSchoolScope(DashboardScope resolvedScope, UUID schoolId) {
+        if (schoolId != null && resolvedScope == DashboardScope.B2C) {
+            throw new InvalidRequestException("Không thể lọc theo trường học khi phân khúc là B2C");
+        }
+    }
+
+    private void validateSchoolExists(UUID schoolId) {
+        if (!schoolRepository.existsById(schoolId)) {
+            throw new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId);
+        }
     }
 
     private DashboardOverviewResponse.TopCharacterOverview toTopCharacterOverview(
