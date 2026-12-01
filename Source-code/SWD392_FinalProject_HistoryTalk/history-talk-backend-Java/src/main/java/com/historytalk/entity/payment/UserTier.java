@@ -48,10 +48,6 @@ public class UserTier {
     private LocalDateTime startTime;
 
     /** Null = never expires (free tier) */
-    /** Purchase-time daily token of a paid row; null for FREE rows, which read the FREE tier */
-    @Column(name = "daily_token")
-    private Integer dailyToken;
-
     @Column(name = "end_time")
     private LocalDateTime endTime;
 

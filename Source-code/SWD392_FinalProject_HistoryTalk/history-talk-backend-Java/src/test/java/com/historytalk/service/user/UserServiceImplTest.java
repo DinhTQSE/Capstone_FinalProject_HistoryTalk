@@ -284,39 +284,6 @@ class UserServiceImplTest {
     }
 
     @Test
-    void dailyRefillUsesRowTokenForPaidRow() {
-        UUID userId = UUID.randomUUID();
-        User user = refillUser(userId, 0);
-        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("pro").level(2).dailyToken(8_000).build();
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        UserTier proRow = row(user, pro, now.minusDays(1), now.plusDays(29));
-        proRow.setDailyToken(10_000);
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(proRow));
-
-        userService.getMyProfile(userId.toString());
-
-        assertThat(user.getToken()).isEqualTo(10_000);
-    }
-
-    @Test
-    void dailyRefillUsesTierTokenForFreeRow() {
-        UUID userId = UUID.randomUUID();
-        User user = refillUser(userId, 0);
-        Tier free = Tier.builder().tierId(UUID.randomUUID()).code("FREE").title("free").level(0).dailyToken(2_000).build();
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
-        UserTier freeRow = row(user, free, now.minusDays(1), null);
-        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(freeRow));
-
-        userService.getMyProfile(userId.toString());
-
-        assertThat(user.getToken()).isEqualTo(2_000);
-    }
-
-    @Test
     void dailyRefillDoesNotCountQueuedRenewal() {
         UUID userId = UUID.randomUUID();
         User user = refillUser(userId, 0);

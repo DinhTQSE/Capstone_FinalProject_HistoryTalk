@@ -83,7 +83,8 @@ public class UserServiceImpl implements UserService {
         if (user.getLastTokenResetAt() == null ||
                 !user.getLastTokenResetAt().toLocalDate().isEqual(today)) {
 
-            int totalTokensToAdd = activeSubOpt.map(UserServiceImpl::dailyTokenOf).orElse(0);
+            int totalTokensToAdd = activeTier != null && activeTier.getDailyToken() != null
+                    ? activeTier.getDailyToken() : 0;
 
             if (totalTokensToAdd > 0) {
                 user.setToken((user.getToken() == null ? 0 : user.getToken()) + totalTokensToAdd);
@@ -94,14 +95,6 @@ public class UserServiceImpl implements UserService {
         }
 
         return userMapper.toProfileResponse(user, activeTier, subEndTime);
-    }
-
-    /** Paid rows give the daily token they were bought with; FREE rows read the FREE tier. */
-    private static int dailyTokenOf(UserTier row) {
-        if (row.getTier().isPaid() && row.getDailyToken() != null) {
-            return row.getDailyToken();
-        }
-        return row.getTier().getDailyToken() == null ? 0 : row.getTier().getDailyToken();
     }
 
     @Override

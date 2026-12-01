@@ -76,11 +76,6 @@ public class PaymentOrder {
     @Column(name = "upgrade_credit_amount")
     private Integer upgradeCreditAmount;
 
-    /** Extra days appended to the purchased period (e.g. credit converted to days) */
-    @Builder.Default
-    @Column(name = "bonus_days", nullable = false)
-    private Integer bonusDays = 0;
-
     /** Payment link ID from gateway (e.g. PayOS) */
     @Column(name = "payment_link_id", length = 255)
     private String paymentLinkId;

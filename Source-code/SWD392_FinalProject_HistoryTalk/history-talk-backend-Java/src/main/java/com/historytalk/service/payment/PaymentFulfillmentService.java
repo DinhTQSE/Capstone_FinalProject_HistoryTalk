@@ -117,8 +117,7 @@ public class PaymentFulfillmentService {
                     .plan(plan)
                     .paymentOrder(order)
                     .startTime(start)
-                    .dailyToken(resolveDailyToken(newTier))
-                    .endTime(start.plusMonths(plan.getDurationMonths()).plusDays(nullSafe(order.getBonusDays())))
+                    .endTime(start.plusMonths(plan.getDurationMonths()))
                     .isActive(true)
                     .build());
 
