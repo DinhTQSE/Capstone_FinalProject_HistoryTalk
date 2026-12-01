@@ -68,6 +68,9 @@ class DocumentMediaServiceImplTest {
     @Mock
     private Environment environment;
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @InjectMocks
     private DocumentMediaServiceImpl mediaService;
 
@@ -279,6 +282,22 @@ class DocumentMediaServiceImplTest {
         assertThatThrownBy(() -> mediaService.generateSignedViewUrl(localContext.getContextId(), EntityType.CONTEXT,
                 null, null, outsider.getUid().toString(), "CUSTOMER"))
                 .isInstanceOf(ResourceNotFoundException.class);
+        verify(supabaseDocumentStorageService, never()).createSignedUrl(anyString(), org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
+    void viewUrl_ofContextVideo_withoutVideoFeature_isRejectedBeforeSigning() {
+        DocumentMediaMetadata videoMeta = DocumentMediaMetadata.builder()
+                .entityType(EntityType.CONTEXT).entityId(localContext.getContextId())
+                .mediaType(MediaType.VIDEO).storagePath("CONTEXT/x/video.mp4").build();
+        when(mediaMetadataRepository.findAllByEntityTypeAndEntityIdAndMediaType(
+                EntityType.CONTEXT, localContext.getContextId(), MediaType.VIDEO)).thenReturn(List.of(videoMeta));
+        org.mockito.Mockito.doThrow(new com.historytalk.exception.FeatureLockedException(com.historytalk.entity.enums.FeatureCode.VIDEO))
+                .when(featureAccessService).require(teacher.getUid(), com.historytalk.entity.enums.FeatureCode.VIDEO);
+
+        assertThatThrownBy(() -> mediaService.generateSignedViewUrl(localContext.getContextId(), EntityType.CONTEXT,
+                "VIDEO", null, null, teacher.getUid().toString(), "TEACHER"))
+                .isInstanceOf(com.historytalk.exception.FeatureLockedException.class);
         verify(supabaseDocumentStorageService, never()).createSignedUrl(anyString(), org.mockito.ArgumentMatchers.anyLong());
     }
 

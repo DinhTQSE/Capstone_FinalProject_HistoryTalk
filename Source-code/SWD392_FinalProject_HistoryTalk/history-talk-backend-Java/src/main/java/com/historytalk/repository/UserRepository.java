@@ -352,12 +352,13 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query(value = """
             WITH ranked_tiers AS (
                 SELECT ut.uid, ut.tier_id,
-                       ROW_NUMBER() OVER(PARTITION BY ut.uid ORDER BY t.amount DESC) as rn
+                       ROW_NUMBER() OVER(PARTITION BY ut.uid ORDER BY t.level DESC) as rn
                 FROM user_tier ut
                 JOIN tier t ON t.tier_id = ut.tier_id
                 WHERE ut.deleted_at IS NULL
                   AND ut.is_active = true
-                  AND ut.end_time > CURRENT_TIMESTAMP
+                  AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+                  AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
                   AND t.deleted_at IS NULL
             )
             SELECT MIN(CAST(t.tier_id AS text)) AS "tierId",
@@ -371,7 +372,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             LEFT JOIN tier t ON (
                 (rt.tier_id IS NOT NULL AND t.tier_id = rt.tier_id)
                 OR
-                (rt.tier_id IS NULL AND t.amount = 0)
+                (rt.tier_id IS NULL AND t.level = 0)
             )
             WHERE u.deleted_at IS NULL
               AND u.role = 'CUSTOMER'

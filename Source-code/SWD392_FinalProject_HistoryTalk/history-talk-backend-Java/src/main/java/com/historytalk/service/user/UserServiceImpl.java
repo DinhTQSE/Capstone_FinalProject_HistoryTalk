@@ -25,6 +25,8 @@ import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.dashboard.DashboardTokenSummaryProjection;
 import com.historytalk.repository.payment.UserTierRepository;
 import com.historytalk.service.authentication.RefreshTokenService;
+import com.historytalk.service.payment.FeatureAccessService;
+import com.historytalk.service.gamification.TierServiceImpl;
 import com.historytalk.service.school.token.DailyTokenAllowanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -56,6 +58,7 @@ public class UserServiceImpl implements UserService {
     private final QuestionRepository questionRepository;
     private final MessageRepository messageRepository;
     private final DailyTokenAllowanceService dailyTokenAllowanceService;
+    private final FeatureAccessService featureAccessService;
 
     @Override
     @Transactional
@@ -64,29 +67,29 @@ public class UserServiceImpl implements UserService {
         UUID uid = user.getUid();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        // Resolve current active tier: paid tier is preferred over free (ORDER BY amount DESC)
+        // Current tier = highest-level running row; legacy queued rows do not count yet
         Optional<UserTier> activeSubOpt = userTierRepository.findCurrentActiveByUid(uid, now);
         Tier activeTier = activeSubOpt.map(UserTier::getTier).orElse(null);
-        // The free plan never expires, so it has no end time to show
-        LocalDateTime subEndTime = activeSubOpt
-                .filter(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
-                .map(UserTier::getEndTime).orElse(null);
+        // The free plan never expires; the paid end time is the end of the whole paid chain, including legacy queued rows
+        List<UserTier> paidChain = userTierRepository.findPaidChainByUid(uid, now);
+        LocalDateTime subEndTime = paidChain.isEmpty() ? null : paidChain.get(paidChain.size() - 1).getEndTime();
+
+        List<String> features = TierServiceImpl.featureCodes(featureAccessService.featuresOf(uid));
 
         // School teachers/students run on the school's daily allowance; tier top-ups would also mark the day as
         // reset without clearing yesterday's usage and bonus.
         if (user.getSchool() != null && (user.getRole() == UserRole.TEACHER || user.getRole() == UserRole.SCHOOL_STUDENT)) {
             dailyTokenAllowanceService.refreshDailyAllowance(user);
-            return userMapper.toProfileResponse(user, activeTier, subEndTime);
+            return userMapper.toProfileResponse(user, activeTier, subEndTime, features);
         }
 
-        // Daily token top-up from the current plan only: a paid plan replaces the free one, they do not add up
+        // Daily token top-up from the highest currently active tier only
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (user.getLastTokenResetAt() == null ||
                 !user.getLastTokenResetAt().toLocalDate().isEqual(today)) {
 
-            int totalTokensToAdd = activeTier != null && activeTier.getLimitedToken() != null
-                    ? activeTier.getLimitedToken()
-                    : 0;
+            int totalTokensToAdd = activeTier != null && activeTier.getDailyToken() != null
+                    ? activeTier.getDailyToken() : 0;
 
             if (totalTokensToAdd > 0) {
                 user.setToken((user.getToken() == null ? 0 : user.getToken()) + totalTokensToAdd);
@@ -96,7 +99,7 @@ public class UserServiceImpl implements UserService {
             user = userRepository.save(user);
         }
 
-        return userMapper.toProfileResponse(user, activeTier, subEndTime);
+        return userMapper.toProfileResponse(user, activeTier, subEndTime, features);
     }
 
     @Override
@@ -105,7 +108,9 @@ public class UserServiceImpl implements UserService {
         User user = loadActiveUser(userId);
         applyProfileUpdate(user, request.getUserName(), request.getFullName(), request.getDob(), request.getGender(),
                 request.getPhoneNumber(), request.getAddress(), request.getAvatarUrl());
-        return userMapper.toProfileResponse(userRepository.save(user), null, null);
+        User saved = userRepository.save(user);
+        return userMapper.toProfileResponse(saved, null, null,
+                TierServiceImpl.featureCodes(featureAccessService.featuresOf(saved.getUid())));
     }
 
     @Override
@@ -134,7 +139,7 @@ public class UserServiceImpl implements UserService {
         var users = userRepository.findAll(pageable);
         return PaginatedResponse.<UserProfileResponse>builder()
                 .content(users.getContent().stream()
-                        .map(u -> userMapper.toProfileResponse(u, null, null))
+                        .map(u -> userMapper.toProfileResponse(u, null, null, null))
                         .toList())
                 .totalElements(users.getTotalElements())
                 .totalPages(users.getTotalPages())
@@ -148,7 +153,7 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true)
     public UserProfileResponse getUserById(String userId) {
-        return userMapper.toProfileResponse(loadUser(userId), null, null);
+        return userMapper.toProfileResponse(loadUser(userId), null, null, null);
     }
 
     @Override
@@ -157,7 +162,7 @@ public class UserServiceImpl implements UserService {
         User user = loadUser(userId);
         applyProfileUpdate(user, request.getUserName(), request.getFullName(), request.getDob(), request.getGender(),
                 request.getPhoneNumber(), request.getAddress(), request.getAvatarUrl());
-        return userMapper.toProfileResponse(userRepository.save(user), null, null);
+        return userMapper.toProfileResponse(userRepository.save(user), null, null, null);
     }
 
     @Override
@@ -165,7 +170,7 @@ public class UserServiceImpl implements UserService {
     public UserProfileResponse updateUserRole(String userId, UpdateUserRoleRequest request) {
         User user = loadUser(userId);
         user.setRole(request.getRole());
-        return userMapper.toProfileResponse(userRepository.save(user), null, null);
+        return userMapper.toProfileResponse(userRepository.save(user), null, null, null);
     }
 
     @Override
@@ -178,7 +183,7 @@ public class UserServiceImpl implements UserService {
         user.setDeletedAt(null);
         user.setAccountStatus(AccountStatus.ACTIVE);
         user.setDeactivatedReason(null);
-        return userMapper.toProfileResponse(userRepository.save(user), null, null);
+        return userMapper.toProfileResponse(userRepository.save(user), null, null, null);
     }
 
     @Override

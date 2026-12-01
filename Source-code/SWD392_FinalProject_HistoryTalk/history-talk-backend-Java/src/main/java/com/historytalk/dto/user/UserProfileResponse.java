@@ -7,6 +7,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -33,4 +34,6 @@ public class UserProfileResponse {
     private String schoolName;
     private String schoolCode;
     private Boolean mustChangePassword;
+    /** Feature codes of the current tier, in FeatureCode order. */
+    private List<String> features;
 }

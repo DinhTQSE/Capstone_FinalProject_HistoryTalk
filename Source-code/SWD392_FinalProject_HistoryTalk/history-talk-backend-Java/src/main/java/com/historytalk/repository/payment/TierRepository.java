@@ -13,9 +13,30 @@ import java.util.UUID;
 @Repository("paymentTierRepository")
 public interface TierRepository extends JpaRepository<Tier, UUID> {
     List<Tier> findByIsActiveTrueAndDeletedAtIsNull();
-    java.util.Optional<Tier> findByTitleIgnoreCaseAndIsActiveTrueAndDeletedAtIsNull(String title);
+    java.util.Optional<Tier> findByCodeAndIsActiveTrueAndDeletedAtIsNull(String code);
 
     long countByIsActiveTrueAndDeletedAtIsNull();
+
+    @Query("""
+            SELECT DISTINCT t FROM PaymentTier t LEFT JOIN FETCH t.plans
+            WHERE t.deletedAt IS NULL
+            ORDER BY t.level
+            """)
+    List<Tier> findAllNotDeletedWithPlans();
+
+    @Query("""
+            SELECT t FROM PaymentTier t LEFT JOIN FETCH t.plans
+            WHERE t.tierId = :tierId AND t.deletedAt IS NULL
+            """)
+    java.util.Optional<Tier> findNotDeletedWithPlansById(@org.springframework.data.repository.query.Param("tierId") UUID tierId);
+
+    boolean existsByCodeAndDeletedAtIsNull(String code);
+
+    boolean existsByCodeAndDeletedAtIsNullAndTierIdNot(String code, UUID tierId);
+
+    boolean existsByLevelAndDeletedAtIsNull(Integer level);
+
+    boolean existsByLevelAndDeletedAtIsNullAndTierIdNot(Integer level, UUID tierId);
 
     @Query(value = """
             SELECT MIN(CAST(t.tier_id AS text)) AS "tierId",
@@ -26,22 +47,24 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
               ON ut.tier_id = t.tier_id
              AND ut.deleted_at IS NULL
              AND ut.is_active = true
-             AND ut.end_time > CURRENT_TIMESTAMP
-             AND t.amount > 0
+             AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+             AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
+             AND t.level > 0
             LEFT JOIN "user" u
               ON (
-                  (t.amount > 0 AND u.uid = ut.uid)
+                  (t.level > 0 AND u.uid = ut.uid)
                   OR
-                  (t.amount = 0 AND NOT EXISTS (
+                  (t.level = 0 AND NOT EXISTS (
                       SELECT 1
                       FROM user_tier ut2
                       JOIN tier t2 ON t2.tier_id = ut2.tier_id
                       WHERE ut2.uid = u.uid
                         AND ut2.deleted_at IS NULL
                         AND ut2.is_active = true
-                        AND ut2.end_time > CURRENT_TIMESTAMP
+                        AND ut2.start_time <= (now() AT TIME ZONE 'UTC')
+                        AND (ut2.end_time IS NULL OR ut2.end_time > (now() AT TIME ZONE 'UTC'))
                         AND t2.deleted_at IS NULL
-                        AND t2.amount > 0
+                        AND t2.level > 0
                   ))
               )
              AND u.deleted_at IS NULL
@@ -61,9 +84,10 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
               AND u.role = 'CUSTOMER'
               AND ut.deleted_at IS NULL
               AND ut.is_active = true
-              AND ut.end_time > CURRENT_TIMESTAMP
+              AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+              AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
               AND t.deleted_at IS NULL
-              AND t.amount > 0
+              AND t.level > 0
             """, nativeQuery = true)
     long countCurrentPaidCustomers();
 
@@ -79,9 +103,10 @@ public interface TierRepository extends JpaRepository<Tier, UUID> {
                   WHERE ut.uid = u.uid
                     AND ut.deleted_at IS NULL
                     AND ut.is_active = true
-                    AND ut.end_time > CURRENT_TIMESTAMP
+                    AND ut.start_time <= (now() AT TIME ZONE 'UTC')
+                    AND (ut.end_time IS NULL OR ut.end_time > (now() AT TIME ZONE 'UTC'))
                     AND t.deleted_at IS NULL
-                    AND t.amount > 0
+                    AND t.level > 0
               )
             """, nativeQuery = true)
     long countCurrentFreeCustomers();

@@ -1,5 +1,6 @@
 package com.historytalk.entity.payment;
 
+import com.historytalk.entity.enums.SubscriptionEndReason;
 import com.historytalk.entity.user.User;
 import jakarta.persistence.*;
 import lombok.*;
@@ -36,14 +37,30 @@ public class UserTier {
     private Tier tier;
 
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_id")
+    private TierPlan plan;
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "payment_order_id")
     private PaymentOrder paymentOrder;
 
     @Column(name = "start_time", nullable = false)
     private LocalDateTime startTime;
 
-    @Column(name = "end_time", nullable = false)
+    /** Null = never expires (free tier) */
+    @Column(name = "end_time")
     private LocalDateTime endTime;
+
+    @Column(name = "ended_at")
+    private LocalDateTime endedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ended_reason", length = 20)
+    private SubscriptionEndReason endedReason;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "replaced_by_id")
+    private UserTier replacedBy;
 
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)

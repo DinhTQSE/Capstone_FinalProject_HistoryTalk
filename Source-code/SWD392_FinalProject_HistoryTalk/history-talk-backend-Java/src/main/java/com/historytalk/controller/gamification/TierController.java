@@ -3,6 +3,7 @@ package com.historytalk.controller.gamification;
 import com.historytalk.dto.ApiResponse;
 import com.historytalk.dto.gamification.CreateTierRequest;
 import com.historytalk.dto.gamification.TierResponse;
+import com.historytalk.dto.gamification.UpdateTierFeaturesRequest;
 import com.historytalk.service.gamification.TierService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -75,6 +76,18 @@ public class TierController {
         log.info("PATCH /tiers/{}", id);
         TierResponse updated = tierService.updateTier(id, request);
         return ResponseEntity.ok(ApiResponse.success(updated, "Cập nhật gói hội viên thành công"));
+    }
+
+    @PutMapping("/{id}/features")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Replace the features of a tier (System Admin only)")
+    public ResponseEntity<ApiResponse<TierResponse>> updateTierFeatures(
+            @PathVariable String id,
+            @Valid @RequestBody UpdateTierFeaturesRequest request) {
+        log.info("PUT /tiers/{}/features", id);
+        TierResponse updated = tierService.updateTierFeatures(id, request);
+        return ResponseEntity.ok(ApiResponse.success(updated, "Cập nhật tính năng gói hội viên thành công"));
     }
 
     @DeleteMapping("/{id}")

@@ -365,7 +365,7 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
             JOIN tier t ON t.tier_id = o.tier_id
             WHERE o.deleted_at IS NULL
               AND o.status = 'PAID'
-              AND t.amount > 0
+              AND t.level > 0
             """, nativeQuery = true)
     long countDistinctPaidCustomers();
 }

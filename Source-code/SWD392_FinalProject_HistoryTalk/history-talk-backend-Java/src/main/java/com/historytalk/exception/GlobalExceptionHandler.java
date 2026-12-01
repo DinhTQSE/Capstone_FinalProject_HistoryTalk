@@ -55,6 +55,19 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(ex);
     }
 
+    @ExceptionHandler(FeatureLockedException.class)
+    public ResponseEntity<ErrorResponse> handleFeatureLocked(FeatureLockedException ex) {
+        ErrorResponse errorResponse = ErrorResponse.builder()
+                .success(false)
+                .errorCode(ex.getErrorCode())
+                .message(ex.getMessage())
+                .errors(java.util.Map.of("feature", ex.getFeature().name()))
+                .status(ex.getHttpStatus())
+                .timestamp(LocalDateTime.now(ZoneOffset.UTC))
+                .build();
+        return ResponseEntity.status(ex.getHttpStatus()).body(errorResponse);
+    }
+
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ErrorResponse> handleForbidden(ForbiddenException ex) {
         return buildErrorResponse(ex);

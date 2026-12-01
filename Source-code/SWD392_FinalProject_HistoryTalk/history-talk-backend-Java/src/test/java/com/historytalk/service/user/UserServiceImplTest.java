@@ -57,6 +57,9 @@ class UserServiceImplTest {
     @Mock
     private DailyTokenAllowanceService dailyTokenAllowanceService;
 
+    @Mock
+    private com.historytalk.service.payment.FeatureAccessService featureAccessService;
+
     @Spy
     private UserMapperImpl userMapper;
 
@@ -187,8 +190,8 @@ class UserServiceImplTest {
                 .token(13_000)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
                 .build();
-        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(99_000)
-                .noMonth(1).limitedToken(10_000).build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").level(2)
+                .dailyToken(10_000).build();
         UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(29))
                 .isActive(true).build();
@@ -213,8 +216,8 @@ class UserServiceImplTest {
                 .token(0)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
                 .build();
-        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(52_000)
-                .noMonth(1).limitedToken(10_000).build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("pro").level(2)
+                .dailyToken(10_000).build();
         UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(29))
                 .isActive(true).build();
@@ -240,12 +243,12 @@ class UserServiceImplTest {
                 .token(5)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1))
                 .build();
-        Tier free = Tier.builder().tierId(UUID.randomUUID()).title("free").amount(0)
-                .noMonth(1).limitedToken(20).build();
-        // registered 3 months ago: the free row's endTime passed long ago
+        Tier free = Tier.builder().tierId(UUID.randomUUID()).title("free").level(0)
+                .dailyToken(20).build();
+        // the free row never ends
         UserTier freeSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(free)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(90))
-                .endTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(60))
+                .endTime(null)
                 .isActive(true).build();
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -269,17 +272,128 @@ class UserServiceImplTest {
                 .token(0)
                 .lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC))
                 .build();
-        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").amount(99_000)
-                .noMonth(1).limitedToken(10_000).build();
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).title("pro").level(2)
+                .dailyToken(10_000).build();
         UserTier proSub = UserTier.builder().id(UUID.randomUUID()).user(user).tier(pro)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).endTime(endTime)
                 .isActive(true).build();
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(proSub));
+        when(userTierRepository.findPaidChainByUid(any(), any())).thenReturn(List.of(proSub));
 
         UserProfileResponse response = userService.getMyProfile(userId.toString());
 
         assertThat(response.getSubscriptionEndTime()).isEqualTo(endTime);
+    }
+
+    @Test
+    void updateProfileListsFeatures() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder().uid(userId).userName("u").email("u@example.com").role(UserRole.CUSTOMER)
+                .token(0).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(featureAccessService.featuresOf(userId))
+                .thenReturn(new java.util.LinkedHashSet<>(List.of(com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.CHAT)));
+
+        UserProfileResponse response = userService.updateMyProfile(userId.toString(),
+                UpdateMyProfileRequest.builder().fullName("New Name").build());
+
+        assertThat(response.getFeatures()).containsExactly("CHAT", "MAP");
+    }
+
+    @Test
+    void profileListsFeatures() {
+        UUID userId = UUID.randomUUID();
+        User user = User.builder().uid(userId).userName("u").email("u@example.com").role(UserRole.CUSTOMER)
+                .token(0).lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC)).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(featureAccessService.featuresOf(userId))
+                .thenReturn(new java.util.LinkedHashSet<>(List.of(com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.CHAT)));
+
+        UserProfileResponse response = userService.getMyProfile(userId.toString());
+
+        assertThat(response.getFeatures()).containsExactly("CHAT", "MAP");
+    }
+
+    private User refillUser(UUID userId, int token) {
+        return User.builder().uid(userId).userName("u").email("u@example.com").role(UserRole.CUSTOMER)
+                .token(token).lastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1)).build();
+    }
+
+    private UserTier row(User user, Tier tier, LocalDateTime start, LocalDateTime end) {
+        return UserTier.builder().id(UUID.randomUUID()).user(user).tier(tier)
+                .startTime(start).endTime(end).isActive(true).build();
+    }
+
+    @Test
+    void dailyRefillAddsOnlyHighestActiveTierToken() {
+        UUID userId = UUID.randomUUID();
+        User user = refillUser(userId, 100);
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("pro").level(2).dailyToken(10_000).build();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        UserTier proRow = row(user, pro, now.minusDays(1), now.plusDays(29));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(proRow));
+
+        userService.getMyProfile(userId.toString());
+
+        assertThat(user.getToken()).isEqualTo(10_100);
+        verify(userTierRepository, never()).findAllActiveByUid(any(), any());
+    }
+
+    @Test
+    void dailyRefillDoesNotCountQueuedRenewal() {
+        UUID userId = UUID.randomUUID();
+        User user = refillUser(userId, 0);
+        Tier plus = Tier.builder().tierId(UUID.randomUUID()).code("PLUS").title("plus").level(1).dailyToken(5_000).build();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        UserTier current = row(user, plus, now.minusDays(10), now.plusDays(20));
+        UserTier queued = row(user, plus, now.plusDays(20), now.plusDays(50));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(current));
+        when(userTierRepository.findPaidChainByUid(any(), any())).thenReturn(List.of(current, queued));
+
+        userService.getMyProfile(userId.toString());
+
+        assertThat(user.getToken()).isEqualTo(5_000);
+    }
+
+    @Test
+    void profileEndTimeIsEndOfPaidChain() {
+        UUID userId = UUID.randomUUID();
+        User user = refillUser(userId, 0);
+        user.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        Tier plus = Tier.builder().tierId(UUID.randomUUID()).code("PLUS").title("plus").level(1).dailyToken(5_000).build();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime chainEnd = now.plusDays(50);
+        UserTier current = row(user, plus, now.minusDays(10), now.plusDays(20));
+        UserTier queued = row(user, plus, now.plusDays(20), chainEnd);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(current));
+        when(userTierRepository.findPaidChainByUid(any(), any())).thenReturn(List.of(current, queued));
+
+        UserProfileResponse response = userService.getMyProfile(userId.toString());
+
+        assertThat(response.getSubscriptionEndTime()).isEqualTo(chainEnd);
+    }
+
+    @Test
+    void profileEndTimeNullOnFreeOnly() {
+        UUID userId = UUID.randomUUID();
+        User user = refillUser(userId, 0);
+        user.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        Tier free = Tier.builder().tierId(UUID.randomUUID()).code("FREE").title("free").level(0).dailyToken(20).build();
+        UserTier freeRow = row(user, free, LocalDateTime.now(ZoneOffset.UTC).minusDays(90), null);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userTierRepository.findCurrentActiveByUid(any(), any())).thenReturn(Optional.of(freeRow));
+        when(userTierRepository.findPaidChainByUid(any(), any())).thenReturn(List.of());
+
+        UserProfileResponse response = userService.getMyProfile(userId.toString());
+
+        assertThat(response.getSubscriptionEndTime()).isNull();
     }
 
     @Test

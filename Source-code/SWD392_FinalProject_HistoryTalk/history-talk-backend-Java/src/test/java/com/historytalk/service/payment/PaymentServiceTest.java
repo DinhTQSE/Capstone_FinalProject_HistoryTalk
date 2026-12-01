@@ -12,6 +12,8 @@ import com.historytalk.dto.school.CreateSchoolTokenPurchaseRequest;
 import com.historytalk.dto.school.SchoolTokenPurchaseHistoryResponse;
 import com.historytalk.dto.school.SchoolTokenPurchaseResponse;
 import com.historytalk.entity.enums.PaymentOrderType;
+import com.historytalk.entity.enums.SubscriptionEndReason;
+import com.historytalk.dto.payment.SubscriptionResponse;
 import com.historytalk.entity.school.School;
 import com.historytalk.security.AuthenticatedPrincipal;
 import org.springframework.data.domain.Page;
@@ -25,13 +27,14 @@ import com.historytalk.entity.enums.PaymentOrderStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.PaymentOrderRepository;
-import com.historytalk.repository.payment.TierRepository;
+import com.historytalk.repository.payment.TierPlanRepository;
 import com.historytalk.repository.payment.UserTierRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -78,7 +81,7 @@ class PaymentServiceTest {
     private UserRepository userRepository;
 
     @Mock
-    private TierRepository tierRepository;
+    private TierPlanRepository tierPlanRepository;
 
     @Mock
     private PaymentOrderRepository paymentOrderRepository;
@@ -96,6 +99,7 @@ class PaymentServiceTest {
     private UUID tierId;
     private User customer;
     private Tier plusTier;
+    private TierPlan plusPlan;
 
     @BeforeEach
     void setUp() {
@@ -111,11 +115,18 @@ class PaymentServiceTest {
                 .build();
 
         plusTier = Tier.builder()
-                .tierId(tierId)
+                .tierId(UUID.randomUUID())
+                .code("PLUS")
                 .title("Plus Monthly")
-                .amount(49_000)
-                .noMonth(1)
-                .limitedToken(50_000)
+                .level(1)
+                .dailyToken(50_000)
+                .isActive(true)
+                .build();
+        plusPlan = TierPlan.builder()
+                .planId(tierId)
+                .tier(plusTier)
+                .durationMonths(1)
+                .price(49_000)
                 .isActive(true)
                 .build();
     }
@@ -129,9 +140,9 @@ class PaymentServiceTest {
         when(linkResponse.getQrCode()).thenReturn("00020101021238570010A00000072701270006970422");
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.empty());
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
         when(payOSConfig.getCancelUrl()).thenReturn("https://historytalk.vn/payment/cancel");
         when(payOS.paymentRequests().create(any(CreatePaymentLinkRequest.class))).thenReturn(linkResponse);
@@ -149,27 +160,28 @@ class PaymentServiceTest {
         assertThat(response.getAmount()).isEqualTo(49_000);
         assertThat(response.getCheckoutUrl()).isEqualTo("https://pay.payos.vn/web/plink_123456");
         assertThat(response.getPaymentLinkId()).isEqualTo("plink_123456");
+        assertThat(response.getExpiredAt()).endsWith("Z");
         verify(paymentOrderRepository).saveAndFlush(any(PaymentOrder.class));
         verify(paymentOrderRepository).save(any(PaymentOrder.class));
     }
 
     @Test
-    @DisplayName("WF-05 / DS-05b (MSG30): Customer with active paid subscription is blocked from re-purchasing the same tier (only upgrades allowed)")
+    @DisplayName("WF-05 / DS-05b (MSG30): Customer with active paid subscription is blocked from buying a tier without more features while the paid chain is running")
     void createPayOSCheckout_ActivePaidSubscriptionExists_ThrowsInvalidRequestException() {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
-                .tier(plusTier)
+                .tier(Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2).dailyToken(100_000).isActive(true).build())
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
                 .build();
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.of(activePaid));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of(activePaid));
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("chỉ có thể nâng cấp lên gói cao hơn");
+                .hasMessageContaining("nhiều tính năng hơn");
 
         verify(paymentOrderRepository, never()).save(any());
     }
@@ -177,9 +189,9 @@ class PaymentServiceTest {
     @Test
     @DisplayName("WF-05: Free tier (amount <= 0) is rejected for PayOS checkout")
     void createPayOSCheckout_FreeTier_ThrowsInvalidRequestException() {
-        plusTier.setAmount(0);
+        plusTier.setLevel(0);
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class)
@@ -197,9 +209,9 @@ class PaymentServiceTest {
         lenient().when(linkResponse.getPaymentLinkId()).thenReturn("plink_new");
         lenient().when(linkResponse.getCheckoutUrl()).thenReturn("https://pay.payos.vn/web/plink_new");
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.empty());
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of());
         lenient().when(payOSConfig.getReturnUrl()).thenReturn("https://historytalk.vn/payment/return");
         lenient().when(payOSConfig.getCancelUrl()).thenReturn("https://historytalk.vn/payment/cancel");
         lenient().when(payOS.paymentRequests().create(any(CreatePaymentLinkRequest.class))).thenReturn(linkResponse);
@@ -320,13 +332,13 @@ class PaymentServiceTest {
     void createPayOSCheckout_downgradeRejected_doesNotTouchOpenOrder() {
         UserTier activePaid = UserTier.builder()
                 .user(customer)
-                .tier(plusTier)
+                .tier(Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2).dailyToken(100_000).isActive(true).build())
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(20))
                 .build();
         when(userRepository.findById(userId)).thenReturn(Optional.of(customer));
-        when(tierRepository.findById(tierId)).thenReturn(Optional.of(plusTier));
-        when(userTierRepository.findCurrentActiveByUid(eq(userId), any(LocalDateTime.class)))
-                .thenReturn(Optional.of(activePaid));
+        when(tierPlanRepository.findById(tierId)).thenReturn(Optional.of(plusPlan));
+        when(userTierRepository.findPaidChainByUid(eq(userId), any(LocalDateTime.class)))
+                .thenReturn(List.of(activePaid));
 
         assertThatThrownBy(() -> paymentService.createPayOSCheckout(userId, tierId.toString()))
                 .isInstanceOf(InvalidRequestException.class);
@@ -390,13 +402,68 @@ class PaymentServiceTest {
     @Test
     @DisplayName("WF-05: listActiveTiers returns active non-deleted subscription tiers")
     void listActiveTiers_ReturnsActiveNonDeletedTiers() {
-        when(tierRepository.findByIsActiveTrueAndDeletedAtIsNull()).thenReturn(List.of(plusTier));
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(plusPlan));
 
         List<TierResponse> tiers = paymentService.listActiveTiers();
 
         assertThat(tiers).hasSize(1);
         assertThat(tiers.get(0).getTitle()).isEqualTo("Plus Monthly");
         assertThat(tiers.get(0).getAmount()).isEqualTo(49_000);
+    }
+
+    @Test
+    void compatTierListMapsPlansToOldShape() {
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2)
+                .dailyToken(10_000).isActive(true).build();
+        TierPlan pro12 = planOf(pro, 12, 999_000);
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(pro12));
+
+        List<TierResponse> tiers = paymentService.listActiveTiers();
+
+        assertThat(tiers).hasSize(1);
+        assertThat(tiers.get(0).getTierId()).isEqualTo(pro12.getPlanId().toString());
+        assertThat(tiers.get(0).getTitle()).isEqualTo("Pro");
+        assertThat(tiers.get(0).getAmount()).isEqualTo(999_000);
+        assertThat(tiers.get(0).getNoMonth()).isEqualTo(12);
+        assertThat(tiers.get(0).getLimitedToken()).isEqualTo(10_000);
+    }
+
+    @Test
+    void planCatalogGroupsPlansUnderTiers() {
+        Tier pro = Tier.builder().tierId(UUID.randomUUID()).code("PRO").title("Pro").level(2)
+                .dailyToken(10_000).isActive(true).build();
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(
+                planOf(plusTier, 1, 49_000), planOf(plusTier, 12, 499_000),
+                planOf(pro, 1, 99_000), planOf(pro, 12, 999_000)));
+
+        List<com.historytalk.dto.gamification.TierResponse> catalog = paymentService.listPlanCatalog();
+
+        assertThat(catalog).hasSize(2);
+        assertThat(catalog.get(0).getCode()).isEqualTo("PLUS");
+        assertThat(catalog.get(1).getCode()).isEqualTo("PRO");
+        assertThat(catalog.get(0).getPlans()).extracting(p -> p.getDurationMonths()).containsExactly(1, 12);
+        assertThat(catalog.get(1).getPlans()).extracting(p -> p.getDurationMonths()).containsExactly(1, 12);
+        assertThat(catalog.get(1).getPlans().get(1).getPrice()).isEqualTo(999_000);
+        assertThat(catalog.get(1).getPlans().get(1).getTierId()).isEqualTo(pro.getTierId());
+    }
+
+    @Test
+    void planCatalogIncludesTierFeatures() {
+        plusTier.setFeatures(new java.util.HashSet<>(List.of(
+                com.historytalk.entity.enums.FeatureCode.MAP, com.historytalk.entity.enums.FeatureCode.VOICE,
+                com.historytalk.entity.enums.FeatureCode.VIDEO, com.historytalk.entity.enums.FeatureCode.CHAT,
+                com.historytalk.entity.enums.FeatureCode.QUIZ, com.historytalk.entity.enums.FeatureCode.VISUAL_NOVEL)));
+        when(tierPlanRepository.findPurchasable()).thenReturn(List.of(planOf(plusTier, 1, 49_000)));
+
+        List<com.historytalk.dto.gamification.TierResponse> catalog = paymentService.listPlanCatalog();
+
+        assertThat(catalog.get(0).getFeatures())
+                .containsExactly("VIDEO", "VISUAL_NOVEL", "CHAT", "VOICE", "QUIZ", "MAP");
+    }
+
+    private static TierPlan planOf(Tier tier, int months, int price) {
+        return TierPlan.builder().planId(UUID.randomUUID()).tier(tier).durationMonths(months)
+                .price(price).isActive(true).build();
     }
 
     @Test
@@ -567,5 +634,41 @@ class PaymentServiceTest {
         assertThat(item.getTierId()).isNull();
         assertThat(item.getTierTitle()).isEqualTo("Nạp quỹ token trường — THPT Demo WF1");
         assertThat(item.getCreatedAt()).isEqualTo("2026-11-25T10:40:00Z");
+    }
+
+    @Test
+    @DisplayName("timeline derives a status for each row")
+    void timelineDerivesStatusPerRow() {
+        UUID uid = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        Tier plus = Tier.builder().tierId(UUID.randomUUID()).code("PLUS").title("Plus").level(1).build();
+        Tier free = Tier.builder().tierId(UUID.randomUUID()).code("FREE").title("Free").level(0).build();
+        TierPlan plan = planOf(plus, 1, 100_000);
+
+        UserTier running = UserTier.builder().id(UUID.randomUUID()).tier(plus).plan(plan)
+                .startTime(now.minusDays(10)).endTime(now.plusDays(20)).build();
+        UserTier queued = UserTier.builder().id(UUID.randomUUID()).tier(plus).plan(plan)
+                .startTime(now.plusDays(20)).endTime(now.plusDays(51)).build();
+        UserTier replacedRow = UserTier.builder().id(UUID.randomUUID()).tier(plus).plan(plan)
+                .startTime(now.minusDays(40)).endTime(now.minusDays(10))
+                .endedAt(now.minusDays(10)).endedReason(SubscriptionEndReason.REPLACED)
+                .replacedBy(running).build();
+        UserTier freeRow = UserTier.builder().id(UUID.randomUUID()).tier(free)
+                .startTime(now.minusDays(15)).build();
+        when(userTierRepository.findTimelineByUid(uid))
+                .thenReturn(List.of(queued, running, replacedRow, freeRow));
+
+        List<SubscriptionResponse> result = paymentService.getMySubscriptions(uid);
+
+        assertThat(result).extracting(SubscriptionResponse::getStatus)
+                .containsExactly("SCHEDULED", "ACTIVE", "REPLACED", "ACTIVE");
+        assertThat(result.get(2).getEndedReason()).isEqualTo("REPLACED");
+        assertThat(result.get(2).getReplacedById()).isEqualTo(running.getId().toString());
+        assertThat(result.get(0).getPlanId()).isEqualTo(plan.getPlanId().toString());
+        assertThat(result.get(0).getDurationMonths()).isEqualTo(1);
+        SubscriptionResponse free0 = result.get(3);
+        assertThat(free0.getPlanId()).isNull();
+        assertThat(free0.getEndTime()).isNull();
+        assertThat(free0.getTierCode()).isEqualTo("FREE");
     }
 }

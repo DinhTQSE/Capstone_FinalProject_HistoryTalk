@@ -43,6 +43,10 @@ public class PaymentOrder {
     @JoinColumn(name = "tier_id")
     private Tier tier;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_id")
+    private TierPlan plan;
+
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "order_type", length = 30, nullable = false)

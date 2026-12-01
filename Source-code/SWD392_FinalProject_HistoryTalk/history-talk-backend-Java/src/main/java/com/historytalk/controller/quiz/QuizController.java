@@ -1,6 +1,8 @@
 package com.historytalk.controller.quiz;
 
 import com.historytalk.dto.ApiResponse;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.security.RequiresFeature;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.quiz.*;
 import com.historytalk.service.quiz.QuizService;
@@ -66,6 +68,7 @@ public class QuizController {
      * POST /quizzes/:quizId/start
      * Requires CUSTOMER role. Optional ?limitedTime=N (seconds).
      */
+    @RequiresFeature(FeatureCode.QUIZ)
     @PostMapping("/{quizId}/start")
     @PreAuthorize("isAuthenticated()")
     @SecurityRequirement(name = "bearerAuth")
@@ -84,6 +87,7 @@ public class QuizController {
      * POST /quizzes/submit
      * Requires authenticated user.
      */
+    @RequiresFeature(FeatureCode.QUIZ)
     @PostMapping("/submit")
     @PreAuthorize("isAuthenticated()")
     @SecurityRequirement(name = "bearerAuth")

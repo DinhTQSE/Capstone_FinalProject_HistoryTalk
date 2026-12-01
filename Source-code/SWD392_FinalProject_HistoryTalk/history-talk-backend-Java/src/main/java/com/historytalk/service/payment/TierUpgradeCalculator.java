@@ -1,51 +1,32 @@
 package com.historytalk.service.payment;
 
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.exception.InvalidRequestException;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
-import java.util.Locale;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
 
 /**
- * Ranks tiers and prices a mid-period upgrade.
+ * Classifies a tier purchase against the user's paid chain (running + queued rows) and prices it.
  * <p>
- * The unused part of the current paid subscription is converted into a credit:
- * {@code credit = floor(value * remainingSeconds / totalSeconds)}, where value is what the
- * subscription was worth when bought (amount paid + credit applied at that purchase).
- * The user pays {@code target.amount - credit}.
+ * Buying ahead is not allowed: while a paid chain runs, only a tier whose features strictly contain the
+ * current tier's features is accepted. It replaces the chain, converting the unused part of
+ * every chain row into a credit: {@code credit = floor(value * remainingSeconds / totalSeconds)},
+ * where value is what the row was worth when bought (amount paid + credit applied at that purchase).
+ * Anything else is refused until the chain has expired.
  */
 @Component
 public class TierUpgradeCalculator {
-
-    /** Level of a tier by title: free=0, plus=1, pro=2; unknown titles are -1 (not upgradable). */
-    public int rank(Tier tier) {
-        if (tier == null || tier.getTitle() == null) {
-            return -1;
-        }
-        return switch (tier.getTitle().trim().toLowerCase(Locale.ROOT)) {
-            case "free" -> 0;
-            case "plus" -> 1;
-            case "pro" -> 2;
-            default -> -1;
-        };
-    }
-
-    /** A higher level, or the same level with a longer duration. Downgrades are never upgrades. */
-    public boolean isUpgrade(Tier current, Tier target) {
-        int currentRank = rank(current);
-        int targetRank = rank(target);
-        if (currentRank < 0 || targetRank < 0) {
-            return false;
-        }
-        if (targetRank != currentRank) {
-            return targetRank > currentRank;
-        }
-        return months(target) > months(current);
-    }
 
     /** What the subscription was worth when bought: amount paid + upgrade credit applied to it. */
     public int subscriptionValue(UserTier sub) {
@@ -54,10 +35,13 @@ public class TierUpgradeCalculator {
             int credit = order.getUpgradeCreditAmount() == null ? 0 : order.getUpgradeCreditAmount();
             return order.getAmount() + credit;
         }
-        return sub.getTier() == null || sub.getTier().getAmount() == null ? 0 : sub.getTier().getAmount();
+        return sub.getPlan() == null ? 0 : sub.getPlan().getPrice();
     }
 
-    /** Prorated value of the unused part of the subscription at {@code now}, rounded down to 1 VND. */
+    /**
+     * Prorated value of the unused part of the subscription at {@code now}, rounded down to 1 VND.
+     * A queued row ({@code now} before its start) is worth its full value.
+     */
     public int credit(UserTier sub, LocalDateTime now) {
         long total = Duration.between(sub.getStartTime(), sub.getEndTime()).getSeconds();
         if (total <= 0) {
@@ -69,33 +53,47 @@ public class TierUpgradeCalculator {
     }
 
     /**
-     * Prices buying {@code target}. With no current paid subscription it is a plain full-price purchase.
+     * Classifies and prices buying {@code target} on top of {@code paidChain}.
      *
-     * @throws InvalidRequestException when the target is not an upgrade, or the credit already covers it
+     * @param paidChain paid rows running or queued, as returned by {@code findPaidChainByUid}
+     * @throws InvalidRequestException when the target is not a strict feature superset, or the credit already covers the price
      */
-    public UpgradeQuote quote(UserTier currentPaidSub, Tier target, LocalDateTime now) {
-        int price = target.getAmount() == null ? 0 : target.getAmount();
-        if (currentPaidSub == null) {
-            return new UpgradeQuote(null, price, 0, price);
+    public UpgradeQuote quote(List<UserTier> paidChain, TierPlan target, LocalDateTime now) {
+        int price = target.getPrice();
+        if (paidChain == null || paidChain.isEmpty()) {
+            return new UpgradeQuote(PurchaseKind.NEW, List.of(), price, 0, price, now);
         }
 
-        Tier current = currentPaidSub.getTier();
-        if (!isUpgrade(current, target)) {
+        UserTier top = paidChain.stream()
+                .max(Comparator.comparingInt((UserTier ut) -> level(ut.getTier()))
+                        .thenComparing(UserTier::getEndTime))
+                .orElse(paidChain.get(0));
+        Set<FeatureCode> current = featuresOf(top.getTier());
+        Set<FeatureCode> targetFeatures = featuresOf(target.getTier());
+        if (!(targetFeatures.containsAll(current) && targetFeatures.size() > current.size())) {
+            LocalDateTime chainEnd = paidChain.stream().map(UserTier::getEndTime)
+                    .max(Comparator.naturalOrder()).orElse(now);
             throw new InvalidRequestException(
-                    "Bạn chỉ có thể nâng cấp lên gói cao hơn (hoặc gói dài hạn hơn cùng cấp). Gói hiện tại: '"
-                            + (current != null ? current.getTitle() : "unknown") + "'.");
+                    "Gói hiện tại còn hạn đến "
+                            + DateTimeFormatter.ISO_INSTANT.format(chainEnd.atZone(ZoneOffset.UTC).toInstant())
+                            + ". Bạn chỉ có thể nâng cấp lên gói có nhiều tính năng hơn, "
+                            + "hoặc mua gói mới sau khi gói hiện tại hết hạn.");
         }
 
-        int credit = credit(currentPaidSub, now);
+        int credit = paidChain.stream().mapToInt(ut -> credit(ut, now)).sum();
         if (credit >= price) {
             throw new InvalidRequestException(
-                    "Giá trị còn lại của gói hiện tại (" + credit + " VND) đã đủ để chi trả cho gói '" + target.getTitle()
+                    "Giá trị còn lại của gói hiện tại (" + credit + " VND) đã đủ để chi trả cho gói '" + target.getTier().getTitle()
                             + "'. Vui lòng chọn gói dài hạn hơn.");
         }
-        return new UpgradeQuote(currentPaidSub, price, credit, price - credit);
+        return new UpgradeQuote(PurchaseKind.UPGRADE, List.copyOf(paidChain), price, credit, price - credit, now);
     }
 
-    private int months(Tier tier) {
-        return tier.getNoMonth() == null ? 0 : tier.getNoMonth();
+    private static Set<FeatureCode> featuresOf(Tier tier) {
+        return tier == null || tier.getFeatures() == null ? Set.of() : tier.getFeatures();
+    }
+
+    private static int level(Tier tier) {
+        return tier == null || tier.getLevel() == null ? 0 : tier.getLevel();
     }
 }

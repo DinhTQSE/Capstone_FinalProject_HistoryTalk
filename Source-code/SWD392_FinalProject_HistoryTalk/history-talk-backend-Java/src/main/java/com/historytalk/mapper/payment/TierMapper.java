@@ -2,15 +2,19 @@ package com.historytalk.mapper.payment;
 
 import com.historytalk.dto.payment.TierResponse;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
+
 public class TierMapper {
-    public static TierResponse toTierResponse(Tier tier) {
+    /** Public tier listing: one entry per purchasable plan (tierId = planId). */
+    public static TierResponse toTierResponse(TierPlan plan) {
+        Tier tier = plan.getTier();
         return TierResponse.builder()
-                .tierId(tier.getTierId().toString())
+                .tierId(plan.getPlanId().toString())
                 .title(tier.getTitle())
-                .amount(tier.getAmount())
-                .noMonth(tier.getNoMonth())
-                .limitedToken(tier.getLimitedToken())
-                .isActive(tier.getIsActive())
+                .amount(plan.getPrice())
+                .noMonth(plan.getDurationMonths())
+                .limitedToken(tier.getDailyToken())
+                .isActive(plan.getIsActive())
                 .build();
     }
 }

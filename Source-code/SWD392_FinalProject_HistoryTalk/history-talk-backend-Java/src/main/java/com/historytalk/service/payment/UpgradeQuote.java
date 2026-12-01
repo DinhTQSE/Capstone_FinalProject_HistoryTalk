@@ -2,13 +2,19 @@ package com.historytalk.service.payment;
 
 import com.historytalk.entity.payment.UserTier;
 
+import java.time.LocalDateTime;
+import java.util.List;
+
 /**
- * Price breakdown for buying a tier, optionally replacing the user's active paid subscription.
+ * Price breakdown and timing for buying a tier plan.
  *
- * @param replacedSubscription the active paid subscription being upgraded, or null for a plain purchase
- * @param originalAmount       list price of the target tier (VND)
- * @param creditAmount         prorated value of the unused part of the replaced subscription (VND)
- * @param amountToPay          what the user actually pays: originalAmount - creditAmount (VND)
+ * @param kind                  NEW or UPGRADE
+ * @param replacedSubscriptions the paid chain being replaced; empty unless the kind is UPGRADE
+ * @param originalAmount        list price of the target plan (VND)
+ * @param creditAmount          prorated value of the replaced subscriptions (VND); 0 unless UPGRADE
+ * @param amountToPay           what the user actually pays: originalAmount - creditAmount (VND)
+ * @param startTime             when the purchased period starts
  */
-public record UpgradeQuote(UserTier replacedSubscription, int originalAmount, int creditAmount, int amountToPay) {
+public record UpgradeQuote(PurchaseKind kind, List<UserTier> replacedSubscriptions, int originalAmount,
+                           int creditAmount, int amountToPay, LocalDateTime startTime) {
 }

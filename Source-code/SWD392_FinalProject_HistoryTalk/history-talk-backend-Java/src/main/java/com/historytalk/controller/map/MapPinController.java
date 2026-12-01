@@ -1,6 +1,8 @@
 package com.historytalk.controller.map;
 
 import com.historytalk.dto.ApiResponse;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.security.RequiresFeature;
 import com.historytalk.dto.map.CreateMapPinRequest;
 import com.historytalk.dto.map.MapPinResponse;
 import com.historytalk.dto.map.UpdateMapPinRequest;
@@ -38,17 +40,17 @@ public class MapPinController {
     /**
      * GET /api/v1/historical-contexts/{contextId}/map-pins?year={year}
      *
-     * Public for admin pins; enriched with caller's own user pins when authenticated.
-     * - Guest: ADMIN pins only.
-     * - Authenticated user: ADMIN pins + caller's own USER pins.
+     * Requires a signed-in user (the map is not public); customers also need the MAP feature.
+     * - Signed-in user: ADMIN pins + caller's own USER pins.
      * - Admin role: ADMIN pins only (manages their own; user pins are private).
      */
+    @RequiresFeature(FeatureCode.MAP)
     @GetMapping
     @Operation(
             summary = "Load map pins for a timeline year",
             description = """
-                    Returns educational (ADMIN) pins visible to everyone.
-                    Authenticated users additionally receive their own personal (USER) pins.
+                    Requires login; customers need the MAP feature of their tier.
+                    Returns educational (ADMIN) pins plus the caller's own personal (USER) pins.
                     Filter by `year` uses exact match against the pin's pin_year.
                     """)
     public ResponseEntity<ApiResponse<List<MapPinResponse>>> getPins(
@@ -73,6 +75,7 @@ public class MapPinController {
      * - Pin manager: creates an educational ADMIN pin.
      * - Learner: creates a personal USER pin on a live context.
      */
+    @RequiresFeature(FeatureCode.MAP)
     @PostMapping
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -105,6 +108,7 @@ public class MapPinController {
      * - User: can only update their own USER pin.
      * Returns 404 on any mismatch (no info leakage).
      */
+    @RequiresFeature(FeatureCode.MAP)
     @PutMapping("/{pinId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(
@@ -140,6 +144,7 @@ public class MapPinController {
      * - User: can only delete their own USER pin.
      * Returns 404 on any mismatch (no info leakage).
      */
+    @RequiresFeature(FeatureCode.MAP)
     @DeleteMapping("/{pinId}")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(

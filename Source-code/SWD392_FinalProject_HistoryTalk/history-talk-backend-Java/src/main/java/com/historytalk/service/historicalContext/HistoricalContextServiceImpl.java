@@ -11,6 +11,7 @@ import com.historytalk.entity.enums.ContentStatus;
 import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.EventCategory;
 import com.historytalk.entity.enums.EventEra;
+import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
@@ -19,6 +20,7 @@ import com.historytalk.repository.DocumentRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.security.ContentAccessPolicy;
+import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,6 +49,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         private final ContentAccessPolicy contentAccessPolicy;
         private final com.historytalk.service.chat.AiServiceClient aiServiceClient;
         private final ContextCascadeRestorer contextCascadeRestorer;
+        private final FeatureAccessService featureAccessService;
     
     /**
      * Get all historical contexts with pagination and search
@@ -73,11 +76,11 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         log.info("Fetching all historical contexts with search: {}", search);
         boolean includeDraft = isStaffOrAdmin(role);
         boolean includeDeleted = false;
-        return contextRepository
+        return withFeatureGates(contextRepository
                 .findAllSimple(normalize(search), includeDraft, includeDeleted)
                 .stream()
                 .map(this::mapToResponse)
-                .collect(Collectors.toList());
+                .collect(Collectors.toList()));
     }
     
     /**
@@ -95,7 +98,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
             throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
         
-        return mapToResponse(context);
+        return withFeatureGates(mapToResponse(context));
     }
     
     /**
@@ -369,9 +372,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
             Page<HistoricalContext> page) {
         
         return PaginatedResponse.<HistoricalContextResponse>builder()
-                .content(page.getContent().stream()
+                .content(withFeatureGates(page.getContent().stream()
                         .map(this::mapToResponse)
-                        .toList())
+                        .toList()))
                 .totalElements(page.getTotalElements())
                 .totalPages(page.getTotalPages())
                 .currentPage(page.getNumber() + 1)
@@ -379,6 +382,38 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
                 .hasNext(page.hasNext())
                 .hasPrevious(page.hasPrevious())
                 .build();
+    }
+
+    /**
+     * A signed-in caller whose tier lacks VIDEO, VISUAL_NOVEL or MAP gets videoUrl, storyScript or battleMap
+     * emptied on the response copy. Anonymous callers keep video and story but never get the battle map.
+     */
+    private HistoricalContextResponse withFeatureGates(HistoricalContextResponse response) {
+        withFeatureGates(List.of(response));
+        return response;
+    }
+
+    private List<HistoricalContextResponse> withFeatureGates(List<HistoricalContextResponse> responses) {
+        if (responses.isEmpty()) {
+            return responses;
+        }
+        String userId = SecurityUtils.getUserId();
+        if (userId == null) {
+            // The map is not public: guests never get the battle map. Video and story stay public.
+            responses.forEach(r -> r.setBattleMap(null));
+            return responses;
+        }
+        UUID uid = UUID.fromString(userId);
+        Set<FeatureCode> features = featureAccessService.featuresOf(uid);
+        boolean hideVideo = !features.contains(FeatureCode.VIDEO);
+        boolean hideStory = !features.contains(FeatureCode.VISUAL_NOVEL);
+        boolean hideMap = !features.contains(FeatureCode.MAP);
+        for (HistoricalContextResponse r : responses) {
+            if (hideVideo) r.setVideoUrl(null);
+            if (hideStory) r.setStoryScript(null);
+            if (hideMap) r.setBattleMap(null);
+        }
+        return responses;
     }
 
         private String normalize(String value) {

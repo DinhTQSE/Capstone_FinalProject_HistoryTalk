@@ -510,12 +510,13 @@ class AnalyticsDashboardServiceImplTest {
         UUID userUid = customerUser.getUid();
         when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
 
-        Tier tier = Tier.builder().title("PLUS").amount(49_000).build();
+        Tier tier = Tier.builder().title("PLUS").level(1).build();
         UserTier userTier = UserTier.builder()
                 .tier(tier)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).plusMonths(1))
                 .build();
         when(userTierRepository.findCurrentActiveByUid(eq(userUid), any())).thenReturn(Optional.of(userTier));
+        when(userTierRepository.findPaidChainByUid(eq(userUid), any())).thenReturn(List.of(userTier));
 
         when(quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(userUid)).thenReturn(12L);
         when(quizSessionRepository.averageScorePercentageByUser(userUid)).thenReturn(78.4);
@@ -567,7 +568,7 @@ class AnalyticsDashboardServiceImplTest {
     void getCustomerDashboard_freePlan_hasNoExpiry() {
         UUID userUid = customerUser.getUid();
         when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
-        Tier free = Tier.builder().title("free").amount(0).build();
+        Tier free = Tier.builder().title("free").level(0).build();
         UserTier freeRow = UserTier.builder()
                 .tier(free)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC).minusMonths(2))
@@ -578,6 +579,25 @@ class AnalyticsDashboardServiceImplTest {
 
         assertEquals("free", response.getCurrentTier());
         assertNull(response.getTierExpiresAt());
+    }
+
+    @Test
+    @DisplayName("getCustomerDashboard shows the end of the whole paid chain, including queued renewals")
+    void getCustomerDashboard_expiryIsEndOfPaidChain() {
+        UUID userUid = customerUser.getUid();
+        when(userRepository.findById(userUid)).thenReturn(Optional.of(customerUser));
+        Tier plus = Tier.builder().title("PLUS").code("PLUS").level(1).build();
+        LocalDateTime nov1 = LocalDateTime.of(2026, 11, 1, 0, 0);
+        LocalDateTime dec1 = LocalDateTime.of(2026, 12, 1, 0, 0);
+        LocalDateTime jan1 = LocalDateTime.of(2027, 1, 1, 0, 0);
+        UserTier running = UserTier.builder().tier(plus).startTime(nov1).endTime(dec1).build();
+        UserTier queued = UserTier.builder().tier(plus).startTime(dec1).endTime(jan1).build();
+        when(userTierRepository.findCurrentActiveByUid(eq(userUid), any())).thenReturn(Optional.of(running));
+        when(userTierRepository.findPaidChainByUid(eq(userUid), any())).thenReturn(List.of(running, queued));
+
+        CustomerPersonalDashboardResponse response = dashboardService.getCustomerDashboard(customerPrincipal);
+
+        assertEquals(jan1, response.getTierExpiresAt());
     }
 
     @Test

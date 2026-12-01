@@ -1,5 +1,7 @@
 package com.historytalk.service.chat;
 
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.chat.ChatScenarioResponse;
 import com.historytalk.dto.chat.ChatSessionResponse;
@@ -65,6 +67,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     private final ExamSessionService examSessionService;
     private final TransactionTemplate transactionTemplate;
     private final UserTierRepository userTierRepository;
+    private final FeatureAccessService featureAccessService;
 
     @Transactional(readOnly = true)
     public List<ChatSessionResponse> getSessions(String userId, String characterId) {
@@ -194,6 +197,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     }
 
     private PreparedSession prepareSession(String userId, String userRole, CreateChatSessionRequest request) {
+        featureAccessService.require(UUID.fromString(userId),
+                request.getMode() == ChatSessionMode.EXAM ? FeatureCode.EXAM : FeatureCode.CHAT);
         log.info("Creating chat session for user={} context={} character={}", userId, request.getContextId(),
                 request.getCharacterId());
 
@@ -365,7 +370,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         if (user != null && user.getRole() == UserRole.CUSTOMER && userTierRepository != null) {
             boolean hasPaidTier = userTierRepository
                     .findCurrentActiveByUid(user.getUid(), LocalDateTime.now(ZoneOffset.UTC))
-                    .map(ut -> ut.getTier() != null && ut.getTier().getAmount() != null && ut.getTier().getAmount() > 0)
+                    .map(ut -> ut.getTier() != null && ut.getTier().isPaid())
                     .orElse(false);
             if (!hasPaidTier) {
                 return Math.min(requested, FREE_B2C_EXAM_QUESTION_LIMIT);

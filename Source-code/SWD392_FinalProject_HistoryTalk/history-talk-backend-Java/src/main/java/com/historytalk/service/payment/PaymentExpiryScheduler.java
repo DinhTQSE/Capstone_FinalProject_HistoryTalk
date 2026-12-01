@@ -24,7 +24,7 @@ import java.util.List;
  *
  * 2. PAID UserTier subscriptions whose endTime has passed → isActive set to false.
  *    This ensures the subscription guard and profile mapper always see the correct
- *    active tier. Free-tier UserTier rows (tier.amount = 0) are never touched.
+ *    active tier. Free-tier UserTier rows (tier.level = 0) are never touched.
  */
 @Slf4j
 @Component
@@ -66,7 +66,7 @@ public class PaymentExpiryScheduler {
 
     /**
      * Flips isActive = false for any paid UserTier subscriptions whose endTime has passed.
-     * Free-tier rows (tier.amount = 0) are intentionally excluded — they never expire.
+     * Free-tier rows (tier.level = 0) are intentionally excluded — they never expire.
      * After this runs, the next call to findCurrentActiveByUid automatically falls back
      * to the user's free-tier row without any additional inserts.
      * Runs every 5 minutes.

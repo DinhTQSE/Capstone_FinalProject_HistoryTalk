@@ -35,4 +35,14 @@ public class UpgradeQuoteResponse {
     private Integer amountToPay;
 
     private Boolean upgrade;
+
+    /** NEW or UPGRADE. */
+    private String kind;
+
+    private String targetPlanId;
+
+    private String targetTierCode;
+
+    /** When the purchased period starts (ISO-8601, UTC). */
+    private String startTime;
 }

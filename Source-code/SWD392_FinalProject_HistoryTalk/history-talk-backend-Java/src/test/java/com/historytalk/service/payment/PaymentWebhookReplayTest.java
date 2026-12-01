@@ -7,6 +7,7 @@ import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.payment.PaymentOrder;
 import com.historytalk.entity.payment.PaymentTransaction;
 import com.historytalk.entity.payment.Tier;
+import com.historytalk.entity.payment.TierPlan;
 import com.historytalk.entity.payment.UserTier;
 import com.historytalk.entity.user.User;
 import com.historytalk.repository.UserRepository;
@@ -21,6 +22,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import vn.payos.model.webhooks.WebhookData;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -77,15 +81,15 @@ class PaymentWebhookReplayTest {
         Tier tier = Tier.builder()
                 .tierId(UUID.randomUUID())
                 .title("plus")
-                .amount(AMOUNT)
-                .noMonth(1)
-                .limitedToken(TIER_TOKENS)
+                .level(1)
+                .dailyToken(TIER_TOKENS)
                 .build();
         order = PaymentOrder.builder()
                 .orderId(UUID.randomUUID())
                 .orderCode(ORDER_CODE)
                 .user(user)
                 .tier(tier)
+                .plan(TierPlan.builder().planId(UUID.randomUUID()).tier(tier).price(AMOUNT).durationMonths(1).build())
                 .amount(AMOUNT)
                 .status(PaymentOrderStatus.PENDING)
                 .fulfillmentStatus(PaymentFulfillmentStatus.PENDING)
@@ -131,6 +135,21 @@ class PaymentWebhookReplayTest {
         assertThat(user.getToken()).isEqualTo(TIER_TOKENS);
         verify(userTierRepository, times(1)).save(any(UserTier.class));
         verify(userRepository, times(1)).save(any(User.class));
+    }
+
+    @Test
+    void replayedWebhookForAlreadyFulfilledOrderCreatesNoSecondRow() {
+        savedUserTiers.add(UserTier.builder().id(UUID.randomUUID()).user(user).paymentOrder(order)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(10))
+                .endTime(LocalDateTime.now(ZoneOffset.UTC).plusDays(40)).isActive(true).build());
+
+        webhookService.handlePayOSWebhook(paidWebhook());
+
+        assertThat(order.getFulfillmentStatus()).isEqualTo(PaymentFulfillmentStatus.FULFILLED);
+        assertThat(savedUserTiers).hasSize(1);
+        verify(userTierRepository, never()).save(any(UserTier.class));
+        verify(userRepository, never()).save(any(User.class));
+        assertThat(user.getToken()).isZero();
     }
 
     @Test

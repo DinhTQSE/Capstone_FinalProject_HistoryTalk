@@ -2,6 +2,8 @@ package com.historytalk.service.chat;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.historytalk.entity.enums.FeatureCode;
+import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.dto.chat.GetMessagesResponse;
 import com.historytalk.dto.chat.MessageResponse;
 import com.historytalk.dto.chat.SendMessageRequest;
@@ -61,6 +63,7 @@ public class MessageServiceImpl implements MessageService {
     private final ExamSessionService examSessionService;
     private final ChatTokenCharger chatTokenCharger;
     private final TransactionTemplate transactionTemplate;
+    private final FeatureAccessService featureAccessService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssignmentSubmissionRepository assignmentSubmissionRepository;
@@ -317,6 +320,9 @@ public class MessageServiceImpl implements MessageService {
                 session.getSessionId(), List.of(SubmissionStatus.SUBMITTED, SubmissionStatus.LATE_SUBMITTED))) {
             throw new InvalidRequestException("Phiên trò chuyện này đã được dùng để nộp bài tập, không thể gửi thêm tin nhắn mới");
         }
+
+        featureAccessService.require(UUID.fromString(userId),
+                session.getMode() == ChatSessionMode.EXAM ? FeatureCode.EXAM : FeatureCode.CHAT);
 
         verifyUserTokenAndSubscriptionBeforeChat(session.getUser());
 

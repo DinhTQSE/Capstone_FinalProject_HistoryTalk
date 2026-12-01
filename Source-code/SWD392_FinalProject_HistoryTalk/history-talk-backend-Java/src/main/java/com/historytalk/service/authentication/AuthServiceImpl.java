@@ -120,10 +120,10 @@ public class AuthServiceImpl implements AuthService {
                 .role(UserRole.CUSTOMER)
                 .build();
 
-        java.util.Optional<Tier> freeTierOpt = tierRepository.findByTitleIgnoreCaseAndIsActiveTrueAndDeletedAtIsNull("free");
+        java.util.Optional<Tier> freeTierOpt = tierRepository.findByCodeAndIsActiveTrueAndDeletedAtIsNull("FREE");
         if (freeTierOpt.isPresent()) {
             Tier freeTier = freeTierOpt.get();
-            user.setToken(freeTier.getLimitedToken());
+            user.setToken(freeTier.getDailyToken());
             user.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
         }
 
@@ -136,7 +136,7 @@ public class AuthServiceImpl implements AuthService {
                     .user(saved)
                     .tier(freeTier)
                     .startTime(LocalDateTime.now(ZoneOffset.UTC))
-                    .endTime(LocalDateTime.now(ZoneOffset.UTC).plusMonths(freeTier.getNoMonth() > 0 ? freeTier.getNoMonth() : 120))
+                    .endTime(null)
                     .isActive(true)
                     .build();
             userTierRepository.save(userTier);
