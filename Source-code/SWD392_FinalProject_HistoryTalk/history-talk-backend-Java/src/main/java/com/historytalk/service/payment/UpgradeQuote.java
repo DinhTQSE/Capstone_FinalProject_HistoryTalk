@@ -13,8 +13,9 @@ import java.util.List;
  * @param originalAmount        list price of the target plan (VND)
  * @param creditAmount          prorated value of the replaced subscriptions (VND); 0 unless UPGRADE
  * @param amountToPay           what the user actually pays: originalAmount - creditAmount (VND)
+ * @param bonusDays             extra days added to the purchased period when the credit exceeds the price; 0 otherwise
  * @param startTime             when the purchased period starts
  */
 public record UpgradeQuote(PurchaseKind kind, List<UserTier> replacedSubscriptions, int originalAmount,
-                           int creditAmount, int amountToPay, LocalDateTime startTime) {
+                           int creditAmount, int amountToPay, int bonusDays, LocalDateTime startTime) {
 }

@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 
@@ -53,12 +54,12 @@ public class TierUpgradeCalculator {
      * Classifies and prices buying {@code target} on top of {@code paidChain}.
      *
      * @param paidChain paid rows running or queued, as returned by {@code findPaidChainByUid}
-     * @throws InvalidRequestException when the target is a lower level, or the credit already covers the price
+     * @throws InvalidRequestException when the target is a lower level while the chain is still running
      */
     public UpgradeQuote quote(List<UserTier> paidChain, TierPlan target, LocalDateTime now) {
         int price = target.getPrice();
         if (paidChain == null || paidChain.isEmpty()) {
-            return new UpgradeQuote(PurchaseKind.NEW, List.of(), price, 0, price, now);
+            return new UpgradeQuote(PurchaseKind.NEW, List.of(), price, 0, price, 0, now);
         }
 
         int chainLevel = paidChain.stream().mapToInt(ut -> level(ut.getTier())).max().orElse(0);
@@ -67,7 +68,7 @@ public class TierUpgradeCalculator {
         if (targetLevel == chainLevel) {
             LocalDateTime start = paidChain.stream().map(UserTier::getEndTime)
                     .max(Comparator.naturalOrder()).orElse(now);
-            return new UpgradeQuote(PurchaseKind.RENEWAL, List.of(), price, 0, price, start);
+            return new UpgradeQuote(PurchaseKind.RENEWAL, List.of(), price, 0, price, 0, start);
         }
 
         if (targetLevel < chainLevel) {
@@ -82,12 +83,13 @@ public class TierUpgradeCalculator {
         }
 
         int credit = paidChain.stream().mapToInt(ut -> credit(ut, now)).sum();
-        if (credit >= price) {
-            throw new InvalidRequestException(
-                    "Giá trị còn lại của gói hiện tại (" + credit + " VND) đã đủ để chi trả cho gói '" + target.getTier().getTitle()
-                            + "'. Vui lòng chọn gói dài hạn hơn.");
+        if (credit < price) {
+            return new UpgradeQuote(PurchaseKind.UPGRADE, List.copyOf(paidChain), price, credit, price - credit, 0, now);
         }
-        return new UpgradeQuote(PurchaseKind.UPGRADE, List.copyOf(paidChain), price, credit, price - credit, now);
+        // Credit covers the whole price: the excess is converted into extra days of the target plan.
+        long planDays = ChronoUnit.DAYS.between(now, now.plusMonths(target.getDurationMonths()));
+        int bonusDays = (int) ((long) (credit - price) * planDays / price);
+        return new UpgradeQuote(PurchaseKind.UPGRADE, List.copyOf(paidChain), price, credit, 0, bonusDays, now);
     }
 
     private static int level(Tier tier) {
