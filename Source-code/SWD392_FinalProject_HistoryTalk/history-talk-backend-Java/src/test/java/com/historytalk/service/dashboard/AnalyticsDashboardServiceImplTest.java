@@ -861,4 +861,123 @@ class AnalyticsDashboardServiceImplTest {
         assertEquals(2500L, dto.getTokensUsedToday());
         assertEquals(0L, dto.getEffectiveRemainingToday());
     }
+
+    @Test
+    @DisplayName("getTeacherClassroomDashboard populates per-student assignment progress and rounded 10-point average score")
+    void getTeacherClassroomDashboard_PopulatesPerStudentAssignmentStats() {
+        UUID classId = UUID.randomUUID();
+        UUID secondStudentId = UUID.randomUUID();
+        User secondStudent = User.builder()
+                .uid(secondStudentId)
+                .studentCode("HS1002")
+                .fullName("Nguyễn Thị Bình")
+                .school(school)
+                .role(UserRole.SCHOOL_STUDENT)
+                .build();
+
+        Classroom classroom = Classroom.builder()
+                .id(classId)
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .classCode("CVA-10A1-2026")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .dailyTokenQuota(1500)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(classStudentRepository.findEnrolledStudentUids(classId))
+                .thenReturn(List.of(studentUser.getUid(), secondStudentId));
+        when(userRepository.findAllById(List.of(studentUser.getUid(), secondStudentId)))
+                .thenReturn(List.of(studentUser, secondStudent));
+
+        com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection assignStat =
+                mock(com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection.class);
+        when(assignStat.getStudentUid()).thenReturn(studentUser.getUid());
+        when(assignStat.getTotalAssigned()).thenReturn(4L);
+        when(assignStat.getSubmittedCount()).thenReturn(2L);
+        when(assignStat.getLateSubmittedCount()).thenReturn(1L);
+        when(assignStat.getPendingCount()).thenReturn(1L);
+        when(assignStat.getOverduePendingCount()).thenReturn(1L);
+        when(assignStat.getScoredCount()).thenReturn(2L);
+        when(assignStat.getAvgAssignmentScore()).thenReturn(7.756);
+
+        when(assignmentSubmissionRepository.getStudentAssignmentStatsByClassroomId(
+                eq(classId), eq(List.of(studentUser.getUid(), secondStudentId)), any(LocalDateTime.class)))
+                .thenReturn(List.of(assignStat));
+
+        TeacherClassroomDashboardResponse response = dashboardService.getTeacherClassroomDashboard(classId, teacherPrincipal);
+
+        assertEquals(2, response.getStudents().size());
+        TeacherClassroomDashboardResponse.StudentAnalyticsItem first = response.getStudents().stream()
+                .filter(s -> s.getStudentId().equals(studentUser.getUid()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(4L, first.getAssignmentsAssigned());
+        assertEquals(2L, first.getAssignmentsSubmitted());
+        assertEquals(1L, first.getAssignmentsLate());
+        assertEquals(1L, first.getAssignmentsPending());
+        assertEquals(1L, first.getAssignmentsOverduePending());
+        assertEquals(2L, first.getScoredAssignmentsCount());
+        assertEquals(7.76, first.getAvgAssignmentScore());
+
+        TeacherClassroomDashboardResponse.StudentAnalyticsItem second = response.getStudents().stream()
+                .filter(s -> s.getStudentId().equals(secondStudentId))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(0L, second.getAssignmentsAssigned());
+        assertEquals(0L, second.getAssignmentsPending());
+        assertNull(second.getAvgAssignmentScore());
+    }
+
+    @Test
+    @DisplayName("getTeacherClassroomDashboard populates topWrongQuestions with wrongRate scaled 0-100")
+    void getTeacherClassroomDashboard_PopulatesTopWrongQuestions() {
+        UUID classId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classId)
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .classCode("BV2HCM-10A1-2026")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .dailyTokenQuota(5000)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(classStudentRepository.findEnrolledStudentUids(classId))
+                .thenReturn(List.of(studentUser.getUid()));
+        when(userRepository.findAllById(List.of(studentUser.getUid())))
+                .thenReturn(List.of(studentUser));
+
+        com.historytalk.repository.dashboard.DashboardTopWrongQuestionProjection wrongProj =
+                mock(com.historytalk.repository.dashboard.DashboardTopWrongQuestionProjection.class);
+        when(wrongProj.getQuestionId()).thenReturn("q-1");
+        when(wrongProj.getQuestionContent()).thenReturn("Chiến thắng Bạch Đằng diễn ra năm nào?");
+        when(wrongProj.getQuizId()).thenReturn("quiz-1");
+        when(wrongProj.getQuizTitle()).thenReturn("Demo123");
+        when(wrongProj.getWrongAnswers()).thenReturn(3L);
+        when(wrongProj.getTotalAnswers()).thenReturn(5L);
+        when(wrongProj.getWrongRate()).thenReturn(0.6);
+
+        when(quizAnswerDetailRepository.findTopWrongQuestionsByStudentUids(List.of(studentUser.getUid()), 5))
+                .thenReturn(List.of(wrongProj));
+
+        TeacherClassroomDashboardResponse response = dashboardService.getTeacherClassroomDashboard(classId, teacherPrincipal);
+
+        assertNotNull(response.getTopWrongQuestions());
+        assertEquals(1, response.getTopWrongQuestions().size());
+        TeacherClassroomDashboardResponse.WrongQuestionItem item = response.getTopWrongQuestions().get(0);
+        assertEquals("q-1", item.getQuestionId());
+        assertEquals("Demo123", item.getQuizTitle());
+        assertEquals(3L, item.getWrongAnswers());
+        assertEquals(5L, item.getTotalAnswers());
+        assertEquals(60.0, item.getWrongRate());
+    }
 }

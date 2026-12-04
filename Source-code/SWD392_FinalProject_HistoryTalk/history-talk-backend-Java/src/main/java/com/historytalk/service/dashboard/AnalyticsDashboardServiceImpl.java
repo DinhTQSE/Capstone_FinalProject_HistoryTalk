@@ -5,6 +5,7 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.repository.dashboard.ClassroomTokenUsageProjection;
 import com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection;
 import com.historytalk.repository.dashboard.AssignmentSubmissionStatsProjection;
+import com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection;
 import com.historytalk.repository.dashboard.StudentQuizSummaryProjection;
 import com.historytalk.repository.dashboard.StudentMessageCountProjection;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
@@ -730,12 +731,33 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
             Map<UUID, Long> messageCountMap = messageRepository
                     .countMessagesGroupByStudentUids(studentUids).stream()
                     .collect(Collectors.toMap(StudentMessageCountProjection::getStudentUid, StudentMessageCountProjection::getMessageCount, (k1, k2) -> k1));
+
+            List<StudentClassroomAssignmentStatsProjection> rawAssignStats =
+                    assignmentSubmissionRepository.getStudentAssignmentStatsByClassroomId(
+                            classId, studentUids, LocalDateTime.now(ZoneOffset.UTC));
+            Map<UUID, StudentClassroomAssignmentStatsProjection> assignmentStatsMap = rawAssignStats == null
+                    ? Map.of()
+                    : rawAssignStats.stream()
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toMap(StudentClassroomAssignmentStatsProjection::getStudentUid, Function.identity(), (k1, k2) -> k1));
+
             for (User student : students) {
                 StudentQuizSummaryProjection quizStat = quizStatsMap.get(student.getUid());
                 long quizzes = quizStat != null && quizStat.getQuizzesAttempted() != null ? quizStat.getQuizzesAttempted() : 0L;
                 Double avgScore = quizStat != null ? quizStat.getAverageScorePercentage() : 0.0;
                 long aiMessages = messageCountMap.getOrDefault(student.getUid(), 0L);
                 totalAiMessages += aiMessages;
+
+                StudentClassroomAssignmentStatsProjection assignStat = assignmentStatsMap.get(student.getUid());
+                long assigned = assignStat != null && assignStat.getTotalAssigned() != null ? assignStat.getTotalAssigned() : 0L;
+                long submitted = assignStat != null && assignStat.getSubmittedCount() != null ? assignStat.getSubmittedCount() : 0L;
+                long late = assignStat != null && assignStat.getLateSubmittedCount() != null ? assignStat.getLateSubmittedCount() : 0L;
+                long pending = assignStat != null && assignStat.getPendingCount() != null ? assignStat.getPendingCount() : 0L;
+                long overduePending = assignStat != null && assignStat.getOverduePendingCount() != null ? assignStat.getOverduePendingCount() : 0L;
+                long scoredCount = assignStat != null && assignStat.getScoredCount() != null ? assignStat.getScoredCount() : 0L;
+                Double avgAssignScore = (assignStat != null && assignStat.getAvgAssignmentScore() != null)
+                        ? Math.round(assignStat.getAvgAssignmentScore() * 100.0) / 100.0
+                        : null;
 
                 boolean isSameDay = !TokenDay.isNewDay(student.getLastTokenResetAt());
                 int rawUsedToday = isSameDay && student.getDailyTokensUsed() != null
@@ -759,6 +781,13 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                         .quizzesAttempted(quizzes)
                         .averageScorePercentage(avgScore != null ? Math.round(avgScore * 10.0) / 10.0 : 0.0)
                         .aiMessagesCount(aiMessages)
+                        .assignmentsAssigned(assigned)
+                        .assignmentsSubmitted(submitted)
+                        .assignmentsLate(late)
+                        .assignmentsPending(pending)
+                        .assignmentsOverduePending(overduePending)
+                        .scoredAssignmentsCount(scoredCount)
+                        .avgAssignmentScore(avgAssignScore)
                         .build());
             }
         }
@@ -780,6 +809,26 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         double lateRate = classTotal > 0 ? Math.round((classLate * 100.0 / classTotal) * 10.0) / 10.0 : 0.0;
         double pendingRate = classTotal > 0 ? Math.round((classPending * 100.0 / classTotal) * 10.0) / 10.0 : 0.0;
 
+        List<TeacherClassroomDashboardResponse.WrongQuestionItem> topWrongQuestions = List.of();
+        if (!studentUids.isEmpty() && quizAnswerDetailRepository != null) {
+            List<DashboardTopWrongQuestionProjection> rawWrong =
+                    quizAnswerDetailRepository.findTopWrongQuestionsByStudentUids(studentUids, 5);
+            if (rawWrong != null) {
+                topWrongQuestions = rawWrong.stream()
+                        .filter(Objects::nonNull)
+                        .map(p -> TeacherClassroomDashboardResponse.WrongQuestionItem.builder()
+                                .questionId(p.getQuestionId())
+                                .questionContent(p.getQuestionContent())
+                                .quizId(p.getQuizId())
+                                .quizTitle(p.getQuizTitle())
+                                .wrongAnswers(p.getWrongAnswers() != null ? p.getWrongAnswers() : 0L)
+                                .totalAnswers(p.getTotalAnswers() != null ? p.getTotalAnswers() : 0L)
+                                .wrongRate(Math.round((p.getWrongRate() != null ? p.getWrongRate() : 0.0) * 1000.0) / 10.0)
+                                .build())
+                        .toList();
+            }
+        }
+
         return TeacherClassroomDashboardResponse.builder()
                 .classId(classroom.getId())
                 .className(classroom.getClassName())
@@ -798,6 +847,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                         .pendingRate(pendingRate)
                         .build())
                 .students(studentItems)
+                .topWrongQuestions(topWrongQuestions)
                 .build();
     }
 

@@ -3,6 +3,7 @@ package com.historytalk.repository.assignment;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.repository.dashboard.AssignmentSubmissionStatsProjection;
+import com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -10,6 +11,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -105,4 +107,27 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
             GROUP BY s.assignment_id
             """, nativeQuery = true)
     List<AssignmentSubmissionBatchStatsProjection> getSubmissionStatsByAssignmentIds(@Param("assignmentIds") Collection<UUID> assignmentIds);
+
+    @Query(value = """
+            SELECT
+                s.student_id AS "studentUid",
+                COUNT(s.id) AS "totalAssigned",
+                COUNT(CASE WHEN s.status = 'SUBMITTED' THEN 1 END) AS "submittedCount",
+                COUNT(CASE WHEN s.status = 'LATE_SUBMITTED' THEN 1 END) AS "lateSubmittedCount",
+                COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') THEN 1 END) AS "pendingCount",
+                COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') AND a.deadline < :now THEN 1 END) AS "overduePendingCount",
+                COUNT(CASE WHEN s.score IS NOT NULL THEN 1 END) AS "scoredCount",
+                AVG(CAST(s.score AS double precision)) AS "avgAssignmentScore"
+            FROM assignment_submission s
+            JOIN assignment a ON a.id = s.assignment_id
+            WHERE a.classroom_id = :classroomId
+              AND a.deleted_at IS NULL
+              AND a.status <> 'CANCELLED'
+              AND s.student_id IN (:studentUids)
+            GROUP BY s.student_id
+            """, nativeQuery = true)
+    List<StudentClassroomAssignmentStatsProjection> getStudentAssignmentStatsByClassroomId(
+            @Param("classroomId") UUID classroomId,
+            @Param("studentUids") Collection<UUID> studentUids,
+            @Param("now") LocalDateTime now);
 }

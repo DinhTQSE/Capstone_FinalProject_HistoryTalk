@@ -47,8 +47,8 @@
 - **Màn hình (Profile 1 — `bv001@baove26.edu.vn` / `123456789`):**
   1. Đứng tại **`/grades`** (**Bảng điểm & tiến độ học tập**).
      - `[Giới thiệu màn hình — 2–3s]` Nói rõ đây là góc nhìn cá nhân của học sinh **Nguyễn Văn An (`BV001`, lớp `10A1`)** để tự theo dõi kết quả học tập, nối tiếp ngay bài tập & quiz vừa làm ở phần trước.
-     - Lia chuột qua khối **`Điểm bài tập`**: chỉ 3 thẻ KPI (`Điểm trung bình: 3,5`, `Đã nộp: 3/3`, `Tổng số bài: 3`) và bảng điểm thang `10` do hệ thống tự chấm ngay khi nộp bài (`Kiểm tra: Demo123` `4`, `Trò chuyện với Võ Nguyên Giáp` `3,33`, `Đọc: Trận Bạch Đằng` `3,17`).
-     - Kéo nhẹ xuống khối **`Tổng quan học tập`**: chỉ **`Điểm TB quiz` (`40.0%`)**, **`Quiz đã làm` (`1`)**, **`Quiz gần đây` (`Demo123`)**, **`Bài tập sắp đến hạn`** và **`Token còn dùng hôm nay` (`5.000`)**.
+     - Lia chuột qua khối **`Điểm bài tập`**: chỉ 3 thẻ KPI (`Điểm trung bình: 3,5`, `Đã nộp: 3/3`, `Nộp đúng hạn: 2/3`) và bảng điểm thang `10` do hệ thống tự chấm ngay khi nộp bài (`Kiểm tra: Demo123` `4`, `Trò chuyện với Võ Nguyên Giáp` `3,33`, `Đọc: Trận Bạch Đằng` `3,17`).
+     - Kéo nhẹ xuống khối **`Tổng quan học tập`**: chỉ **`Điểm TB quiz` (`4 / 10` · `40.0%`)**, **`Quiz đã làm` (`1`)**, **`Token còn dùng hôm nay` (`5.000`)**, **`Quiz gần đây` (`Demo123`)** và **`Bài tập sắp đến hạn`**.
   2. Chuyển sang **`/profile?tab=billing`** (tab **`Hạn mức token`** — *hoặc bấm trực tiếp trong màn chat AI `/chat/[id]`*).
      - `[Giới thiệu màn hình — 2s]` Nói nhanh bối cảnh: khi học sinh ôn tập với AI (chat/vấn đáp như phần của Trí) và gần chạm trần hạn mức `5.000` token/ngày, hệ thống không để học sinh gián đoạn việc học mà cho phép xin cấp bổ sung ngay ở tab Hạn mức token hoặc trong phòng chat.
      - Bấm **`Xin thêm token hôm nay`** → nhập **`500`**, lý do **`Cần thêm token để ôn tập lịch sử`** → bấm gửi.
@@ -77,12 +77,12 @@
 
 - **Màn hình (Profile 3 — `admin.bv26@baove26.edu.vn` / `12345678`):**
   1. Đứng tại **`/school`** (**Tổng quan trường**).
-     - `[Giới thiệu màn hình — 3s]` Điểm nhanh các khối phân tích học tập & sử dụng AI ở giữa màn hình của School Admin:
-       - Hàng KPI: `Tài khoản của trường`, `Đang hoạt động`, `Token dùng trong kỳ`, `Phiên chat đang mở`.
-       - Hai biểu đồ xu hướng và nhóm phân tích học tập phía dưới: **`Nhân vật được trò chuyện nhiều nhất`**, **`Quiz của trường`** *(kết quả làm bài và những câu học sinh hay sai trong kỳ)*, **`Dùng token nhiều nhất`**, **`Token theo vai trò`** và **`Quỹ token & nạp thêm`** (`1.016.747.684 / 1.016.750.000`, hạn mức `5.000 / 5.000`).
+     - `[Giới thiệu màn hình — 3s]` Điểm nhanh quỹ trường ở đầu trang (`1.016.747.684 / 1.016.750.000`, hạn mức `5.000`), sau đó chỉ thẳng vào **`Tình hình nộp bài`** toàn trường và các khối phân tích học tập & sử dụng AI ở giữa màn hình:
+       - Hàng KPI phân tích: `Điểm TB Quiz`, `Lượt làm Quiz`, `Token dùng trong kỳ`, `Tin nhắn AI trong kỳ`.
+       - Hai biểu đồ xu hướng và nhóm phân tích học tập ngay phía dưới: **`Nhân vật được trò chuyện nhiều nhất`**, **`Quiz của trường`** *(kết quả làm bài và những câu học sinh hay sai trong kỳ)*, rồi tới **`Token theo vai trò`** và **`Dùng token nhiều nhất`**.
   2. Chuyển sang **`/school/tokens`** (**Hạn mức token**).
-     - `[Giới thiệu màn hình — 2s]` Nói nhanh màn hình này gồm 3 phần: duyệt yêu cầu xin token, cấu hình hạn mức ngày HS/GV (chống lạm dụng quỹ chung) và mua thêm token qua PayOS.
-     - **Duyệt ticket của `Nguyễn Văn An`:** Bấm **`Duyệt`** → *(tùy chọn 3s: thử gõ `600` cho thấy hệ thống chặn `"Không được vượt quá số token đã xin (500)"`)* → duyệt đúng **`500`** (`APPROVED`).
+     - `[Giới thiệu màn hình — 2s]` Nói nhanh màn hình này đặt **`Yêu cầu chờ duyệt`** ngay đầu trang để School Admin xử lý nhanh, phía dưới là **`Mua thêm token`** qua PayOS và cấu hình hạn mức ngày HS/GV (chống lạm dụng quỹ chung).
+     - **Duyệt ticket của `Nguyễn Văn An` (ngay khối trên cùng):** Bấm **`Duyệt`** → *(tùy chọn 3s: thử gõ `600` cho thấy hệ thống chặn `"Không được vượt quá số token đã xin (500)"`)* → duyệt đúng **`500`** (`APPROVED`).
      - **Kéo tới khối `Mua thêm token`:** Nhập **`100000`** (`15.000đ`) → bấm **`Thanh toán qua PayOS`**.
      - Khi chuyển sang cổng **`pay.payos.vn`** (`15,000 VND`):
        - *Nếu muốn chốt giao dịch thật (10s):* Quét QR thanh toán 15k → tự redirect về `/school/tokens` với trạng thái `Đã thanh toán` và quỹ trường cộng `+100.000` token.
@@ -96,14 +96,14 @@
 
 - **Màn hình (System Admin + Quay lại Profile 1 Học sinh):**
   1. Đăng nhập **`systemadmin@historytalk.com` / `123456789`** → vào **`/staff/admin`** (**Tổng quan hệ thống**).
-     - `[Giới thiệu màn hình — 2–3s]` Bật nhanh chuyển đổi bộ lọc **`Tất cả / B2C · Khách lẻ / B2B · Trường học`** (và bấm thử độ phân giải `Năm`), chỉ rõ 3 điểm đắt giá phục vụ đánh giá:
+     - `[Giới thiệu màn hình — 2–3s]` Bật nhanh chuyển đổi bộ lọc **`Tất cả / B2C · Khách lẻ / B2B · Trường học`** (thử chuyển `Tháng` / `Ngày`), chỉ rõ 3 điểm đắt giá phục vụ đánh giá:
        - **`Quiz Đang Hot` & `Câu hỏi hay sai nhất`** *(phân tích câu hỏi học viên hay sai nhất toàn hệ thống)*.
        - **`Nhân vật Hot nhất`** (tách biệt **Global** vs **Local** của trường).
        - **`Doanh thu hệ thống` & `Quỹ token B2B`**.
   2. Chuyển sang **`/staff/admin/payment/history`** (**Lịch sử thanh toán**).
      - `[Giới thiệu màn hình — 2s]` Chỉ ngay dòng **`Nạp quỹ token trường — THPT Chuyên Bảo Vệ 2026`** (`15.000 ₫`) vừa tạo ở bước trước, chứng minh luồng đối soát tài chính B2B & B2C hoạt động thông suốt.
   3. **Chốt vòng khép kín (20s cuối — Quay lại Profile 1 Học sinh `bv001@baove26.edu.vn` ở `/grades`):**
-     - Bấm **`F5`** tải lại `/grades` → lia chuột vào hai thẻ token phía trên: thẻ **`Token dùng hôm nay`** hiện rõ phụ đề **`Gồm 500 token thầy cô duyệt thêm`**, đồng thời thẻ **`Token còn dùng hôm nay`** tăng lên **`5.500`** (*`Hạn mức 5.500 token/ngày · làm mới lúc 00:00`*).
+     - Bấm **`F5`** tải lại `/grades` → lia chuột vào thẻ **`Token còn dùng hôm nay`**: tăng lên **`5.500`** kèm phụ đề rõ ràng **`Hạn mức 5.500/ngày · gồm +500 thầy cô duyệt thêm`**.
      - Chốt bài: *"Như vậy toàn bộ chu trình khép kín từ Đánh giá kết quả học tập, hỗ trợ tài nguyên AI theo nhu cầu thực tế đến đối soát thanh toán trên nền tảng đã hoàn tất. Em xin cảm ơn quý thầy cô!"*
 
 ---
