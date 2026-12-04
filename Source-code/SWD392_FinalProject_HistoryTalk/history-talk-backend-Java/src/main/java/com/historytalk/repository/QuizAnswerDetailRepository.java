@@ -46,7 +46,7 @@ public interface QuizAnswerDetailRepository extends JpaRepository<QuizAnswerDeta
               AND qad.created_at >= :from
               AND qad.created_at < :to
             GROUP BY qad.question_id, question.content, q.quiz_id, q.title
-            HAVING COUNT(*) > 0
+            HAVING COUNT(*) FILTER (WHERE qad.is_correct = false) > 0
             ORDER BY "wrongRate" DESC, "wrongAnswers" DESC, q.title ASC
             LIMIT :limit
             """, nativeQuery = true)
@@ -81,7 +81,7 @@ public interface QuizAnswerDetailRepository extends JpaRepository<QuizAnswerDeta
               AND ((:isLocal = false AND hc.school_id IS NULL)
                    OR (:isLocal = true AND hc.school_id IS NOT NULL))
             GROUP BY qad.question_id, question.content, q.quiz_id, q.title
-            HAVING COUNT(*) > 0
+            HAVING COUNT(*) FILTER (WHERE qad.is_correct = false) > 0
             ORDER BY "wrongRate" DESC, "wrongAnswers" DESC, q.title ASC
             LIMIT :limit
             """, nativeQuery = true)
@@ -116,7 +116,7 @@ public interface QuizAnswerDetailRepository extends JpaRepository<QuizAnswerDeta
               AND qad.created_at < :to
               AND hc.school_id = :schoolId
             GROUP BY qad.question_id, question.content, q.quiz_id, q.title
-            HAVING COUNT(*) > 0
+            HAVING COUNT(*) FILTER (WHERE qad.is_correct = false) > 0
             ORDER BY "wrongRate" DESC, "wrongAnswers" DESC, q.title ASC
             LIMIT :limit
             """, nativeQuery = true)

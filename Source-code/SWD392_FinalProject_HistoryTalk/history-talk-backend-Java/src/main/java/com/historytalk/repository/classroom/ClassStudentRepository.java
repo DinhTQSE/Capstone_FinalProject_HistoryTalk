@@ -42,6 +42,20 @@ public interface ClassStudentRepository extends JpaRepository<ClassStudent, UUID
             "AND c.deletedAt IS NULL AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE' ORDER BY c.createdAt ASC, c.id ASC")
     List<Classroom> findActiveClassroomsByStudentUid(@Param("studentUid") UUID studentUid);
 
+    @Query("SELECT cs FROM ClassStudent cs JOIN FETCH cs.student s " +
+            "WHERE cs.classroom.id = :classroomId AND cs.classroom.school.id = :schoolId " +
+            "AND cs.classroom.deletedAt IS NULL AND cs.status = 'ACTIVE' " +
+            "ORDER BY s.fullName ASC, s.studentCode ASC")
+    List<ClassStudent> findActiveRosterWithStudents(
+            @Param("classroomId") UUID classroomId,
+            @Param("schoolId") UUID schoolId);
+
+    @Query("SELECT cs FROM ClassStudent cs JOIN FETCH cs.classroom c " +
+            "WHERE cs.student.uid IN :studentUids AND cs.status = 'ACTIVE' " +
+            "AND c.deletedAt IS NULL AND c.status = 'ACTIVE'")
+    List<ClassStudent> findActiveEnrollmentsByStudentUids(
+            @Param("studentUids") java.util.Collection<UUID> studentUids);
+
     @Query(value = "SELECT cs FROM ClassStudent cs JOIN FETCH cs.student WHERE cs.classroom.id = :classroomId " +
             "AND cs.classroom.school.id = :schoolId " +
             "AND cs.classroom.deletedAt IS NULL AND cs.status = 'ACTIVE'",

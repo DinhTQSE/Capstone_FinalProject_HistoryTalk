@@ -4,6 +4,7 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.BatchEnrollResultResponse;
 import com.historytalk.dto.classroom.BatchEnrollStudentRequest;
 import com.historytalk.dto.classroom.ClassroomStudentResponse;
+import com.historytalk.dto.classroom.PromotionCandidatesResponse;
 import com.historytalk.dto.classroom.TransferStudentRequest;
 import com.historytalk.dto.school.StudentImportResultDto;
 import com.historytalk.dto.school.StudentResponse;
@@ -22,6 +23,8 @@ public interface ClassroomStudentService {
     PaginatedResponse<ClassroomStudentResponse> getClassroomStudents(UUID classroomId, String search, Pageable pageable, UserPrincipal principal);
 
     PaginatedResponse<StudentResponse> getAvailableStudents(UUID classroomId, String search, Pageable pageable, UserPrincipal principal);
+
+    PromotionCandidatesResponse getPromotionCandidates(UUID sourceClassroomId, UUID targetClassroomId, UserPrincipal principal);
 
     BatchEnrollResultResponse transferStudents(UUID fromClassroomId, TransferStudentRequest request, UserPrincipal principal);
 

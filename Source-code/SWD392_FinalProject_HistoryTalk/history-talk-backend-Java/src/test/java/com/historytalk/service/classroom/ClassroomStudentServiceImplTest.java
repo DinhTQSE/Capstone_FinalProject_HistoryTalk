@@ -4,10 +4,13 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.BatchEnrollResultResponse;
 import com.historytalk.dto.classroom.BatchEnrollStudentRequest;
 import com.historytalk.dto.classroom.ClassroomStudentResponse;
+import com.historytalk.dto.classroom.PromotionCandidateStatus;
+import com.historytalk.dto.classroom.PromotionCandidatesResponse;
 import com.historytalk.dto.classroom.TransferStudentRequest;
 import com.historytalk.dto.school.StudentResponse;
 import com.historytalk.entity.classroom.ClassStudent;
 import com.historytalk.entity.classroom.Classroom;
+import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -404,5 +407,140 @@ class ClassroomStudentServiceImplTest {
 
         assertEquals(1, result.getTotalElements());
         assertEquals("HS002", result.getContent().get(0).getStudentCode());
+    }
+
+    @Test
+    @DisplayName("Promotion Candidates: Phân loại chính xác học sinh khả dụng, đã ở lớp đích, đã ở lớp khác và đã khóa")
+    void testGetPromotionCandidates_ClassifiesStatuses() {
+        Classroom archivedSource = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .gradeLevel(10)
+                .academicYear(2025)
+                .status("ARCHIVED")
+                .build();
+
+        User studentDeactivated = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("HS003")
+                .fullName("Lê Cúc")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .accountStatus(AccountStatus.DEACTIVATED)
+                .build();
+
+        User studentInOtherClass = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("HS004")
+                .fullName("Phạm Dũng")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .accountStatus(AccountStatus.ACTIVE)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedSource.getId(), school.getId()))
+                .thenReturn(Optional.of(archivedSource));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomA.getId(), school.getId()))
+                .thenReturn(Optional.of(classroomA));
+        when(classStudentRepository.findActiveRosterWithStudents(archivedSource.getId(), school.getId()))
+                .thenReturn(List.of(
+                        ClassStudent.builder().classroom(archivedSource).student(student1).status("ACTIVE").build(),
+                        ClassStudent.builder().classroom(archivedSource).student(student2).status("ACTIVE").build(),
+                        ClassStudent.builder().classroom(archivedSource).student(studentInOtherClass).status("ACTIVE").build(),
+                        ClassStudent.builder().classroom(archivedSource).student(studentDeactivated).status("ACTIVE").build()
+                ));
+        when(classStudentRepository.findActiveEnrollmentsByStudentUids(any()))
+                .thenReturn(List.of(
+                        ClassStudent.builder().classroom(classroomA).student(student2).status("ACTIVE").build(),
+                        ClassStudent.builder().classroom(classroomB).student(studentInOtherClass).status("ACTIVE").build()
+                ));
+
+        PromotionCandidatesResponse res = classroomStudentService.getPromotionCandidates(
+                archivedSource.getId(), classroomA.getId(), adminPrincipal);
+
+        assertEquals(4, res.getTotalStudents());
+        assertEquals(1, res.getEligibleCount());
+        assertEquals(1, res.getAlreadyInTargetCount());
+        assertEquals(1, res.getAlreadyInOtherActiveClassCount());
+        assertEquals(1, res.getDeactivatedCount());
+        assertEquals(PromotionCandidateStatus.ELIGIBLE, res.getCandidates().get(0).getEligibilityStatus());
+        assertEquals(PromotionCandidateStatus.ALREADY_IN_TARGET_CLASS, res.getCandidates().get(1).getEligibilityStatus());
+        assertEquals(PromotionCandidateStatus.ALREADY_IN_ACTIVE_CLASS, res.getCandidates().get(2).getEligibilityStatus());
+        assertEquals("10A2", res.getCandidates().get(2).getCurrentActiveClassroomName());
+        assertEquals(PromotionCandidateStatus.DEACTIVATED, res.getCandidates().get(3).getEligibilityStatus());
+    }
+
+    @Test
+    @DisplayName("Promotion Candidates: Teacher chỉ xem được lớp cũ mình phụ trách, lớp GV khác bị 403")
+    void testGetPromotionCandidates_TeacherIsolation() {
+        Classroom archivedSource = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .status("ARCHIVED")
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedSource.getId(), school.getId()))
+                .thenReturn(Optional.of(archivedSource));
+
+        assertThrows(AccessDeniedException.class, () ->
+                classroomStudentService.getPromotionCandidates(archivedSource.getId(), null, otherTeacherPrincipal));
+
+        when(classStudentRepository.findActiveRosterWithStudents(archivedSource.getId(), school.getId()))
+                .thenReturn(List.of());
+        PromotionCandidatesResponse ownRes = classroomStudentService.getPromotionCandidates(
+                archivedSource.getId(), null, teacherPrincipal);
+        assertEquals(0, ownRes.getTotalStudents());
+    }
+
+    @Test
+    @DisplayName("Promotion Candidates: Từ chối nếu lớp nguồn đang ACTIVE (chưa ARCHIVED)")
+    void testGetPromotionCandidates_NonArchivedRejected() {
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomA.getId(), school.getId()))
+                .thenReturn(Optional.of(classroomA));
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomStudentService.getPromotionCandidates(classroomA.getId(), null, adminPrincipal));
+    }
+
+    @Test
+    @DisplayName("Guardrail: Chặn enroll, remove, transfer trên lớp ARCHIVED")
+    void testArchivedClassroomMutations_Rejected() {
+        Classroom archivedClass = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .status("ARCHIVED")
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedClass.getId(), school.getId()))
+                .thenReturn(Optional.of(archivedClass));
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomStudentService.enrollStudentsBatch(
+                        archivedClass.getId(),
+                        BatchEnrollStudentRequest.builder().studentIds(List.of(student1.getUid())).build(),
+                        adminPrincipal));
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomStudentService.removeStudentFromClass(archivedClass.getId(), student1.getUid(), adminPrincipal));
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomStudentService.transferStudents(
+                        archivedClass.getId(),
+                        TransferStudentRequest.builder().targetClassroomId(classroomB.getId()).studentIds(List.of(student1.getUid())).build(),
+                        adminPrincipal));
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomA.getId(), school.getId()))
+                .thenReturn(Optional.of(classroomA));
+        assertThrows(InvalidRequestException.class, () ->
+                classroomStudentService.transferStudents(
+                        classroomA.getId(),
+                        TransferStudentRequest.builder().targetClassroomId(archivedClass.getId()).studentIds(List.of(student1.getUid())).build(),
+                        adminPrincipal));
     }
 }

@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.ClassroomResponse;
 import com.historytalk.dto.classroom.CreateClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomResponse;
+import com.historytalk.dto.classroom.BatchEnrollResultResponse;
 import com.historytalk.dto.classroom.TeacherSummaryDto;
 import com.historytalk.dto.classroom.UpdateClassroomRequest;
 import com.historytalk.entity.enums.UserRole;
@@ -247,10 +250,11 @@ class ClassroomControllerTest {
                 .hasPrevious(false)
                 .build();
 
-        when(classroomService.getSchoolClassrooms(any(), any(), any(), any(Pageable.class), any(UserPrincipal.class)))
+        when(classroomService.getSchoolClassrooms(any(), any(), any(), any(), any(Pageable.class), any(UserPrincipal.class)))
                 .thenReturn(paginated);
 
         mockMvc.perform(get("/api/v1/school-admin/classrooms")
+                        .param("status", "ACTIVE")
                         .param("page", "0")
                         .param("size", "10"))
                 .andExpect(status().isOk())
@@ -278,15 +282,72 @@ class ClassroomControllerTest {
                 .totalPages(1)
                 .build();
 
-        when(classroomService.getTeacherClassrooms(any(), any(Pageable.class), any(UserPrincipal.class)))
+        when(classroomService.getTeacherClassrooms(any(), any(), any(Pageable.class), any(UserPrincipal.class)))
                 .thenReturn(paginated);
 
-        mockMvc.perform(get("/api/v1/teacher/classrooms"))
+        mockMvc.perform(get("/api/v1/teacher/classrooms").param("status", "ACTIVE"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data").isArray())
                 .andExpect(jsonPath("$.data[0].dailyTokenQuota").value(5000))
                 .andExpect(jsonPath("$.pagination.totalElements").value(1));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/classrooms/{sourceClassId}/promote - Success creates promoted classroom")
+    void promoteClassroom_Success() throws Exception {
+        UUID sourceClassId = UUID.randomUUID();
+        PromoteClassroomRequest request = PromoteClassroomRequest.builder()
+                .className("11A1")
+                .gradeLevel(11)
+                .academicYear(2026)
+                .studentIds(List.of(UUID.randomUUID()))
+                .build();
+
+        PromoteClassroomResponse response = PromoteClassroomResponse.builder()
+                .sourceClassroomId(sourceClassId)
+                .sourceClassName("10A1")
+                .classroom(ClassroomResponse.builder()
+                        .id(classroomId)
+                        .className("11A1")
+                        .classCode("CVA-11A1-2026")
+                        .gradeLevel(11)
+                        .academicYear(2026)
+                        .status("ACTIVE")
+                        .studentCount(1L)
+                        .build())
+                .enrollmentResult(BatchEnrollResultResponse.builder()
+                        .classroomId(classroomId)
+                        .className("11A1")
+                        .totalRequested(1)
+                        .successCount(1)
+                        .alreadyEnrolledCount(0)
+                        .currentStudentCount(1L)
+                        .notes(Collections.emptyList())
+                        .build())
+                .build();
+
+        when(classroomService.promoteClassroom(eq(sourceClassId), any(PromoteClassroomRequest.class), any(UserPrincipal.class)))
+                .thenReturn(response);
+
+        mockMvc.perform(post("/api/v1/classrooms/{sourceClassId}/promote", sourceClassId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.classroom.className").value("11A1"))
+                .andExpect(jsonPath("$.data.enrollmentResult.successCount").value(1));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/classrooms/{sourceClassId}/promote - Validation error returns 400")
+    void promoteClassroom_ValidationError_Returns400() throws Exception {
+        PromoteClassroomRequest invalid = PromoteClassroomRequest.builder().build();
+
+        mockMvc.perform(post("/api/v1/classrooms/{sourceClassId}/promote", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalid)))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

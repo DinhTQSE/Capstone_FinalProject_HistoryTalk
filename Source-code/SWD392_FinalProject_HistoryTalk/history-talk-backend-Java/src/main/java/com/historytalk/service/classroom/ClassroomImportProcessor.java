@@ -67,6 +67,9 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
 
         Classroom classroom = classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(context.getClassroomId(), context.getSchoolId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lớp học với ID: " + context.getClassroomId()));
+        if (!"ACTIVE".equals(classroom.getStatus())) {
+            throw new InvalidRequestException("Chỉ có thể nhập học sinh vào lớp đang hoạt động");
+        }
 
         StudentImportResultDto resultDto = StudentImportResultDto.builder()
                 .errors(new ArrayList<>())

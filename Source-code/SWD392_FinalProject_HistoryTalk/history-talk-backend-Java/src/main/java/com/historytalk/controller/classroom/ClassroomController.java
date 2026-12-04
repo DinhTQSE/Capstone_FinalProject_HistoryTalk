@@ -5,6 +5,8 @@ import com.historytalk.dto.PaginatedApiResponse;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.ClassroomResponse;
 import com.historytalk.dto.classroom.CreateClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomResponse;
 import com.historytalk.dto.classroom.UpdateClassroomRequest;
 import com.historytalk.security.UserPrincipal;
 import com.historytalk.service.classroom.ClassroomService;
@@ -43,6 +45,19 @@ public class ClassroomController {
         ClassroomResponse response = classroomService.createClassroom(request, principal);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(response, "Tạo lớp học thành công"));
+    }
+
+    @PostMapping("/classrooms/{sourceClassId}/promote")
+    @PreAuthorize("hasRole('SCHOOL_ADMIN')")
+    @Operation(summary = "Promote/clone an archived classroom into a new active classroom with selected students")
+    public ResponseEntity<ApiResponse<PromoteClassroomResponse>> promoteClassroom(
+            @PathVariable UUID sourceClassId,
+            @Valid @RequestBody PromoteClassroomRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        PromoteClassroomResponse response = classroomService.promoteClassroom(sourceClassId, request, principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(response, "Tạo lớp mới từ lớp cũ thành công"));
     }
 
     @PutMapping("/classrooms/{id}")
@@ -86,11 +101,12 @@ public class ClassroomController {
             @RequestParam(required = false, defaultValue = "") String search,
             @RequestParam(required = false) Integer gradeLevel,
             @RequestParam(required = false) Integer academicYear,
+            @RequestParam(required = false) String status,
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         PaginatedResponse<ClassroomResponse> response = classroomService.getSchoolClassrooms(
-                search, gradeLevel, academicYear, pageable, principal);
+                search, gradeLevel, academicYear, status, pageable, principal);
         return ResponseEntity.ok(PaginatedApiResponse.of(response, "Lấy danh sách lớp học của trường thành công"));
     }
 
@@ -99,11 +115,12 @@ public class ClassroomController {
     @Operation(summary = "Teacher: View all classrooms managed by the current teacher")
     public ResponseEntity<PaginatedApiResponse<ClassroomResponse>> getTeacherClassrooms(
             @RequestParam(required = false) Integer academicYear,
+            @RequestParam(required = false) String status,
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         PaginatedResponse<ClassroomResponse> response = classroomService.getTeacherClassrooms(
-                academicYear, pageable, principal);
+                academicYear, status, pageable, principal);
         return ResponseEntity.ok(PaginatedApiResponse.of(response, "Lấy danh sách lớp học của giáo viên thành công"));
     }
 

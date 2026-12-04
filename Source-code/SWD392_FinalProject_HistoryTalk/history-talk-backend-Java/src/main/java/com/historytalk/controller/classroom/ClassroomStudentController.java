@@ -6,6 +6,7 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.BatchEnrollResultResponse;
 import com.historytalk.dto.classroom.BatchEnrollStudentRequest;
 import com.historytalk.dto.classroom.ClassroomStudentResponse;
+import com.historytalk.dto.classroom.PromotionCandidatesResponse;
 import com.historytalk.dto.classroom.TransferStudentRequest;
 import com.historytalk.dto.school.StudentImportResultDto;
 import com.historytalk.dto.school.StudentResponse;
@@ -92,6 +93,19 @@ public class ClassroomStudentController {
         PaginatedResponse<StudentResponse> response = classroomStudentService.getAvailableStudents(
                 classId, search, pageable, principal);
         return ResponseEntity.ok(PaginatedApiResponse.of(response, "Danh sách học sinh khả dụng để thêm vào lớp"));
+    }
+
+    @GetMapping("/{sourceClassId}/promotion-candidates")
+    @PreAuthorize("hasAnyRole('SCHOOL_ADMIN', 'TEACHER')")
+    @Operation(summary = "Get students from an archived classroom with eligibility status for promotion or enrollment into a new classroom")
+    public ResponseEntity<ApiResponse<PromotionCandidatesResponse>> getPromotionCandidates(
+            @PathVariable UUID sourceClassId,
+            @RequestParam(required = false) UUID targetClassroomId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        PromotionCandidatesResponse response = classroomStudentService.getPromotionCandidates(
+                sourceClassId, targetClassroomId, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Lấy danh sách học sinh từ lớp cũ thành công"));
     }
 
     @DeleteMapping("/{classId}/students/{studentId}")
