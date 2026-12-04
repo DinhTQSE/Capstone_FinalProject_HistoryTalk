@@ -56,6 +56,10 @@ public class Assignment {
     @Column(name = "min_requirement")
     private Integer minRequirement = 5;
 
+    /** Số câu vấn đáp yêu cầu cho Bước 2 của bài tập AI_CHAT_ROLEPLAY (3–10, mặc định 5). */
+    @Column(name = "exam_question_count")
+    private Integer examQuestionCount;
+
     @Enumerated(EnumType.STRING)
     @Builder.Default
     @Column(name = "status", length = 20, nullable = false)

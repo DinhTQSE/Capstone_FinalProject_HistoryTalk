@@ -45,6 +45,9 @@ public class TeacherAssignmentResponse {
     @Schema(description = "Số lượng tiêu chuẩn yêu cầu để đạt điểm tối đa (thang 10)")
     private Integer minRequirement;
 
+    @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10)")
+    private Integer examQuestionCount;
+
     @Schema(description = "Trạng thái bài tập")
     private AssignmentStatus status;
 

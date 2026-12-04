@@ -3,6 +3,8 @@ package com.historytalk.dto.assignment;
 import com.historytalk.entity.enums.AssignmentType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Future;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -32,7 +34,7 @@ public class CreateAssignmentRequest {
     private String description;
 
     @NotNull(message = "assignmentType không được để trống")
-    @Schema(description = "Loại bài tập: CONTEXT_READING, AI_CHAT_ROLEPLAY, QUIZ_TEST", example = "CONTEXT_READING")
+    @Schema(description = "Loại bài tập: CONTEXT_READING, AI_CHAT_ROLEPLAY, QUIZ_TEST, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING", example = "CONTEXT_READING")
     private AssignmentType assignmentType;
 
     @NotNull(message = "targetId không được để trống")
@@ -45,6 +47,11 @@ public class CreateAssignmentRequest {
     private LocalDateTime deadline;
 
     @Positive(message = "Tiêu chuẩn tối thiểu phải lớn hơn 0")
-    @Schema(description = "Số lượng tiêu chuẩn yêu cầu để đạt tối đa 10 điểm (số tin nhắn chat AI hoặc số giây đọc)", example = "10")
+    @Schema(description = "Tiêu chuẩn tối thiểu (số lượt chat AI Bước 1, số giây đọc bối cảnh/visual novel, hoặc % mục tiêu bản đồ)", example = "5")
     private Integer minRequirement;
+
+    @Min(value = 3, message = "Số câu vấn đáp tối thiểu là 3")
+    @Max(value = 10, message = "Số câu vấn đáp tối đa là 10")
+    @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10, mặc định 5)", example = "5")
+    private Integer examQuestionCount;
 }

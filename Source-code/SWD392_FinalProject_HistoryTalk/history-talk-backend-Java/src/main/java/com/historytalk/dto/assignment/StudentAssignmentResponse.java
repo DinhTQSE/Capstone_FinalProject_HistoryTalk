@@ -31,7 +31,7 @@ public class StudentAssignmentResponse {
     @Schema(description = "Mô tả / Lời dặn dò của giáo viên")
     private String description;
 
-    @Schema(description = "Loại bài tập: CONTEXT_READING, AI_CHAT_ROLEPLAY, QUIZ_TEST")
+    @Schema(description = "Loại bài tập: CONTEXT_READING, AI_CHAT_ROLEPLAY, QUIZ_TEST, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING")
     private AssignmentType assignmentType;
 
     @Schema(description = "ID nội dung mục tiêu")
@@ -43,8 +43,11 @@ public class StudentAssignmentResponse {
     @Schema(description = "Hạn chót nộp bài")
     private LocalDateTime deadline;
 
-    @Schema(description = "Số lượng tiêu chuẩn yêu cầu để đạt tối đa 10 điểm (tin nhắn chat hoặc giây đọc)")
+    @Schema(description = "Số lượng tiêu chuẩn yêu cầu để đạt tối đa 10 điểm (tin nhắn chat Bước 1, giây đọc, hoặc % bản đồ)")
     private Integer minRequirement;
+
+    @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10)")
+    private Integer examQuestionCount;
 
     @Schema(description = "Trạng thái bài làm của học sinh: NOT_STARTED, IN_PROGRESS, SUBMITTED, LATE_SUBMITTED, MISSED, EXEMPTED")
     private SubmissionStatus submissionStatus;
@@ -78,4 +81,40 @@ public class StudentAssignmentResponse {
 
     @Schema(description = "Lý do giáo viên hủy bài")
     private String invalidationReason;
+
+    @Schema(description = "ID phiên chat Bước 1 (AI_CHAT_ROLEPLAY)")
+    private UUID chatSessionId;
+
+    @Schema(description = "ID phiên vấn đáp Bước 2 (AI_CHAT_ROLEPLAY)")
+    private UUID examSessionId;
+
+    @Schema(description = "Điểm vấn đáp Bước 2 trên thang 10 (AI_CHAT_ROLEPLAY)")
+    private BigDecimal examScore;
+
+    @Schema(description = "Số câu trả lời đúng hoàn toàn trong vấn đáp")
+    private Integer examCorrectCount;
+
+    @Schema(description = "Số câu trả lời đúng một phần trong vấn đáp")
+    private Integer examPartialCount;
+
+    @Schema(description = "Số câu trả lời sai trong vấn đáp")
+    private Integer examIncorrectCount;
+
+    @Schema(description = "Tổng số câu hỏi vấn đáp")
+    private Integer examTotalQuestions;
+
+    @Schema(description = "Độ chính xác (%) lược đồ trận đánh (BATTLE_MAP_MEMORY)")
+    private BigDecimal mapAccuracyPercent;
+
+    @Schema(description = "Số node đã đi qua trong Visual Novel (VISUAL_NOVEL_READING)")
+    private Integer vnCompletedNodesCount;
+
+    @Schema(description = "Số câu hỏi checkpoint đúng trong Visual Novel")
+    private Integer vnQuizCorrectCount;
+
+    @Schema(description = "Tổng số câu hỏi checkpoint trên nhánh đã đi trong Visual Novel")
+    private Integer vnQuizTotalCount;
+
+    @Schema(description = "ID node kết thúc Visual Novel học sinh đã đi tới")
+    private String vnEndNodeId;
 }

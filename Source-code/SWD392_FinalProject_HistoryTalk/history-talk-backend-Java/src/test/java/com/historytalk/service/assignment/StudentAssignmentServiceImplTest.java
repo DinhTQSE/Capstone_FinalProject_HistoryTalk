@@ -11,17 +11,22 @@ import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.character.Character;
 import com.historytalk.entity.chat.ChatSession;
+import com.historytalk.entity.chat.Message;
 import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.AntiCheatEventType;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
+import com.historytalk.entity.enums.ChatSessionMode;
+import com.historytalk.entity.enums.ExamVerdict;
 import com.historytalk.entity.enums.SubmissionStatus;
+import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.quiz.Question;
 import com.historytalk.entity.quiz.Quiz;
 import com.historytalk.entity.quiz.QuizSession;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.ChatSessionRepository;
+import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.QuizSessionRepository;
 import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
@@ -56,6 +61,8 @@ class StudentAssignmentServiceImplTest {
     private AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
     @Mock
     private ChatSessionRepository chatSessionRepository;
+    @Mock
+    private HistoricalContextRepository historicalContextRepository;
     @Mock
     private MessageRepository messageRepository;
     @Mock
@@ -113,23 +120,36 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Nộp bài AI Chat Roleplay: Đếm tin nhắn và tính điểm trên thang điểm 10")
+    @DisplayName("Nộp bài AI Chat Roleplay (2 bước): Chat Bước 1 đạt chuẩn + Vấn đáp Bước 2 chấm 30% Chat + 70% Vấn đáp")
     void testSubmitAssignment_AiChatRoleplay_AutoGrading() {
         UUID characterId = UUID.randomUUID();
         UUID chatSessionId = UUID.randomUUID();
+        UUID examSessionId = UUID.randomUUID();
+        LocalDateTime examStart = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2);
 
         Character character = Character.builder().characterId(characterId).name("Trần Hưng Đạo").build();
         ChatSession chatSession = ChatSession.builder()
                 .sessionId(chatSessionId)
                 .character(character)
                 .user(student)
+                .mode(ChatSessionMode.CHAT)
+                .build();
+        ChatSession examSession = ChatSession.builder()
+                .sessionId(examSessionId)
+                .character(character)
+                .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(chatSessionId)
+                .examQuestionCount(5)
+                .createdAt(examStart)
                 .build();
 
         Assignment assignment = Assignment.builder()
                 .id(assignmentId)
                 .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
                 .targetId(characterId)
-                .minRequirement(5) // Cần 5 tin nhắn để đạt 10 điểm
+                .minRequirement(5)
+                .examQuestionCount(5)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();
@@ -141,22 +161,43 @@ class StudentAssignmentServiceImplTest {
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
+        List<Message> examMessages = List.of(
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.PARTIAL).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.PARTIAL).build()
+        ); // 3*1 + 2*0.5 = 4.0 / 5 => 8.00 điểm
+
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(examSessionId, studentUid))
+                .thenReturn(Optional.of(examSession));
         when(chatSessionRepository.findActiveBySessionIdAndUserUid(chatSessionId, studentUid))
                 .thenReturn(Optional.of(chatSession));
-        when(messageRepository.countAiMessagesInSession(chatSessionId)).thenReturn(4L); // 4/5 tin nhắn -> 8.00 điểm
+        when(messageRepository.countAiMessagesInSessionBefore(chatSessionId, examStart)).thenReturn(5L);
+        when(messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(examSessionId, false))
+                .thenReturn(examMessages);
 
         SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
                 .chatSessionId(chatSessionId)
+                .examSessionId(examSessionId)
                 .build();
 
         StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal);
 
         assertNotNull(resp);
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
-        assertEquals(4, resp.getMessageCount());
-        assertEquals(new BigDecimal("8.00"), resp.getScore());
+        assertEquals(5, resp.getMessageCount());
+        assertEquals(chatSessionId, resp.getChatSessionId());
+        assertEquals(examSessionId, resp.getExamSessionId());
+        // 30% * 10.0 (Bước 1 Chat 5/5) + 70% * 8.0 (Bước 2 Vấn đáp 4/5) = 3.0 + 5.6 = 8.60
+        assertEquals(new BigDecimal("8.60"), resp.getScore());
+        assertEquals(new BigDecimal("8.00"), resp.getExamScore());
+        assertEquals(3, resp.getExamCorrectCount());
+        assertEquals(2, resp.getExamPartialCount());
+        assertEquals(0, resp.getExamIncorrectCount());
+        assertEquals(5, resp.getExamTotalQuestions());
         verify(assignmentSubmissionRepository, times(1)).save(submission);
     }
 
@@ -340,16 +381,26 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Nộp bài AI Chat Roleplay không cần truyền Request Body: Tự động lấy phiên chat mới nhất")
+    @DisplayName("Nộp bài AI Chat Roleplay (2 bước) không cần truyền Request Body: Tự động lấy phiên Vấn đáp đã hoàn thành liên kết từ Chat")
     void testSubmitAssignment_AiChatRoleplay_WithoutRequestBody() {
         UUID characterId = UUID.randomUUID();
         UUID chatSessionId = UUID.randomUUID();
+        UUID examSessionId = UUID.randomUUID();
 
         Character character = Character.builder().characterId(characterId).name("Trần Hưng Đạo").build();
         ChatSession chatSession = ChatSession.builder()
                 .sessionId(chatSessionId)
                 .character(character)
                 .user(student)
+                .mode(ChatSessionMode.CHAT)
+                .build();
+        ChatSession examSession = ChatSession.builder()
+                .sessionId(examSessionId)
+                .character(character)
+                .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(chatSessionId)
+                .examQuestionCount(3)
                 .build();
 
         Assignment assignment = Assignment.builder()
@@ -357,6 +408,7 @@ class StudentAssignmentServiceImplTest {
                 .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
                 .targetId(characterId)
                 .minRequirement(5)
+                .examQuestionCount(3)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();
@@ -368,11 +420,21 @@ class StudentAssignmentServiceImplTest {
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
+        List<Message> examMessages = List.of(
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build()
+        );
+
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
-        when(chatSessionRepository.findByUserAndCharacter(studentUid, characterId))
-                .thenReturn(List.of(chatSession));
+        when(chatSessionRepository.findByUserAndCharacterAndMode(studentUid, characterId, ChatSessionMode.EXAM))
+                .thenReturn(List.of(examSession));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(chatSessionId, studentUid))
+                .thenReturn(Optional.of(chatSession));
         when(messageRepository.countAiMessagesInSession(chatSessionId)).thenReturn(5L);
+        when(messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(examSessionId, false))
+                .thenReturn(examMessages);
 
         StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal);
 
@@ -380,6 +442,7 @@ class StudentAssignmentServiceImplTest {
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
         assertEquals(5, resp.getMessageCount());
         assertEquals(new BigDecimal("10.00"), resp.getScore());
+        assertEquals(examSessionId, resp.getExamSessionId());
     }
 
     @Test
@@ -435,10 +498,11 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Chặn nộp lại phiên chat đã được sử dụng cho bài tập khác")
+    @DisplayName("Chặn nộp lại phiên chat Bước 1 đã được sử dụng cho bài tập khác")
     void testSubmitAssignment_AiChat_BlocksReusedChatSession() {
         UUID characterId = UUID.randomUUID();
         UUID chatSessionId = UUID.randomUUID();
+        UUID examSessionId = UUID.randomUUID();
 
         Character character = new Character();
         character.setCharacterId(characterId);
@@ -447,6 +511,15 @@ class StudentAssignmentServiceImplTest {
                 .sessionId(chatSessionId)
                 .character(character)
                 .user(student)
+                .mode(ChatSessionMode.CHAT)
+                .build();
+        ChatSession examSession = ChatSession.builder()
+                .sessionId(examSessionId)
+                .character(character)
+                .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(chatSessionId)
+                .examQuestionCount(5)
                 .build();
 
         Assignment assignment = Assignment.builder()
@@ -454,6 +527,7 @@ class StudentAssignmentServiceImplTest {
                 .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
                 .targetId(characterId)
                 .minRequirement(5)
+                .examQuestionCount(5)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();
@@ -465,13 +539,19 @@ class StudentAssignmentServiceImplTest {
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
-        SubmitAssignmentRequest req = new SubmitAssignmentRequest();
-        req.setChatSessionId(chatSessionId);
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
+                .chatSessionId(chatSessionId)
+                .examSessionId(examSessionId)
+                .build();
 
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(examSessionId, studentUid))
+                .thenReturn(Optional.of(examSession));
         when(chatSessionRepository.findActiveBySessionIdAndUserUid(chatSessionId, studentUid))
                 .thenReturn(Optional.of(chatSession));
+        when(assignmentSubmissionRepository.existsByExamSessionIdAndStatusIn(eq(examSessionId), any()))
+                .thenReturn(false);
         when(assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(eq(chatSessionId), any()))
                 .thenReturn(true);
 
@@ -480,25 +560,39 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Auto-resolve AI Chat bỏ qua phiên đã nộp ở bài khác và chọn phiên mới")
+    @DisplayName("Auto-resolve AI Chat (2 bước) bỏ qua cặp phiên đã nộp ở bài khác và chọn cặp mới")
     void testSubmitAssignment_AiChat_AutoResolveSkipsSubmittedSession() {
         UUID characterId = UUID.randomUUID();
-        UUID usedSessionId = UUID.randomUUID();
-        UUID freshSessionId = UUID.randomUUID();
+        UUID usedChatId = UUID.randomUUID();
+        UUID usedExamId = UUID.randomUUID();
+        UUID freshChatId = UUID.randomUUID();
+        UUID freshExamId = UUID.randomUUID();
 
         Character character = new Character();
         character.setCharacterId(characterId);
 
-        ChatSession usedSession = ChatSession.builder()
-                .sessionId(usedSessionId)
+        ChatSession usedExam = ChatSession.builder()
+                .sessionId(usedExamId)
                 .character(character)
                 .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(usedChatId)
+                .examQuestionCount(3)
                 .build();
 
-        ChatSession freshSession = ChatSession.builder()
-                .sessionId(freshSessionId)
+        ChatSession freshChat = ChatSession.builder()
+                .sessionId(freshChatId)
                 .character(character)
                 .user(student)
+                .mode(ChatSessionMode.CHAT)
+                .build();
+        ChatSession freshExam = ChatSession.builder()
+                .sessionId(freshExamId)
+                .character(character)
+                .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(freshChatId)
+                .examQuestionCount(3)
                 .build();
 
         Assignment assignment = Assignment.builder()
@@ -506,6 +600,7 @@ class StudentAssignmentServiceImplTest {
                 .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
                 .targetId(characterId)
                 .minRequirement(3)
+                .examQuestionCount(3)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();
@@ -517,15 +612,27 @@ class StudentAssignmentServiceImplTest {
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
+        List<Message> freshExamMsgs = List.of(
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build(),
+                Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build()
+        );
+
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
-        when(chatSessionRepository.findByUserAndCharacter(studentUid, characterId))
-                .thenReturn(List.of(usedSession, freshSession));
-        when(assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(eq(usedSessionId), any()))
+        when(chatSessionRepository.findByUserAndCharacterAndMode(studentUid, characterId, ChatSessionMode.EXAM))
+                .thenReturn(List.of(usedExam, freshExam));
+        when(assignmentSubmissionRepository.existsByExamSessionIdAndStatusIn(eq(usedExamId), any()))
                 .thenReturn(true);
-        when(assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(eq(freshSessionId), any()))
+        when(assignmentSubmissionRepository.existsByExamSessionIdAndStatusIn(eq(freshExamId), any()))
                 .thenReturn(false);
-        when(messageRepository.countAiMessagesInSession(freshSessionId)).thenReturn(3L);
+        when(assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(eq(freshChatId), any()))
+                .thenReturn(false);
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(freshChatId, studentUid))
+                .thenReturn(Optional.of(freshChat));
+        when(messageRepository.countAiMessagesInSession(freshChatId)).thenReturn(3L);
+        when(messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(freshExamId, false))
+                .thenReturn(freshExamMsgs);
 
         StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal);
 
@@ -533,7 +640,8 @@ class StudentAssignmentServiceImplTest {
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
         assertEquals(3, resp.getMessageCount());
         assertEquals(new BigDecimal("10.00"), resp.getScore());
-        assertEquals(freshSessionId, submission.getChatSessionId());
+        assertEquals(freshChatId, submission.getChatSessionId());
+        assertEquals(freshExamId, submission.getExamSessionId());
     }
 
     @Test
@@ -596,10 +704,12 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Chặn nộp bài AI Chat khi học sinh chưa đặt câu hỏi nào (chỉ có câu chào mở đầu)")
+    @DisplayName("Chặn nộp bài AI Chat (2 bước) khi Bước 1 chưa đủ minRequirement lượt hỏi–đáp trước khi tạo Bước 2")
     void testSubmitAssignment_AiChat_BlocksWhenZeroRepliesAfterStudentQuestion() {
         UUID characterId = UUID.randomUUID();
         UUID chatSessionId = UUID.randomUUID();
+        UUID examSessionId = UUID.randomUUID();
+        LocalDateTime examStart = LocalDateTime.now(ZoneOffset.UTC);
 
         Character character = new Character();
         character.setCharacterId(characterId);
@@ -608,13 +718,24 @@ class StudentAssignmentServiceImplTest {
                 .sessionId(chatSessionId)
                 .character(character)
                 .user(student)
+                .mode(ChatSessionMode.CHAT)
+                .build();
+        ChatSession examSession = ChatSession.builder()
+                .sessionId(examSessionId)
+                .character(character)
+                .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(chatSessionId)
+                .examQuestionCount(5)
+                .createdAt(examStart)
                 .build();
 
         Assignment assignment = Assignment.builder()
                 .id(assignmentId)
                 .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
                 .targetId(characterId)
-                .minRequirement(1)
+                .minRequirement(3)
+                .examQuestionCount(5)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();
@@ -627,20 +748,20 @@ class StudentAssignmentServiceImplTest {
                 .build();
 
         SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
-                .chatSessionId(chatSessionId)
+                .examSessionId(examSessionId)
                 .build();
 
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(examSessionId, studentUid))
+                .thenReturn(Optional.of(examSession));
         when(chatSessionRepository.findActiveBySessionIdAndUserUid(chatSessionId, studentUid))
                 .thenReturn(Optional.of(chatSession));
-        when(assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(eq(chatSessionId), any()))
-                .thenReturn(false);
-        when(messageRepository.countAiMessagesInSession(chatSessionId)).thenReturn(0L);
+        when(messageRepository.countAiMessagesInSessionBefore(chatSessionId, examStart)).thenReturn(1L);
 
         InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
                 studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal));
-        assertTrue(ex.getMessage().contains("đặt ít nhất 1 câu hỏi"));
+        assertTrue(ex.getMessage().contains("Bước 1 chưa đạt yêu cầu"));
     }
 
     @Test
@@ -755,5 +876,219 @@ class StudentAssignmentServiceImplTest {
                 studentAssignmentService.startAssignment(assignmentId, studentPrincipal));
         assertThrows(InvalidRequestException.class, () ->
                 studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal));
+    }
+
+    @Test
+    @DisplayName("AI Chat (2 bước): Chặn nộp phiên Vấn đáp đứng độc lập không có sourceSessionId (chống đi tắt bỏ Bước 1)")
+    void testSubmitAssignment_AiChat_BlocksStandaloneExamWithoutSourceSession() {
+        UUID characterId = UUID.randomUUID();
+        UUID examSessionId = UUID.randomUUID();
+        Character character = Character.builder().characterId(characterId).name("Ngô Quyền").build();
+        ChatSession standaloneExam = ChatSession.builder()
+                .sessionId(examSessionId)
+                .character(character)
+                .user(student)
+                .mode(ChatSessionMode.EXAM)
+                .sourceSessionId(null)
+                .examQuestionCount(5)
+                .build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
+                .targetId(characterId)
+                .minRequirement(5)
+                .examQuestionCount(5)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.IN_PROGRESS)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(examSessionId, studentUid))
+                .thenReturn(Optional.of(standaloneExam));
+
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder().examSessionId(examSessionId).build();
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal));
+        assertTrue(ex.getMessage().contains("Bước 1"));
+    }
+
+    @Test
+    @DisplayName("AI Chat (2 bước): Chặn nộp khi buổi Vấn đáp Bước 2 chưa trả lời xong hết câu hỏi")
+    void testSubmitAssignment_AiChat_BlocksUnfinishedExam() {
+        UUID characterId = UUID.randomUUID();
+        UUID chatSessionId = UUID.randomUUID();
+        UUID examSessionId = UUID.randomUUID();
+        Character character = Character.builder().characterId(characterId).name("Ngô Quyền").build();
+        ChatSession chatSession = ChatSession.builder()
+                .sessionId(chatSessionId).character(character).user(student).mode(ChatSessionMode.CHAT).build();
+        ChatSession examSession = ChatSession.builder()
+                .sessionId(examSessionId).character(character).user(student).mode(ChatSessionMode.EXAM)
+                .sourceSessionId(chatSessionId).examQuestionCount(5).build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId).assignmentType(AssignmentType.AI_CHAT_ROLEPLAY).targetId(characterId)
+                .minRequirement(3).examQuestionCount(5).deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
+                .status(AssignmentStatus.ACTIVE).build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID()).assignment(assignment).student(student).status(SubmissionStatus.IN_PROGRESS).build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(examSessionId, studentUid))
+                .thenReturn(Optional.of(examSession));
+        when(chatSessionRepository.findActiveBySessionIdAndUserUid(chatSessionId, studentUid))
+                .thenReturn(Optional.of(chatSession));
+        when(messageRepository.countAiMessagesInSession(chatSessionId)).thenReturn(3L);
+        when(messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(examSessionId, false))
+                .thenReturn(List.of(Message.builder().isFromAi(true).examVerdict(ExamVerdict.CORRECT).build()));
+
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder().examSessionId(examSessionId).build();
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal));
+        assertTrue(ex.getMessage().contains("chưa hoàn thành"));
+    }
+
+    @Test
+    @DisplayName("Nộp bài BATTLE_MAP_MEMORY: Server tự chấm lược đồ hình học và quy đổi điểm thang 10")
+    void testSubmitAssignment_BattleMapMemory_ServerGrading() {
+        UUID contextId = UUID.randomUUID();
+        String answerJson = """
+                {
+                  "version": 1,
+                  "mode": "custom",
+                  "imageUrl": "https://example.com/map.png",
+                  "imageSource": "",
+                  "factions": [{"id": "a", "name": "Ta", "color": "#c0392b"}],
+                  "symbols": [{"id": "a1", "type": "infantry", "factionId": "a", "label": "", "x": 50, "y": 50, "size": 7, "rotation": 0}]
+                }
+                """;
+        String attemptJson = """
+                {
+                  "version": 1,
+                  "mode": "custom",
+                  "imageUrl": "https://example.com/map.png",
+                  "imageSource": "",
+                  "factions": [{"id": "a", "name": "Ta", "color": "#c0392b"}],
+                  "symbols": [{"id": "u1", "type": "infantry", "factionId": "a", "label": "", "x": 54, "y": 50, "size": 7, "rotation": 0}]
+                }
+                """;
+
+        HistoricalContext ctx = HistoricalContext.builder().contextId(contextId).name("Bạch Đằng").battleMap(answerJson).build();
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId).assignmentType(AssignmentType.BATTLE_MAP_MEMORY).targetId(contextId)
+                .minRequirement(100).deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1)).status(AssignmentStatus.ACTIVE).build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID()).assignment(assignment).student(student)
+                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1)).status(SubmissionStatus.IN_PROGRESS).build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(ctx));
+
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
+                .battleMapAttempt(attemptJson)
+                .battleMapAspect(1.0)
+                .build();
+
+        StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal);
+
+        assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
+        assertEquals(new BigDecimal("50.00"), resp.getMapAccuracyPercent());
+        assertEquals(new BigDecimal("5.00"), resp.getScore());
+        assertNotNull(resp.getMapResult());
+    }
+
+    @Test
+    @DisplayName("Nộp bài VISUAL_NOVEL_READING có câu hỏi checkpoint: 50% đọc hoàn thành + 50% quiz chấm server-side")
+    void testSubmitAssignment_VisualNovelReading_WithQuizAndHeartbeat() {
+        UUID contextId = UUID.randomUUID();
+        String storyJson = """
+                {
+                  "version": 1,
+                  "title": "Hịch Tướng Sĩ",
+                  "narratorId": "c1",
+                  "status": "published",
+                  "nodes": [
+                    {"id": "s", "type": "start", "data": {"kind": "start"}},
+                    {"id": "n1", "type": "line", "data": {"kind": "line", "text": "Lời mở đầu"}},
+                    {"id": "q1", "type": "quiz", "data": {"kind": "quiz", "correctId": "ans-1"}},
+                    {"id": "q2", "type": "quiz", "data": {"kind": "quiz", "correctId": "ans-2"}},
+                    {"id": "end1", "type": "end", "data": {"kind": "end", "title": "Hết"}}
+                  ],
+                  "edges": [
+                    {"id": "e1", "source": "s", "sourceHandle": "next", "target": "n1"},
+                    {"id": "e2", "source": "n1", "sourceHandle": "next", "target": "q1"},
+                    {"id": "e3", "source": "q1", "sourceHandle": "correct", "target": "q2"},
+                    {"id": "e4", "source": "q2", "sourceHandle": "correct", "target": "end1"}
+                  ]
+                }
+                """;
+        HistoricalContext ctx = HistoricalContext.builder().contextId(contextId).name("Bình Nguyên").storyScript(storyJson).build();
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId).assignmentType(AssignmentType.VISUAL_NOVEL_READING).targetId(contextId)
+                .minRequirement(30).deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1)).status(AssignmentStatus.ACTIVE).build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID()).assignment(assignment).student(student)
+                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(60))
+                .lastReadingHeartbeatAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(5))
+                .readingDurationSeconds(30) // Đủ 30/30s => completionScore = 10.0
+                .status(SubmissionStatus.IN_PROGRESS).build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(ctx));
+
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
+                .visitedNodeIds(List.of("n1", "q1", "q2", "end1"))
+                .storyQuizAnswers(java.util.Map.of("q1", "ans-1", "q2", "wrong")) // 1/2 => quizScore = 5.0
+                .build();
+
+        StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal);
+
+        // 0.5 * 10.0 + 0.5 * 5.0 = 7.50
+        assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
+        assertEquals(new BigDecimal("7.50"), resp.getScore());
+        assertEquals(4, resp.getVnCompletedNodesCount());
+        assertEquals(1, resp.getVnQuizCorrectCount());
+        assertEquals(2, resp.getVnQuizTotalCount());
+        assertEquals("end1", resp.getVnEndNodeId());
+    }
+
+    @Test
+    @DisplayName("VISUAL_NOVEL_READING hỗ trợ gọi reading heartbeat")
+    void testRecordReadingHeartbeat_AllowsVisualNovelReading() {
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.VISUAL_NOVEL_READING)
+                .minRequirement(30)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.IN_PROGRESS)
+                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(15))
+                .readingDurationSeconds(0)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+
+        ReadingHeartbeatResponse resp = studentAssignmentService.recordReadingHeartbeat(
+                assignmentId,
+                ReadingHeartbeatRequest.builder().activeDeltaSeconds(10).build(),
+                studentPrincipal);
+
+        assertEquals(10, resp.getReadingDurationSeconds());
+        assertEquals(30, resp.getMinRequirement());
     }
 }
