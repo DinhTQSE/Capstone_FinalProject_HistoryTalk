@@ -166,7 +166,7 @@ class AiAuthoringServiceImplTest {
                 .thenReturn(new AuthoringResponse(202, "{\"success\":true,\"data\":{\"jobId\":\"" + JOB_ID + "\"}}"));
         when(aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + JOB_ID, null))
                 .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"jobId\":\"" + JOB_ID
-                        + "\",\"status\":\"succeeded\",\"result\":{\"tokenUsage\":{\"totalTokens\":1234}}}}"));
+                        + "\",\"status\":\"succeeded\",\"result\":{\"tokenUsage\":{\"promptTokens\":600,\"completionTokens\":3170,\"totalTokens\":3770}}}}"));
 
         service.locateAnchors(objectMapper.createObjectNode());
         service.getJob(JOB_ID);
@@ -196,7 +196,7 @@ class AiAuthoringServiceImplTest {
         User teacher = teacher();
         when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(teacher));
         when(aiServiceClient.forwardAuthoring(eq("POST"), eq("/v1/ai/battle-map/locate-anchors"), anyString()))
-                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"anchors\":[],\"tokenUsage\":{\"totalTokens\":300}}}"));
+                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"anchors\":[],\"tokenUsage\":{\"promptTokens\":200,\"completionTokens\":500,\"totalTokens\":700}}}"));
 
         service.locateAnchors(objectMapper.createObjectNode());
 
@@ -207,7 +207,7 @@ class AiAuthoringServiceImplTest {
     void contentAdminIsNotCharged() {
         signIn("CONTENT_ADMIN");
         when(aiServiceClient.forwardAuthoring(eq("POST"), eq("/v1/ai/battle-map/locate-anchors"), anyString()))
-                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"tokenUsage\":{\"totalTokens\":300}}}"));
+                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"tokenUsage\":{\"promptTokens\":200,\"completionTokens\":500,\"totalTokens\":700}}}"));
 
         service.locateAnchors(objectMapper.createObjectNode());
 

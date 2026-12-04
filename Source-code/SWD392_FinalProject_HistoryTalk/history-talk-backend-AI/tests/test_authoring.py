@@ -289,7 +289,9 @@ def test_locate_uses_the_vision_model_and_reports_unsure_landmarks(monkeypatch):
         captured.update(json)
         content = '{"anchors": [{"id": "cua-song", "found": true, "point": [615, 482], "confidence": 0.7},' \
                   ' {"id": "bien", "found": false}]}'
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"message": {"content": content}})
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+            "message": {"content": content}, "prompt_eval_count": 1500, "eval_count": 80,
+        })
 
     monkeypatch.setattr(llm_service.ollama_client, "post", fake_post)
 
@@ -303,6 +305,7 @@ def test_locate_uses_the_vision_model_and_reports_unsure_landmarks(monkeypatch):
     ]
     assert captured["model"] == llm_service.settings.LOCATE_MODEL
     assert captured["think"] is False
+    assert result["tokenUsage"] == {"promptTokens": 150, "completionTokens": 80, "totalTokens": 230}
 
 
 # ── API ───────────────────────────────────────────────────────────────────────

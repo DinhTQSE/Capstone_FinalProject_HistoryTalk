@@ -51,6 +51,7 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
 
     private static final Pattern JOB_ID = Pattern.compile("[0-9a-f]{32}");
     private static final int MAX_TRACKED_JOBS = 10_000;
+    private static final int COMPLETION_TOKEN_DIVISOR = 5;
 
     private final AiServiceClient aiServiceClient;
     private final HistoricalContextRepository contextRepository;
@@ -162,8 +163,14 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
         }
     }
 
+    /** Prompt tokens arrive already scaled to a tenth; a draft's output is long, so it is charged a fifth. */
     private static int totalTokens(JsonNode payload) {
-        long total = payload == null ? 0 : payload.path("tokenUsage").path("totalTokens").asLong(0);
+        if (payload == null) {
+            return 0;
+        }
+        JsonNode usage = payload.path("tokenUsage");
+        long total = usage.path("promptTokens").asLong(0)
+                + usage.path("completionTokens").asLong(0) / COMPLETION_TOKEN_DIVISOR;
         return (int) Math.min(Math.max(total, 0), Integer.MAX_VALUE);
     }
 

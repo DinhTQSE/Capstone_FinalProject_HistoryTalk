@@ -301,7 +301,11 @@ async def locate_anchors(image_url: str | None, image_base64: str | None, anchor
         timeout=180.0,
     )
     response.raise_for_status()
-    content = response.json().get("message", {}).get("content", "")
+    data = response.json()
+    content = data.get("message", {}).get("content", "")
+    # The image counts as prompt tokens, which are charged a tenth like everywhere else
+    prompt_tokens = llm_service._scale_prompt_tokens(data.get("prompt_eval_count", 0))
+    completion_tokens = data.get("eval_count", 0)
     try:
         found = {item.get("id"): item for item in _parse_llm_json(content).get("anchors", []) if isinstance(item, dict)}
     except (ValueError, json.JSONDecodeError):
@@ -320,4 +324,11 @@ async def locate_anchors(image_url: str | None, image_base64: str | None, anchor
         except (TypeError, ValueError):
             confidence = 0.5
         results.append({"id": anchor["id"], "found": True, "x": position[0], "y": position[1], "confidence": confidence})
-    return {"anchors": results}
+    return {
+        "anchors": results,
+        "tokenUsage": {
+            "promptTokens": prompt_tokens,
+            "completionTokens": completion_tokens,
+            "totalTokens": prompt_tokens + completion_tokens,
+        },
+    }
