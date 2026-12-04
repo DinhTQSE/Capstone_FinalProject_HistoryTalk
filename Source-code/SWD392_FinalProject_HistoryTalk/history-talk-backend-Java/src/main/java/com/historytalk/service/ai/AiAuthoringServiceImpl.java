@@ -8,6 +8,7 @@ import com.historytalk.entity.character.Character;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
@@ -28,6 +29,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -38,6 +40,7 @@ import java.util.regex.Pattern;
 public class AiAuthoringServiceImpl implements AiAuthoringService {
 
     private static final Pattern JOB_ID = Pattern.compile("[0-9a-f]{32}");
+    private static final int MAX_TRACKED_JOBS = 10_000;
 
     private final AiServiceClient aiServiceClient;
     private final HistoricalContextRepository contextRepository;
@@ -45,30 +48,68 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final ConcurrentHashMap<String, String> jobOwners = new ConcurrentHashMap<>();
 
     @Override
     public AuthoringResponse generateStory(ObjectNode body) {
-        return forward("POST", "/v1/ai/story/generate", withContextAndCharacters(body));
+        return trackJobOwner(forward("POST", "/v1/ai/story/generate", withContextAndCharacters(body)));
     }
 
     @Override
     public AuthoringResponse planBattleMap(ObjectNode body) {
-        return forward("POST", "/v1/ai/battle-map/plan", withContextAndCharacters(body));
+        return trackJobOwner(forward("POST", "/v1/ai/battle-map/plan", withContextAndCharacters(body)));
     }
 
     @Override
     public AuthoringResponse locateAnchors(ObjectNode body) {
-        return forward("POST", "/v1/ai/battle-map/locate-anchors", body);
+        return trackJobOwner(forward("POST", "/v1/ai/battle-map/locate-anchors", body));
     }
 
     @Override
     public AuthoringResponse getJob(String jobId) {
-        return aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + checkedJobId(jobId), null);
+        String validId = checkedJobId(jobId);
+        assertCanAccessJob(validId);
+        return aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + validId, null);
     }
 
     @Override
     public AuthoringResponse cancelJob(String jobId) {
-        return aiServiceClient.forwardAuthoring("DELETE", "/v1/ai/jobs/" + checkedJobId(jobId), null);
+        String validId = checkedJobId(jobId);
+        assertCanAccessJob(validId);
+        AuthoringResponse response = aiServiceClient.forwardAuthoring("DELETE", "/v1/ai/jobs/" + validId, null);
+        jobOwners.remove(validId);
+        return response;
+    }
+
+    private AuthoringResponse trackJobOwner(AuthoringResponse response) {
+        String callerId = SecurityUtils.getUserId();
+        if (response == null || callerId == null || response.body() == null || response.body().isBlank()) {
+            return response;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(response.body());
+            String jobId = node.path("jobId").asText(node.path("job_id").asText(""));
+            if (JOB_ID.matcher(jobId).matches()) {
+                if (jobOwners.size() >= MAX_TRACKED_JOBS) {
+                    jobOwners.clear();
+                }
+                jobOwners.put(jobId, callerId);
+            }
+        } catch (Exception ignored) {
+            // Non-JSON or synchronous response — nothing to track
+        }
+        return response;
+    }
+
+    private void assertCanAccessJob(String jobId) {
+        if ("CONTENT_ADMIN".equalsIgnoreCase(SecurityUtils.getRoleName())) {
+            return;
+        }
+        String callerId = SecurityUtils.getUserId();
+        String ownerId = jobOwners.get(jobId);
+        if (callerId == null || ownerId == null || !ownerId.equals(callerId)) {
+            throw new ForbiddenException("Bạn không có quyền truy cập hoặc hủy tiến trình AI này.");
+        }
     }
 
     private AuthoringResponse forward(String method, String path, ObjectNode body) {
@@ -93,10 +134,16 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
             HistoricalContext context = contextRepository.findById(contextId)
                     .filter(c -> c.getDeletedAt() == null)
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh."));
-            checkSchoolAccess(context.getSchool());
+            boolean isContentAdmin = "CONTENT_ADMIN".equalsIgnoreCase(SecurityUtils.getRoleName());
+            UUID callerSchoolId = isContentAdmin ? null : resolveCallerSchoolId();
+            checkContextAccess(context, callerSchoolId, isContentAdmin);
 
             List<Character> characters = selectCharacters(
-                    contextId, requestedCharacterIds(body), optionalId(body.path("narratorId").asText(null), "narratorId"));
+                    contextId,
+                    requestedCharacterIds(body),
+                    optionalId(body.path("narratorId").asText(null), "narratorId"),
+                    callerSchoolId,
+                    isContentAdmin);
             ArrayNode characterIds = body.putArray("characterIds");
             ArrayNode characterData = body.putArray("characterData");
             for (Character character : characters) {
@@ -123,13 +170,16 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
 
     /**
      * By default everyone linked to the context may appear, otherwise only the requested characters.
-     * The narrator always may.
+     * The narrator always may. Every character must pass tenant & publication checks for teachers.
      */
-    private List<Character> selectCharacters(UUID contextId, Set<UUID> requested, UUID narratorId) {
+    private List<Character> selectCharacters(
+            UUID contextId, Set<UUID> requested, UUID narratorId, UUID callerSchoolId, boolean isContentAdmin) {
         Set<UUID> wanted = new LinkedHashSet<>(requested);
         List<Character> characters = new ArrayList<>();
         if (requested.isEmpty()) {
-            characters.addAll(characterRepository.findByContextIdOrderByNameAsc(contextId, true, false));
+            characterRepository.findByContextIdOrderByNameAsc(contextId, true, false).stream()
+                    .filter(c -> canTeacherUseCharacter(c, callerSchoolId, isContentAdmin))
+                    .forEach(characters::add);
         }
         if (narratorId != null && characters.stream().noneMatch(c -> narratorId.equals(c.getCharacterId()))) {
             wanted.add(narratorId);
@@ -137,6 +187,7 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
         if (!wanted.isEmpty()) {
             List<Character> found = characterRepository.findAllById(wanted).stream()
                     .filter(c -> c.getDeletedAt() == null)
+                    .filter(c -> canTeacherUseCharacter(c, callerSchoolId, isContentAdmin))
                     .toList();
             if (found.size() < wanted.size()) {
                 throw new ResourceNotFoundException("Không tìm thấy nhân vật đã chọn.");
@@ -146,16 +197,45 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
         return characters;
     }
 
-    /** A teacher drafts only for the local content of their own school; content admins draft for any. */
-    private void checkSchoolAccess(School school) {
-        if (school == null || "CONTENT_ADMIN".equalsIgnoreCase(SecurityUtils.getRoleName())) {
+    private UUID resolveCallerSchoolId() {
+        String uid = SecurityUtils.getUserId();
+        if (uid == null) {
+            return null;
+        }
+        User user = userRepository.findById(UUID.fromString(uid))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
+        return user.getSchool() != null ? user.getSchool().getId() : null;
+    }
+
+    /**
+     * A teacher drafts only for local contexts of their own school (or published global contexts);
+     * content admins draft for any non-deleted context.
+     */
+    private void checkContextAccess(HistoricalContext context, UUID callerSchoolId, boolean isContentAdmin) {
+        if (isContentAdmin) {
             return;
         }
-        User user = userRepository.findById(UUID.fromString(SecurityUtils.getUserId()))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
-        if (user.getSchool() == null || !Objects.equals(user.getSchool().getId(), school.getId())) {
+        School school = context.getSchool();
+        if (school == null) {
+            if (!Boolean.TRUE.equals(context.getIsPublished())) {
+                throw new ResourceNotFoundException("Không tìm thấy bối cảnh.");
+            }
+            return;
+        }
+        if (callerSchoolId == null || !Objects.equals(callerSchoolId, school.getId())) {
             throw new ResourceNotFoundException("Không tìm thấy bối cảnh.");
         }
+    }
+
+    private boolean canTeacherUseCharacter(Character character, UUID callerSchoolId, boolean isContentAdmin) {
+        if (isContentAdmin) {
+            return true;
+        }
+        School school = character.getSchool();
+        if (school == null) {
+            return Boolean.TRUE.equals(character.getIsPublished());
+        }
+        return callerSchoolId != null && Objects.equals(callerSchoolId, school.getId());
     }
 
     private Map<String, Object> contextData(HistoricalContext context) {

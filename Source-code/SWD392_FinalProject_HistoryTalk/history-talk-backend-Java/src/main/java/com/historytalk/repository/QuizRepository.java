@@ -129,7 +129,7 @@ public interface QuizRepository extends JpaRepository<Quiz, UUID> {
             @Param("schoolId") UUID schoolId,
             @Param("quizId") UUID quizId);
 
-    @Query("SELECT q FROM Quiz q LEFT JOIN FETCH q.historicalContext LEFT JOIN FETCH q.createdBy WHERE q.deletedAt IS NOT NULL ORDER BY q.createdAt DESC")
+    @Query("SELECT q FROM Quiz q LEFT JOIN FETCH q.historicalContext hc LEFT JOIN FETCH q.createdBy WHERE hc.school IS NULL AND q.deletedAt IS NOT NULL ORDER BY q.createdAt DESC")
     List<Quiz> findAllDeleted();
 
     /** Quizzes of a context soft-deleted at exactly {@code deletedAt} (restore path, so no deletedAt IS NULL). */

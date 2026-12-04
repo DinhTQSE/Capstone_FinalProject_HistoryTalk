@@ -175,7 +175,10 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
 
         // Persist & Enroll
         int currentYear = Year.now(ZoneOffset.UTC).getValue() % 100;
-        long existingStudentCount = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
+        long nextSequence = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
+        Set<String> batchUsedCodes = new HashSet<>();
+        Set<String> batchUsedUserNames = new HashSet<>();
+        Set<String> batchUsedEmails = new HashSet<>();
 
         for (RowPlan plan : plans) {
             if (plan.isExisting) {
@@ -205,16 +208,14 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
                         .initialPassword(plan.alreadyEnrolled ? "(Đã có trong lớp từ trước)" : "(Tài khoản hiện có)")
                         .build());
             } else {
-                existingStudentCount++;
                 StudentImportRowDto row = plan.row;
-                String studentCode = (row.getStudentCode() != null && !row.getStudentCode().trim().isEmpty())
-                        ? row.getStudentCode().trim()
-                        : String.format("%s_HS%02d%05d", school.getSchoolCode(), currentYear, existingStudentCount);
-
-                String userName = String.format("%s_hs_%s", school.getSchoolCode().toLowerCase(), studentCode.toLowerCase().replaceAll("[^a-z0-9]", "_"));
-                String email = (row.getEmail() != null && !row.getEmail().trim().isEmpty())
-                        ? row.getEmail().trim().toLowerCase()
-                        : String.format("%s@%s", userName, shadowEmailDomain);
+                GeneratedIdentity identity = generateUniqueStudentIdentity(
+                        school, currentYear, row.getStudentCode(), row.getEmail(),
+                        nextSequence, batchUsedCodes, batchUsedUserNames, batchUsedEmails);
+                nextSequence = identity.nextSequence();
+                String studentCode = identity.studentCode();
+                String userName = identity.userName();
+                String email = identity.email();
 
                 String rawPassword = (row.getPassword() != null && row.getPassword().trim().length() >= 6)
                         ? row.getPassword().trim()

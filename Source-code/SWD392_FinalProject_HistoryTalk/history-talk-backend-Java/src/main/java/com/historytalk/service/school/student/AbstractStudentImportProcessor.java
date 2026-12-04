@@ -235,20 +235,19 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
                 : 1000;
         int schoolPool = school.getUnallocatedTokenQuota() != null ? Math.max(0, school.getUnallocatedTokenQuota()) : 0;
         int currentYear = Year.now(ZoneOffset.UTC).getValue() % 100;
-        long existingStudentCount = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
+        long nextSequence = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
+        Set<String> batchUsedCodes = new HashSet<>();
+        Set<String> batchUsedUserNames = new HashSet<>();
+        Set<String> batchUsedEmails = new HashSet<>();
 
         for (StudentImportRowDto row : validRows) {
-            existingStudentCount++;
-
-            String studentCode = (row.getStudentCode() != null && !row.getStudentCode().trim().isEmpty())
-                    ? row.getStudentCode().trim()
-                    : String.format("%s_HS%02d%05d", school.getSchoolCode(), currentYear, existingStudentCount);
-
-            String userName = String.format("%s_hs_%s", school.getSchoolCode().toLowerCase(), studentCode.toLowerCase().replaceAll("[^a-z0-9]", "_"));
-
-            String email = (row.getEmail() != null && !row.getEmail().trim().isEmpty())
-                    ? row.getEmail().trim().toLowerCase()
-                    : String.format("%s@%s", userName, shadowEmailDomain);
+            GeneratedIdentity identity = generateUniqueStudentIdentity(
+                    school, currentYear, row.getStudentCode(), row.getEmail(),
+                    nextSequence, batchUsedCodes, batchUsedUserNames, batchUsedEmails);
+            nextSequence = identity.nextSequence();
+            String studentCode = identity.studentCode();
+            String userName = identity.userName();
+            String email = identity.email();
 
             String rawPassword = (row.getPassword() != null && row.getPassword().trim().length() >= 6)
                     ? row.getPassword().trim()
@@ -297,6 +296,67 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
                     .initialPassword(rawPassword)
                     .build());
         }
+    }
+
+    protected record GeneratedIdentity(String studentCode, String userName, String email, long nextSequence) {
+    }
+
+    /**
+     * Generates a collision-free (studentCode, userName, shadowEmail) tuple even when previously
+     * imported students were soft-deleted (their user_name/email remain reserved by DB unique keys).
+     */
+    protected GeneratedIdentity generateUniqueStudentIdentity(
+            School school,
+            int currentYear,
+            String requestedCode,
+            String requestedEmail,
+            long sequenceCursor,
+            Set<String> batchUsedCodes,
+            Set<String> batchUsedUserNames,
+            Set<String> batchUsedEmails) {
+
+        boolean hasExplicitCode = requestedCode != null && !requestedCode.trim().isEmpty();
+        boolean hasExplicitEmail = requestedEmail != null && !requestedEmail.trim().isEmpty();
+        String explicitEmail = hasExplicitEmail ? requestedEmail.trim().toLowerCase() : null;
+        String schoolPrefix = school.getSchoolCode().toLowerCase();
+
+        long seq = sequenceCursor;
+        String studentCode;
+        String userName;
+        String email;
+
+        if (hasExplicitCode) {
+            studentCode = requestedCode.trim();
+            String baseUserName = String.format("%s_hs_%s",
+                    schoolPrefix, studentCode.toLowerCase().replaceAll("[^a-z0-9]", "_"));
+            userName = baseUserName;
+            email = hasExplicitEmail ? explicitEmail : String.format("%s@%s", userName, shadowEmailDomain);
+            int suffix = 1;
+            while (batchUsedUserNames.contains(userName)
+                    || userRepository.existsByUserNameIgnoreCase(userName)
+                    || (!hasExplicitEmail && (batchUsedEmails.contains(email) || userRepository.existsByEmailIgnoreCase(email)))) {
+                userName = baseUserName + "_" + suffix++;
+                email = hasExplicitEmail ? explicitEmail : String.format("%s@%s", userName, shadowEmailDomain);
+            }
+        } else {
+            do {
+                seq++;
+                studentCode = String.format("%s_HS%02d%05d", school.getSchoolCode(), currentYear, seq);
+                userName = String.format("%s_hs_%s",
+                        schoolPrefix, studentCode.toLowerCase().replaceAll("[^a-z0-9]", "_"));
+                email = hasExplicitEmail ? explicitEmail : String.format("%s@%s", userName, shadowEmailDomain);
+            } while (batchUsedCodes.contains(studentCode.toLowerCase())
+                    || batchUsedUserNames.contains(userName)
+                    || (!hasExplicitEmail && batchUsedEmails.contains(email))
+                    || userRepository.existsBySchoolIdAndStudentCodeIgnoreCase(school.getId(), studentCode)
+                    || userRepository.existsByUserNameIgnoreCase(userName)
+                    || (!hasExplicitEmail && userRepository.existsByEmailIgnoreCase(email)));
+        }
+
+        batchUsedCodes.add(studentCode.toLowerCase());
+        batchUsedUserNames.add(userName);
+        batchUsedEmails.add(email);
+        return new GeneratedIdentity(studentCode, userName, email, seq);
     }
 
     protected void addError(StudentImportResultDto resultDto, int rowNumber, String studentCode, String field, String message) {

@@ -3,9 +3,11 @@ package com.historytalk.service.user;
 import com.historytalk.dto.document.SignedViewUrlResponse;
 import com.historytalk.entity.enums.MediaType;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.utils.SecurityUtils;
 import com.historytalk.service.document.SupabaseDocumentStorageService;
 import com.historytalk.service.media.DirectBinaryUploadStrategy;
 import lombok.RequiredArgsConstructor;
@@ -111,6 +113,8 @@ public class UserAvatarServiceImpl implements UserAvatarService {
         User user = userRepository.findById(targetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + userId));
 
+        validateAvatarViewAccess(user, currentUserId);
+
         if (user.getAvatarUrl() == null || user.getAvatarUrl().isEmpty()) {
             throw new ResourceNotFoundException("Người dùng chưa có avatar");
         }
@@ -123,6 +127,25 @@ public class UserAvatarServiceImpl implements UserAvatarService {
                 .thumbnailUrl(null)
                 .expiresIn(VIEW_URL_EXPIRES_IN_SECONDS)
                 .build();
+    }
+
+    private void validateAvatarViewAccess(User targetUser, String currentUserId) {
+        if (currentUserId != null && targetUser.getUid().toString().equals(currentUserId)) {
+            return;
+        }
+        if (isAdmin(SecurityUtils.getRoleName())) {
+            return;
+        }
+        if (currentUserId != null) {
+            User caller = userRepository.findById(UUID.fromString(currentUserId)).orElse(null);
+            if (caller != null
+                    && caller.getSchool() != null
+                    && targetUser.getSchool() != null
+                    && caller.getSchool().getId().equals(targetUser.getSchool().getId())) {
+                return;
+            }
+        }
+        throw new ForbiddenException("Bạn không có quyền xem ảnh đại diện của người dùng này");
     }
 
     @Override
