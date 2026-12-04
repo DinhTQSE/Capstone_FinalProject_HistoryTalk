@@ -418,10 +418,12 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
         List<User> students = userRepository.findBySchoolIdAndRoleAndDeletedAtIsNull(
                 school.getId(), UserRole.SCHOOL_STUDENT);
         if (!students.isEmpty()) {
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
             for (User s : students) {
                 s.setToken(0);
                 s.setDailyTokensUsed(0);
                 s.setDailyBonusTokens(0);
+                s.setLastTokenResetAt(now);
             }
             userRepository.saveAll(students);
         }

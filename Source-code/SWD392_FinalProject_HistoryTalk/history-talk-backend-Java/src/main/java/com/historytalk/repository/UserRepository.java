@@ -23,6 +23,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("SELECT u FROM User u WHERE u.uid = :uid")
     Optional<User> findByIdForUpdate(@Param("uid") UUID uid);
 
+    @Query("SELECT u.school.id FROM User u WHERE u.uid = :uid")
+    Optional<UUID> findSchoolIdByUid(@Param("uid") UUID uid);
+
     @Query("SELECT u FROM User u LEFT JOIN FETCH u.school WHERE u.uid = :uid")
     Optional<User> findByIdWithSchool(@Param("uid") UUID uid);
 

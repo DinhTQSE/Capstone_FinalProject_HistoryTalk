@@ -63,8 +63,11 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public UserProfileResponse getMyProfile(String userId) {
-        User user = loadActiveUser(userId);
-        UUID uid = user.getUid();
+        UUID uid = UUID.fromString(userId);
+        User user = userRepository.findByIdForUpdate(uid).orElseGet(() -> loadActiveUser(userId));
+        if (user.getDeletedAt() != null) {
+            throw new InvalidRequestException("Tài khoản người dùng đã bị vô hiệu hóa");
+        }
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
         // Current tier = highest-level running row; legacy queued rows do not count yet

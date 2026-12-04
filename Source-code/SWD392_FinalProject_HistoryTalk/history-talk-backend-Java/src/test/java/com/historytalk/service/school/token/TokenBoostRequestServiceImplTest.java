@@ -413,4 +413,45 @@ class TokenBoostRequestServiceImplTest {
         assertEquals(300, resp.getRequestedTokens());
         assertTrue(resp.getTeacherReviewNote().startsWith("Giáo viên đã hết hạn mức ngày"));
     }
+
+    @Test
+    @DisplayName("Teacher approve clamps pre-existing daily overshoot so student gets the full approved bonus")
+    void reviewBoostRequest_TeacherApprove_ClampsPreExistingOvershootAndGrantsFullBonus() {
+        student.setDailyTokensUsed(1_400);
+        student.setDailyBonusTokens(0);
+        student.setToken(0);
+
+        UUID reqId = UUID.randomUUID();
+        TokenBoostRequest pendingReq = TokenBoostRequest.builder()
+                .id(reqId)
+                .school(school)
+                .classroom(classroom)
+                .student(student)
+                .requester(student)
+                .requesterRole(UserRole.SCHOOL_STUDENT)
+                .requestedTokens(500)
+                .reason("Em cần hỏi thêm về chiến thắng Bạch Đằng")
+                .status(TokenBoostRequestStatus.PENDING)
+                .requestDate(LocalDate.now(ZoneOffset.UTC))
+                .build();
+
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+        when(tokenBoostRequestRepository.findByIdForUpdate(reqId)).thenReturn(Optional.of(pendingReq));
+        when(tokenBoostRequestRepository.save(any(TokenBoostRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ReviewTokenBoostRequestDto reviewDto = ReviewTokenBoostRequestDto.builder()
+                .action("APPROVE")
+                .approvedTokens(500)
+                .reviewNote("Cô duyệt cấp thêm 500 token")
+                .build();
+
+        TokenBoostRequestResponse response = tokenBoostRequestService.reviewBoostRequest(teacherPrincipal, reqId, reviewDto);
+
+        assertEquals(TokenBoostRequestStatus.APPROVED, response.getStatus());
+        assertEquals(1_000, student.getDailyTokensUsed());
+        assertEquals(500, student.getDailyBonusTokens());
+        assertEquals(500, student.getToken());
+        assertEquals(500, teacher.getDailyTokensUsed());
+        assertEquals(9_500, teacher.getToken());
+    }
 }

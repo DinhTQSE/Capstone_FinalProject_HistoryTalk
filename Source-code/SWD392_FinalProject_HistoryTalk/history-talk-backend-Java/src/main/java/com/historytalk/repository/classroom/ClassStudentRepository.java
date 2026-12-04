@@ -35,11 +35,11 @@ public interface ClassStudentRepository extends JpaRepository<ClassStudent, UUID
     List<Object[]> countByClassroomIdsAndStatus(@Param("classroomIds") java.util.Collection<UUID> classroomIds, @Param("status") String status);
 
     @Query("SELECT c FROM ClassStudent cs JOIN cs.classroom c LEFT JOIN FETCH c.teacher LEFT JOIN FETCH c.school WHERE cs.student.uid = :studentUid " +
-            "AND c.deletedAt IS NULL AND cs.status = 'ACTIVE'")
+            "AND c.deletedAt IS NULL AND cs.status = 'ACTIVE' ORDER BY c.createdAt ASC, c.id ASC")
     List<Classroom> findClassroomsByStudentUid(@Param("studentUid") UUID studentUid);
 
     @Query("SELECT c FROM ClassStudent cs JOIN cs.classroom c LEFT JOIN FETCH c.teacher LEFT JOIN FETCH c.school WHERE cs.student.uid = :studentUid " +
-            "AND c.deletedAt IS NULL AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'")
+            "AND c.deletedAt IS NULL AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE' ORDER BY c.createdAt ASC, c.id ASC")
     List<Classroom> findActiveClassroomsByStudentUid(@Param("studentUid") UUID studentUid);
 
     @Query(value = "SELECT cs FROM ClassStudent cs JOIN FETCH cs.student WHERE cs.classroom.id = :classroomId " +
