@@ -598,3 +598,123 @@ def test_short_lines_ending_like_sentences_are_not_headings():
     assert service._is_heading("## Sự nghiệp quân sự")
     assert not service._is_heading("Năm 954 ông mất.")
     assert not service._is_heading("![Ngô Quyền](/historical-images/published/ngo-quyen.png)")
+
+
+def _run_stream_with_chunks(monkeypatch, rag_context: str, llm_chunks: list[str]) -> list[str]:
+    async def fake_retrieve(query, entity_ids):
+        return rag_context, [rag_context] if rag_context else []
+
+    async def fake_stream(messages, temperature):
+        for piece in llm_chunks:
+            yield piece
+        yield {"prompt_tokens": 10, "completion_tokens": 20}
+
+    monkeypatch.setattr(service, "retrieve_history_context", fake_retrieve)
+    monkeypatch.setattr(service, "_call_llm_stream", fake_stream)
+
+    async def collect():
+        return [
+            chunk
+            async for chunk in service.generate_reply_stream(
+                _character(), None, "Cho ta xem ảnh", [], skip_suggestions=True
+            )
+            if isinstance(chunk, str)
+        ]
+
+    return asyncio.run(collect())
+
+
+def test_stream_sanitizes_parentheses_in_image_alt_and_emits_atomically(monkeypatch):
+    rag = "Tư liệu: ![Hình 5. Tượng đài Ngô Quyền (Hải Phòng)](/historical-images/published/ngo-quyen.png)"
+    emitted = _run_stream_with_chunks(
+        monkeypatch,
+        rag,
+        [
+            "Mời ngươi xem:\n",
+            "![Hình 5. Tượng đài Ngô Quyền (Hải Phòng)",
+            "](",
+            "{{IMG_1",
+            "}})",
+            " Rất uy nghiêm.",
+        ],
+    )
+
+    expected_tag = "![Hình 5. Tượng đài Ngô Quyền - Hải Phòng](/historical-images/published/ngo-quyen.png)"
+    image_chunks = [c for c in emitted if "/historical-images/" in c]
+    assert len(image_chunks) == 1
+    assert expected_tag in image_chunks[0]
+    # Simulate FE atomic pop: indexOf(")") from "![" must cover the entire image tag.
+    img_start = image_chunks[0].index("![")
+    first_close = image_chunks[0].index(")", img_start)
+    assert image_chunks[0][img_start : first_close + 1] == expected_tag
+    assert "".join(emitted) == f"Mời ngươi xem:\n{expected_tag} Rất uy nghiêm."
+
+
+def test_stream_holds_trailing_bang_split_before_bracket(monkeypatch):
+    rag = "Tư liệu: ![Bãi cọc](/historical-images/published/bach-dang.png)"
+    emitted = _run_stream_with_chunks(
+        monkeypatch,
+        rag,
+        [
+            "Đây là lược đồ:\n!",
+            "[Bãi cọc sông Bạch Đằng]",
+            "({{IMG_1}})",
+        ],
+    )
+
+    expected_tag = "![Bãi cọc sông Bạch Đằng](/historical-images/published/bach-dang.png)"
+    assert any(expected_tag in c for c in emitted)
+    assert not any(c.endswith("!") for c in emitted)
+    assert "".join(emitted) == f"Đây là lược đồ:\n{expected_tag}"
+
+
+def test_stream_preserves_normal_exclamation_marks(monkeypatch):
+    emitted = _run_stream_with_chunks(
+        monkeypatch,
+        "",
+        ["Hào khí Bạch Đằng!", " Ta vẫn nhớ rõ!"],
+    )
+
+    assert "".join(emitted) == "Hào khí Bạch Đằng! Ta vẫn nhớ rõ!"
+
+
+def test_stream_holds_split_braces_and_wraps_bare_img_tag(monkeypatch):
+    rag = "Bản đồ: https://abc.supabase.co/storage/v1/object/public/docs/published/historical-images/map.png"
+    emitted = _run_stream_with_chunks(
+        monkeypatch,
+        rag,
+        ["Xem tại đây: {", "{IMG_1", "}", "} nhé."],
+    )
+
+    expected_tag = "![Ảnh tư liệu](/historical-images/published/map.png)"
+    image_chunks = [c for c in emitted if "/historical-images/" in c]
+    assert len(image_chunks) == 1
+    assert expected_tag in image_chunks[0]
+    assert "".join(emitted) == f"Xem tại đây: {expected_tag} nhé."
+
+
+def test_stream_upgrades_missing_bang_image_link_atomically(monkeypatch):
+    rag = "Tư liệu: ![Lược đồ](/historical-images/published/map.png)"
+    emitted = _run_stream_with_chunks(
+        monkeypatch,
+        rag,
+        ["Mời xem ", "[Lược đồ (938)]", "({{IMG_1}})", "."],
+    )
+
+    expected_tag = "![Lược đồ - 938](/historical-images/published/map.png)"
+    image_chunks = [c for c in emitted if "/historical-images/" in c]
+    assert len(image_chunks) == 1
+    assert expected_tag in image_chunks[0]
+    assert "".join(emitted) == f"Mời xem {expected_tag}."
+
+
+def test_stream_strips_hallucinated_image_url_mid_stream(monkeypatch):
+    emitted = _run_stream_with_chunks(
+        monkeypatch,
+        "",
+        ["Ta kể ngươi nghe ", "![Ảnh bịa](https://evil.example/", "fake.png)", " về trận đánh."],
+    )
+
+    assert not any("evil.example" in c or "![" in c for c in emitted)
+    assert "".join(emitted) == "Ta kể ngươi nghe  về trận đánh."
+
