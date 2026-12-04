@@ -1,12 +1,18 @@
 package com.historytalk.service.assignment;
 
+import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
 import com.historytalk.dto.assignment.StudentSubmissionResponse;
 import com.historytalk.dto.assignment.SubmitAssignmentRequest;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.character.Character;
 import com.historytalk.entity.chat.ChatSession;
 import com.historytalk.entity.classroom.Classroom;
+import com.historytalk.entity.enums.AntiCheatEventType;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
 import com.historytalk.entity.enums.SubmissionStatus;
@@ -18,6 +24,7 @@ import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.QuizSessionRepository;
+import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.security.UserPrincipal;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +36,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -44,6 +52,8 @@ class StudentAssignmentServiceImplTest {
 
     @Mock
     private AssignmentSubmissionRepository assignmentSubmissionRepository;
+    @Mock
+    private AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
     @Mock
     private ChatSessionRepository chatSessionRepository;
     @Mock
@@ -207,7 +217,7 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Nộp bài Context Reading: Tính thời gian đọc và quy đổi điểm thang 10")
+    @DisplayName("Nộp bài Context Reading: Tính điểm theo thời gian đọc thực tế tích lũy qua heartbeat (kiểu Coursera)")
     void testSubmitAssignment_ContextReading_AutoGrading() {
         Assignment assignment = Assignment.builder()
                 .id(assignmentId)
@@ -221,19 +231,25 @@ class StudentAssignmentServiceImplTest {
                 .id(UUID.randomUUID())
                 .assignment(assignment)
                 .student(student)
-                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(45)) // Đã đọc 45s
+                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(120)) // Mở bài 120s nhưng chỉ focus đọc 45s
+                .lastReadingHeartbeatAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(5))
+                .readingDurationSeconds(40)
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
 
-        StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal);
+        SubmitAssignmentRequest req = SubmitAssignmentRequest.builder()
+                .finalActiveDeltaSeconds(5)
+                .build();
+
+        StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal);
 
         assertNotNull(resp);
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
-        assertTrue(resp.getReadingDurationSeconds() >= 44);
-        assertNotNull(resp.getScore());
+        assertEquals(45, resp.getReadingDurationSeconds());
+        assertEquals(new BigDecimal("7.50"), resp.getScore());
     }
 
     @Test
@@ -625,5 +641,119 @@ class StudentAssignmentServiceImplTest {
         InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
                 studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal));
         assertTrue(ex.getMessage().contains("đặt ít nhất 1 câu hỏi"));
+    }
+
+    @Test
+    @DisplayName("Anti-cheat: Bỏ qua nếu rời tab <= 2 giây, ghi log + tổng thời gian nếu > 2 giây")
+    void testLogAntiCheatEvent_GracePeriodAndLogging() {
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.IN_PROGRESS)
+                .tabSwitchCount(0)
+                .totalAwaySeconds(0)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+
+        // 1. <= 2000ms: không dính log
+        Instant leftShort = Instant.now().minusMillis(1800);
+        AntiCheatSummaryResponse shortResp = studentAssignmentService.logAntiCheatEvent(
+                assignmentId,
+                LogAntiCheatEventRequest.builder()
+                        .eventType(AntiCheatEventType.TAB_SWITCH)
+                        .leftAt(leftShort)
+                        .returnedAt(Instant.now())
+                        .awayDurationMs(1800L)
+                        .build(),
+                studentPrincipal);
+
+        assertFalse(shortResp.isLogged());
+        assertEquals(0, shortResp.getTabSwitchCount());
+        verify(assignmentAntiCheatLogRepository, never()).save(any());
+
+        // 2. > 2000ms (8500ms -> 9s): dính log và cộng dồn
+        Instant leftLong = Instant.now().minusMillis(8500);
+        when(assignmentAntiCheatLogRepository.existsBySubmissionIdAndLeftAt(eq(submission.getId()), any()))
+                .thenReturn(false);
+
+        AntiCheatSummaryResponse longResp = studentAssignmentService.logAntiCheatEvent(
+                assignmentId,
+                LogAntiCheatEventRequest.builder()
+                        .eventType(AntiCheatEventType.TAB_SWITCH)
+                        .leftAt(leftLong)
+                        .returnedAt(Instant.now())
+                        .awayDurationMs(8500L)
+                        .build(),
+                studentPrincipal);
+
+        assertTrue(longResp.isLogged());
+        assertEquals(1, longResp.getTabSwitchCount());
+        assertEquals(9, longResp.getTotalAwaySeconds());
+        verify(assignmentAntiCheatLogRepository, times(1)).save(any(AssignmentAntiCheatLog.class));
+    }
+
+    @Test
+    @DisplayName("Reading Heartbeat: Server giới hạn delta theo thời gian thực để chống giả mạo")
+    void testRecordReadingHeartbeat_ServerVerifiesDelta() {
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.CONTEXT_READING)
+                .minRequirement(60)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.IN_PROGRESS)
+                .startedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(10))
+                .readingDurationSeconds(0)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+
+        // Client cố gửi 999s dù mới bắt đầu 10s -> server cap <= 12s (10s + 2s buffer)
+        ReadingHeartbeatResponse resp = studentAssignmentService.recordReadingHeartbeat(
+                assignmentId,
+                ReadingHeartbeatRequest.builder().activeDeltaSeconds(999).build(),
+                studentPrincipal);
+
+        assertTrue(resp.getReadingDurationSeconds() <= 12);
+        assertTrue(resp.getReadingDurationSeconds() >= 10);
+        assertNotNull(submission.getLastReadingHeartbeatAt());
+    }
+
+    @Test
+    @DisplayName("Bài đã bị giáo viên hủy do gian lận (INVALIDATED): chặn start và submit lại")
+    void testInvalidatedSubmission_BlocksStartAndSubmit() {
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.INVALIDATED)
+                .score(BigDecimal.ZERO)
+                .build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+                .thenReturn(Optional.of(submission));
+
+        assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.startAssignment(assignmentId, studentPrincipal));
+        assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal));
     }
 }

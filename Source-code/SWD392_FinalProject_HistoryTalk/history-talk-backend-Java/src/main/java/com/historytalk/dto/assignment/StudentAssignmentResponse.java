@@ -66,4 +66,16 @@ public class StudentAssignmentResponse {
 
     @Schema(description = "Đã quá hạn deadline hay chưa")
     private boolean isExpired;
+
+    @Schema(description = "Tổng số lần rời màn hình làm bài quá 2 giây")
+    private Integer tabSwitchCount;
+
+    @Schema(description = "Tổng thời gian rời màn hình làm bài (giây)")
+    private Integer totalAwaySeconds;
+
+    @Schema(description = "Thời điểm giáo viên hủy bài do gian lận")
+    private LocalDateTime invalidatedAt;
+
+    @Schema(description = "Lý do giáo viên hủy bài")
+    private String invalidationReason;
 }

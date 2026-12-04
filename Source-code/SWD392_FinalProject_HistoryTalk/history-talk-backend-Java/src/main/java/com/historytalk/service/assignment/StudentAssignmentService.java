@@ -1,6 +1,10 @@
 package com.historytalk.service.assignment;
 
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
 import com.historytalk.dto.assignment.StudentAssignmentResponse;
 import com.historytalk.dto.assignment.StudentSubmissionResponse;
 import com.historytalk.dto.assignment.SubmitAssignmentRequest;
@@ -20,4 +24,8 @@ public interface StudentAssignmentService {
     StudentSubmissionResponse startAssignment(UUID assignmentId, UserPrincipal principal);
 
     StudentSubmissionResponse submitAssignment(UUID assignmentId, SubmitAssignmentRequest request, UserPrincipal principal);
+
+    AntiCheatSummaryResponse logAntiCheatEvent(UUID assignmentId, LogAntiCheatEventRequest request, UserPrincipal principal);
+
+    ReadingHeartbeatResponse recordReadingHeartbeat(UUID assignmentId, ReadingHeartbeatRequest request, UserPrincipal principal);
 }
