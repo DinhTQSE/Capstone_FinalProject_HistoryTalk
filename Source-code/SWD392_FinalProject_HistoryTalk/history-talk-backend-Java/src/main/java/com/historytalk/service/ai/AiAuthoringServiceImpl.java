@@ -16,8 +16,12 @@ import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.service.chat.AiServiceClient;
 import com.historytalk.service.chat.AiServiceClient.AuthoringResponse;
+import com.historytalk.service.chat.ChatTokenCharger;
+import com.historytalk.service.school.token.DailyTokenAllowanceService;
+import com.historytalk.entity.enums.UserRole;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -34,7 +38,13 @@ import java.util.regex.Pattern;
 
 /**
  * Drafts take seconds to minutes, so the database is only read in a short transaction before the AI call.
+ *
+ * Drafting spends AI tokens like a chat does: a teacher's draft is checked against their daily allowance before it
+ * starts and charged (daily usage and the school pool, via {@link ChatTokenCharger}) with the tokens the AI service
+ * reports in the result. A long draft is charged once, to the teacher who started it, when its finished result is
+ * first read. Content admins are not charged.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiAuthoringServiceImpl implements AiAuthoringService {
@@ -48,28 +58,122 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final DailyTokenAllowanceService dailyTokenAllowanceService;
+    private final ChatTokenCharger chatTokenCharger;
     private final ConcurrentHashMap<String, String> jobOwners = new ConcurrentHashMap<>();
+    /** Jobs already charged, so polling a finished job again never charges twice. */
+    private final Set<String> chargedJobs = ConcurrentHashMap.newKeySet();
 
     @Override
     public AuthoringResponse generateStory(ObjectNode body) {
-        return trackJobOwner(forward("POST", "/v1/ai/story/generate", withContextAndCharacters(body)));
+        verifyTokensBeforeDraft();
+        return chargeSynchronousResult(trackJobOwner(forward("POST", "/v1/ai/story/generate", withContextAndCharacters(body))));
     }
 
     @Override
     public AuthoringResponse planBattleMap(ObjectNode body) {
-        return trackJobOwner(forward("POST", "/v1/ai/battle-map/plan", withContextAndCharacters(body)));
+        verifyTokensBeforeDraft();
+        return chargeSynchronousResult(trackJobOwner(forward("POST", "/v1/ai/battle-map/plan", withContextAndCharacters(body))));
     }
 
     @Override
     public AuthoringResponse locateAnchors(ObjectNode body) {
-        return trackJobOwner(forward("POST", "/v1/ai/battle-map/locate-anchors", body));
+        verifyTokensBeforeDraft();
+        return chargeSynchronousResult(trackJobOwner(forward("POST", "/v1/ai/battle-map/locate-anchors", body)));
     }
 
     @Override
     public AuthoringResponse getJob(String jobId) {
         String validId = checkedJobId(jobId);
         assertCanAccessJob(validId);
-        return aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + validId, null);
+        AuthoringResponse response = aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + validId, null);
+        chargeFinishedJob(validId, response);
+        return response;
+    }
+
+    // ── Tokens ──
+
+    /** A teacher out of tokens for today (or whose school's pool is empty) cannot start a draft. */
+    private void verifyTokensBeforeDraft() {
+        if (!"TEACHER".equalsIgnoreCase(SecurityUtils.getRoleName())) {
+            return;
+        }
+        UUID uid = callerUid();
+        if (uid == null) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> userRepository.findByIdForUpdate(uid)
+                .filter(u -> u.getRole() == UserRole.TEACHER)
+                .ifPresent(dailyTokenAllowanceService::verifyAndPrepareDailyAllowance));
+    }
+
+    /** A synchronous draft (continue, rewrite, a quiz…) carries its token usage in the response itself. */
+    private AuthoringResponse chargeSynchronousResult(AuthoringResponse response) {
+        JsonNode data = dataOf(response);
+        if (data != null) {
+            charge(callerUid(), totalTokens(data));
+        }
+        return response;
+    }
+
+    /** A long draft is charged to whoever started it, once, when its finished result is first read. */
+    private void chargeFinishedJob(String jobId, AuthoringResponse response) {
+        JsonNode data = dataOf(response);
+        if (data == null || !"succeeded".equals(data.path("status").asText())) {
+            return;
+        }
+        int tokens = totalTokens(data.path("result"));
+        String owner = jobOwners.get(jobId);
+        if (tokens <= 0 || owner == null || !chargedJobs.add(jobId)) {
+            return;
+        }
+        try {
+            charge(UUID.fromString(owner), tokens);
+        } catch (RuntimeException e) {
+            // Let a later poll try again rather than lose the charge.
+            chargedJobs.remove(jobId);
+            throw e;
+        }
+    }
+
+    /** Only teachers (and any other role the chat charges) pay; content admins are left alone by the charger. */
+    private void charge(UUID uid, int tokens) {
+        if (uid == null || tokens <= 0) {
+            return;
+        }
+        transactionTemplate.executeWithoutResult(status -> userRepository.findByIdForUpdate(uid)
+                .filter(u -> u.getRole() == UserRole.TEACHER)
+                .ifPresent(u -> {
+                    chatTokenCharger.charge(u, tokens);
+                    log.info("Charged {} AI authoring tokens to teacher {}", tokens, uid);
+                }));
+    }
+
+    /** The AI service wraps its payload as {"success":…, "data":{…}}; a bare object is read as is. */
+    private JsonNode dataOf(AuthoringResponse response) {
+        if (response == null || response.status() >= 400 || response.body() == null || response.body().isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(response.body());
+            return node.has("data") ? node.get("data") : node;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int totalTokens(JsonNode payload) {
+        long total = payload == null ? 0 : payload.path("tokenUsage").path("totalTokens").asLong(0);
+        return (int) Math.min(Math.max(total, 0), Integer.MAX_VALUE);
+    }
+
+    private static UUID callerUid() {
+        String id = SecurityUtils.getUserId();
+        try {
+            return id == null ? null : UUID.fromString(id);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     @Override
@@ -78,6 +182,7 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
         assertCanAccessJob(validId);
         AuthoringResponse response = aiServiceClient.forwardAuthoring("DELETE", "/v1/ai/jobs/" + validId, null);
         jobOwners.remove(validId);
+        chargedJobs.remove(validId);
         return response;
     }
 
@@ -88,10 +193,13 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
         }
         try {
             JsonNode node = objectMapper.readTree(response.body());
-            String jobId = node.path("jobId").asText(node.path("job_id").asText(""));
+            // The AI service answers {"success":true,"data":{"jobId":…}}; older shapes put it at the top.
+            JsonNode holder = node.has("data") ? node.get("data") : node;
+            String jobId = holder.path("jobId").asText(holder.path("job_id").asText(""));
             if (JOB_ID.matcher(jobId).matches()) {
                 if (jobOwners.size() >= MAX_TRACKED_JOBS) {
                     jobOwners.clear();
+                    chargedJobs.clear();
                 }
                 jobOwners.put(jobId, callerId);
             }
