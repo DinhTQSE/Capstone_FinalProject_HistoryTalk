@@ -43,9 +43,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
 
-    private static final int DEFAULT_DAILY_TEACHER_QUOTA = 10000;
-    private static final int DEFAULT_DAILY_STUDENT_QUOTA = 1000;
-
     private final TokenBoostRequestRepository tokenBoostRequestRepository;
     private final ClassStudentRepository classStudentRepository;
     private final UserRepository userRepository;
@@ -441,17 +438,27 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
                     tokensToGrant, availablePool));
         }
 
-        // Prepare teacher daily allowance
-        if (TokenDay.isNewDay(teacher.getLastTokenResetAt())) {
-            teacher.setDailyTokensUsed(0);
-            teacher.setDailyBonusTokens(0);
-            teacher.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        // Lock both accounts in ascending UUID order to avoid lost updates and deadlocks
+        User managedTeacher;
+        User managedStudent;
+        if (teacher.getUid() != null && student.getUid() != null && teacher.getUid().compareTo(student.getUid()) > 0) {
+            managedStudent = lockUserOrFallback(student);
+            managedTeacher = lockUserOrFallback(teacher);
+        } else {
+            managedTeacher = lockUserOrFallback(teacher);
+            managedStudent = lockUserOrFallback(student);
         }
-        int teacherBaseDaily = (school.getDefaultDailyTeacherQuota() != null && school.getDefaultDailyTeacherQuota() > 0)
-                ? school.getDefaultDailyTeacherQuota()
-                : DEFAULT_DAILY_TEACHER_QUOTA;
-        int teacherBonusToday = teacher.getDailyBonusTokens() != null ? Math.max(0, teacher.getDailyBonusTokens()) : 0;
-        int teacherUsedToday = teacher.getDailyTokensUsed() != null ? Math.max(0, teacher.getDailyTokensUsed()) : 0;
+
+        // Prepare teacher daily allowance
+        if (TokenDay.isNewDay(managedTeacher.getLastTokenResetAt())) {
+            managedTeacher.setDailyTokensUsed(0);
+            managedTeacher.setDailyBonusTokens(0);
+            managedTeacher.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        }
+        int teacherBaseDaily = DailyTokenPolicy.resolveTeacherBaseDailyLimit(school);
+        int teacherBonusToday = managedTeacher.getDailyBonusTokens() != null ? Math.max(0, managedTeacher.getDailyBonusTokens()) : 0;
+        int rawTeacherUsedToday = managedTeacher.getDailyTokensUsed() != null ? Math.max(0, managedTeacher.getDailyTokensUsed()) : 0;
+        int teacherUsedToday = Math.min(rawTeacherUsedToday, teacherBaseDaily + teacherBonusToday);
         int teacherRemainingToday = Math.min(Math.max(0, (teacherBaseDaily + teacherBonusToday) - teacherUsedToday), availablePool);
 
         if (teacherRemainingToday < tokensToGrant) {
@@ -463,48 +470,61 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
 
         // Deduct from teacher's daily allowance (transferred to student, NOT deducted from school shared pool until student chats)
         int updatedTeacherUsed = teacherUsedToday + tokensToGrant;
-        teacher.setDailyTokensUsed(updatedTeacherUsed);
+        managedTeacher.setDailyTokensUsed(updatedTeacherUsed);
         int updatedTeacherRemaining = Math.min(Math.max(0, (teacherBaseDaily + teacherBonusToday) - updatedTeacherUsed), availablePool);
-        teacher.setToken(updatedTeacherRemaining);
-        teacher.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
-        userRepository.save(teacher);
+        managedTeacher.setToken(updatedTeacherRemaining);
+        managedTeacher.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        userRepository.save(managedTeacher);
+        mirrorUserTokenFields(managedTeacher, teacher);
 
         // Add to student's daily bonus allowance
-        grantDailyBonusFromSchoolPool(student, classroom, school, tokensToGrant, availablePool);
+        grantDailyBonusFromSchoolPool(managedStudent, classroom, school, tokensToGrant, availablePool);
+        mirrorUserTokenFields(managedStudent, student);
     }
 
     private void grantDailyBonusFromSchoolPool(
             User targetUser, Classroom classroom, School school, int tokensToGrant, int availablePool) {
-        if (TokenDay.isNewDay(targetUser.getLastTokenResetAt())) {
-            targetUser.setDailyTokensUsed(0);
-            targetUser.setDailyBonusTokens(0);
+        User managedTarget = lockUserOrFallback(targetUser);
+        if (TokenDay.isNewDay(managedTarget.getLastTokenResetAt())) {
+            managedTarget.setDailyTokensUsed(0);
+            managedTarget.setDailyBonusTokens(0);
         }
 
-        int currentBonus = targetUser.getDailyBonusTokens() != null ? Math.max(0, targetUser.getDailyBonusTokens()) : 0;
+        int baseDailyLimit = managedTarget.getRole() == UserRole.TEACHER
+                ? DailyTokenPolicy.resolveTeacherBaseDailyLimit(school)
+                : DailyTokenPolicy.resolveClassroomDailyLimit(school, classroom);
+
+        int currentBonus = managedTarget.getDailyBonusTokens() != null ? Math.max(0, managedTarget.getDailyBonusTokens()) : 0;
+        int rawUsedToday = managedTarget.getDailyTokensUsed() != null ? Math.max(0, managedTarget.getDailyTokensUsed()) : 0;
+        // Clamp any pre-existing daily overshoot so approved tokens are granted in full
+        int usedToday = Math.min(rawUsedToday, baseDailyLimit + currentBonus);
+        managedTarget.setDailyTokensUsed(usedToday);
+
         int updatedBonus = currentBonus + tokensToGrant;
-        targetUser.setDailyBonusTokens(updatedBonus);
+        managedTarget.setDailyBonusTokens(updatedBonus);
 
-        int currentDisplayToken = targetUser.getToken() != null ? Math.max(0, targetUser.getToken()) : 0;
-        int baseDailyLimit;
-        if (targetUser.getRole() == UserRole.TEACHER) {
-            baseDailyLimit = (school.getDefaultDailyTeacherQuota() != null && school.getDefaultDailyTeacherQuota() > 0)
-                    ? school.getDefaultDailyTeacherQuota()
-                    : DEFAULT_DAILY_TEACHER_QUOTA;
-        } else if (classroom != null && classroom.getDailyTokenQuota() != null && classroom.getDailyTokenQuota() > 0) {
-            baseDailyLimit = classroom.getDailyTokenQuota();
-        } else if (school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0) {
-            baseDailyLimit = school.getDefaultDailyStudentQuota();
-        } else {
-            baseDailyLimit = DEFAULT_DAILY_STUDENT_QUOTA;
-        }
-
-        int usedToday = targetUser.getDailyTokensUsed() != null ? Math.max(0, targetUser.getDailyTokensUsed()) : 0;
         int recalculatedRemaining = Math.max(0, (baseDailyLimit + updatedBonus) - usedToday);
-        int updatedDisplayToken = Math.max(currentDisplayToken + tokensToGrant, recalculatedRemaining);
+        managedTarget.setToken(Math.min(availablePool, recalculatedRemaining));
+        managedTarget.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        userRepository.save(managedTarget);
+        mirrorUserTokenFields(managedTarget, targetUser);
+    }
 
-        targetUser.setToken(Math.min(availablePool, updatedDisplayToken));
-        targetUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
-        userRepository.save(targetUser);
+    private User lockUserOrFallback(User user) {
+        if (user == null || user.getUid() == null) {
+            return user;
+        }
+        return userRepository.findByIdForUpdate(user.getUid()).orElse(user);
+    }
+
+    private void mirrorUserTokenFields(User source, User target) {
+        if (source == null || target == null || source == target) {
+            return;
+        }
+        target.setDailyTokensUsed(source.getDailyTokensUsed());
+        target.setDailyBonusTokens(source.getDailyBonusTokens());
+        target.setToken(source.getToken());
+        target.setLastTokenResetAt(source.getLastTokenResetAt());
     }
 
     private UserPrincipal resolvePrincipal(UserPrincipal principal) {

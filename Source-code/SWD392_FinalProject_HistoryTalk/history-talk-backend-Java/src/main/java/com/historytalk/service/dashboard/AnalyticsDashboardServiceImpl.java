@@ -40,6 +40,7 @@ import com.historytalk.repository.payment.UserTierRepository;
 import com.historytalk.repository.school.SchoolRepository;
 import com.historytalk.security.UserPrincipal;
 import com.historytalk.utils.SecurityUtils;
+import com.historytalk.service.school.token.DailyTokenPolicy;
 import com.historytalk.service.school.token.TokenDay;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -134,8 +135,8 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                         .build())
                 .toList() : new ArrayList<>();
 
-        int defaultDailyQuota = school.getDefaultDailyStudentQuota() != null ? school.getDefaultDailyStudentQuota() : 1000;
-        int defaultDailyTeacherQuota = school.getDefaultDailyTeacherQuota() != null ? school.getDefaultDailyTeacherQuota() : 5000;
+        int defaultDailyQuota = DailyTokenPolicy.resolveStudentDefaultDailyLimit(school);
+        int defaultDailyTeacherQuota = DailyTokenPolicy.resolveTeacherBaseDailyLimit(school);
         long pendingBoostRequests = countPendingBoostRequests(finalSchoolId);
 
         long topupPaidOrders = paymentOrderRepository != null
@@ -705,12 +706,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         }
 
         School school = classroom.getSchool();
-        int schoolDefaultDaily = (school != null && school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                ? school.getDefaultDailyStudentQuota()
-                : 1000;
-        int classDailyLimit = (classroom.getDailyTokenQuota() != null && classroom.getDailyTokenQuota() > 0)
-                ? classroom.getDailyTokenQuota()
-                : schoolDefaultDaily;
+        int classDailyLimit = DailyTokenPolicy.resolveClassroomDailyLimit(school, classroom);
         int schoolPool = (school != null && school.getUnallocatedTokenQuota() != null)
                 ? Math.max(0, school.getUnallocatedTokenQuota())
                 : Integer.MAX_VALUE;
@@ -742,13 +738,14 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                 totalAiMessages += aiMessages;
 
                 boolean isSameDay = !TokenDay.isNewDay(student.getLastTokenResetAt());
-                int usedToday = isSameDay && student.getDailyTokensUsed() != null
+                int rawUsedToday = isSameDay && student.getDailyTokensUsed() != null
                         ? Math.max(0, student.getDailyTokensUsed())
                         : 0;
                 int bonusToday = isSameDay && student.getDailyBonusTokens() != null
                         ? Math.max(0, student.getDailyBonusTokens())
                         : 0;
                 int effectiveDailyLimit = classDailyLimit + bonusToday;
+                int usedToday = Math.min(rawUsedToday, effectiveDailyLimit);
                 int remainingToday = Math.min(Math.max(0, effectiveDailyLimit - usedToday), schoolPool);
 
                 studentItems.add(TeacherClassroomDashboardResponse.StudentAnalyticsItem.builder()
@@ -818,30 +815,31 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         String schoolName = school != null ? school.getName() : "";
 
         List<Classroom> enrolledClassrooms = classStudentRepository.findClassroomsByStudentUid(studentUid);
-        int baseDailyLimit = (school != null && school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                ? school.getDefaultDailyStudentQuota()
-                : 1000;
-        for (Classroom c : enrolledClassrooms) {
-            if ("ACTIVE".equalsIgnoreCase(c.getStatus()) && c.getDailyTokenQuota() != null && c.getDailyTokenQuota() > 0) {
-                baseDailyLimit = c.getDailyTokenQuota();
-                break;
-            }
-        }
+        List<Classroom> activeClassrooms = enrolledClassrooms.stream()
+                .filter(c -> c != null && "ACTIVE".equalsIgnoreCase(c.getStatus()))
+                .toList();
+        int baseDailyLimit = DailyTokenPolicy.resolveStudentBaseDailyLimit(school, activeClassrooms);
 
         boolean isSameDay = !TokenDay.isNewDay(student.getLastTokenResetAt());
         int bonusToday = isSameDay && student.getDailyBonusTokens() != null
                 ? Math.max(0, student.getDailyBonusTokens())
                 : 0;
-        long queriedTokensUsedToday = messageRepository.sumTokensUsedByUserSince(studentUid, TokenDay.startOfToday());
         int trackedUsedToday = isSameDay && student.getDailyTokensUsed() != null
                 ? Math.max(0, student.getDailyTokensUsed())
                 : 0;
-        long tokensUsedToday = Math.max(queriedTokensUsedToday, trackedUsedToday);
+        long rawUsedToday = trackedUsedToday;
+        if (student.getLastTokenResetAt() == null) {
+            rawUsedToday = Math.max(
+                    messageRepository.sumTokensUsedByUserSince(studentUid, TokenDay.startOfToday()),
+                    trackedUsedToday);
+        }
+        int effectiveDailyLimit = baseDailyLimit + bonusToday;
+        long tokensUsedToday = Math.min(rawUsedToday, effectiveDailyLimit);
 
         int schoolPool = (school != null && school.getUnallocatedTokenQuota() != null)
                 ? Math.max(0, school.getUnallocatedTokenQuota())
                 : Integer.MAX_VALUE;
-        int remainingDaily = (int) Math.max(0L, (baseDailyLimit + bonusToday) - tokensUsedToday);
+        int remainingDaily = (int) Math.max(0L, effectiveDailyLimit - tokensUsedToday);
         int currentTokens = Math.min(remainingDaily, schoolPool);
 
         long totalQuizzes = quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(studentUid);
@@ -1194,11 +1192,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         }
 
         School school = classroom.getSchool();
-        int baseDailyLimit = (classroom.getDailyTokenQuota() != null && classroom.getDailyTokenQuota() > 0)
-                ? classroom.getDailyTokenQuota()
-                : ((school != null && school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                    ? school.getDefaultDailyStudentQuota()
-                    : 1000);
+        int baseDailyLimit = DailyTokenPolicy.resolveClassroomDailyLimit(school, classroom);
         int schoolPool = (school != null && school.getUnallocatedTokenQuota() != null)
                 ? Math.max(0, school.getUnallocatedTokenQuota())
                 : 0;
@@ -1214,10 +1208,13 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
 
         List<StudentTokenUsageDetailDto> content = page.getContent().stream()
                 .map(p -> {
-                    long bonus = p.getDailyBonusTokens() != null ? p.getDailyBonusTokens() : 0L;
-                    long usedToday = p.getTokensUsedToday() != null ? p.getTokensUsedToday() : 0L;
+                    long bonus = p.getDailyBonusTokens() != null ? Math.max(0L, p.getDailyBonusTokens()) : 0L;
+                    long rawUsedToday = p.getDailyTokensUsed() != null
+                            ? Math.max(0L, p.getDailyTokensUsed())
+                            : (p.getTokensUsedToday() != null ? Math.max(0L, p.getTokensUsedToday()) : 0L);
                     long effectiveDailyLimit = baseDailyLimit + bonus;
-                    long remainingDailyLimit = Math.max(0, effectiveDailyLimit - usedToday);
+                    long usedToday = Math.min(rawUsedToday, effectiveDailyLimit);
+                    long remainingDailyLimit = Math.max(0L, effectiveDailyLimit - usedToday);
                     long effectiveRemainingToday = Math.min(remainingDailyLimit, schoolPool);
 
                     return StudentTokenUsageDetailDto.builder()

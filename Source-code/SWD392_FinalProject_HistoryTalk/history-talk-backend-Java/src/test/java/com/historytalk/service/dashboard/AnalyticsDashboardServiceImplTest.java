@@ -296,7 +296,7 @@ class AnalyticsDashboardServiceImplTest {
         when(sproj.getStudentCode()).thenReturn("HS001");
         when(sproj.getFullName()).thenReturn("Nguyễn Văn An");
         when(sproj.getTokensUsedTotal()).thenReturn(5000L);
-        when(sproj.getTokensUsedToday()).thenReturn(300L);
+        when(sproj.getDailyTokensUsed()).thenReturn(300);
         when(sproj.getDailyBonusTokens()).thenReturn(200);
         when(sproj.getMessageCount()).thenReturn(12L);
 
@@ -456,7 +456,6 @@ class AnalyticsDashboardServiceImplTest {
     void getStudentDashboard_Success() {
         UUID studentUid = studentUser.getUid();
         when(userRepository.findById(studentUid)).thenReturn(Optional.of(studentUser));
-        when(messageRepository.sumTokensUsedByUserSince(eq(studentUid), any())).thenReturn(300L);
         when(quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(studentUid)).thenReturn(8L);
         when(quizSessionRepository.averageScorePercentageByUser(studentUid)).thenReturn(90.0);
 
@@ -760,5 +759,106 @@ class AnalyticsDashboardServiceImplTest {
                 response.getTrend().stream().map(DashboardTokenUsageResponse.TokenTrendPoint::getDate).toList());
         assertThrows(InvalidRequestException.class, () -> dashboardService.getSchoolAdminTokenAnalytics(
                 schoolId, java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2026, 11, 15), "quarter"));
+    }
+
+    @Test
+    @DisplayName("getStudentDashboard clamps dailyTokensUsed to effective quota and ignores drifted message sums")
+    void getStudentDashboard_ClampsUsedTodayToQuotaAndIgnoresDriftedMessageSum() {
+        UUID studentUid = studentUser.getUid();
+        school.setDefaultDailyStudentQuota(5000);
+        studentUser.setDailyTokensUsed(8619);
+        studentUser.setDailyBonusTokens(1000);
+        studentUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+
+        when(userRepository.findById(studentUid)).thenReturn(Optional.of(studentUser));
+        when(classStudentRepository.findClassroomsByStudentUid(studentUid)).thenReturn(Collections.emptyList());
+        when(quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(studentUid)).thenReturn(0L);
+        when(quizSessionRepository.averageScorePercentageByUser(studentUid)).thenReturn(0.0);
+        when(quizSessionRepository.findRecentCompletedByUser(eq(studentUid), any(Pageable.class)))
+                .thenReturn(Collections.emptyList());
+
+        StudentPersonalDashboardResponse response = dashboardService.getStudentDashboard(studentPrincipal);
+
+        assertEquals(5000, response.getDailyTokenLimit());
+        assertEquals(1000, response.getDailyBonusTokens());
+        assertEquals(6000L, response.getTokensUsedToday());
+        assertEquals(0, response.getCurrentTokens());
+        verify(messageRepository, never()).sumTokensUsedByUserSince(any(), any());
+    }
+
+    @Test
+    @DisplayName("getTeacherClassroomDashboard clamps student dailyTokensUsed to effective daily limit")
+    void getTeacherClassroomDashboard_ClampsStudentDailyTokensUsedToEffectiveLimit() {
+        UUID classId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classId)
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .classCode("CVA-10A1-2026")
+                .status("ACTIVE")
+                .dailyTokenQuota(1500)
+                .build();
+        studentUser.setDailyTokensUsed(2800);
+        studentUser.setDailyBonusTokens(500);
+        studentUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(tokenBoostRequestRepository.countByClassroom_IdAndStatus(
+                classId, com.historytalk.entity.enums.TokenBoostRequestStatus.PENDING)).thenReturn(0L);
+        when(classStudentRepository.findEnrolledStudentUids(classId))
+                .thenReturn(List.of(studentUser.getUid()));
+        when(userRepository.findAllById(List.of(studentUser.getUid())))
+                .thenReturn(List.of(studentUser));
+        when(quizSessionRepository.findQuizSummariesByStudentUids(List.of(studentUser.getUid())))
+                .thenReturn(Collections.emptyList());
+        when(messageRepository.countMessagesGroupByStudentUids(List.of(studentUser.getUid())))
+                .thenReturn(Collections.emptyList());
+
+        TeacherClassroomDashboardResponse response = dashboardService.getTeacherClassroomDashboard(classId, teacherPrincipal);
+
+        TeacherClassroomDashboardResponse.StudentAnalyticsItem item = response.getStudents().get(0);
+        assertEquals(1500, item.getDailyTokenLimit());
+        assertEquals(500, item.getDailyBonusTokens());
+        assertEquals(2000, item.getDailyTokensUsed());
+        assertEquals(0, item.getCurrentTokens());
+    }
+
+    @Test
+    @DisplayName("getClassroomStudentsTokenUsage prefers dailyTokensUsed and clamps to effective daily limit")
+    void getClassroomStudentsTokenUsage_PrefersDailyTokensUsedAndClampsToEffectiveLimit() {
+        Classroom classroom = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .teacher(teacherUser)
+                .dailyTokenQuota(2000)
+                .build();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroom.getId(), schoolId))
+                .thenReturn(Optional.of(classroom));
+
+        com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection sproj =
+                mock(com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection.class);
+        when(sproj.getStudentId()).thenReturn(UUID.randomUUID());
+        when(sproj.getStudentCode()).thenReturn("HS002");
+        when(sproj.getFullName()).thenReturn("Lê Văn B");
+        when(sproj.getTokensUsedTotal()).thenReturn(9000L);
+        when(sproj.getDailyTokensUsed()).thenReturn(2700);
+        when(sproj.getDailyBonusTokens()).thenReturn(500);
+        when(sproj.getMessageCount()).thenReturn(15L);
+
+        org.springframework.data.domain.Page<com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(sproj), org.springframework.data.domain.PageRequest.of(0, 20), 1);
+        when(classStudentRepository.findStudentTokenUsageInClassroom(
+                eq(classroom.getId()), any(LocalDateTime.class), any(), any()))
+                .thenReturn(page);
+
+        com.historytalk.dto.PaginatedResponse<StudentTokenUsageDetailDto> response =
+                dashboardService.getClassroomStudentsTokenUsage(classroom.getId(), null,
+                        org.springframework.data.domain.PageRequest.of(0, 20), teacherPrincipal);
+
+        StudentTokenUsageDetailDto dto = response.getContent().get(0);
+        assertEquals(2500L, dto.getTokensUsedToday());
+        assertEquals(0L, dto.getEffectiveRemainingToday());
     }
 }

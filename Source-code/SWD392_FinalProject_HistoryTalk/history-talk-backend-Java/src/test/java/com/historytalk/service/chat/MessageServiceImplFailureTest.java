@@ -29,6 +29,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -197,6 +202,41 @@ class MessageServiceImplFailureTest {
 
         verify(userRepository, timeout(3000)).deductTokens(userId, 15);
         verify(messageRepository, never()).delete(any(Message.class));
+    }
+
+    @Test
+    void concurrentTurnForSameUserIsRejectedWhileFirstTurnIsInFlight() throws Exception {
+        CountDownLatch enteredAi = new CountDownLatch(1);
+        CountDownLatch allowAiFinish = new CountDownLatch(1);
+        when(aiServiceClient.chat(any(), any(), any(), any(), any(), any(), anyBoolean()))
+                .thenAnswer(inv -> {
+                    enteredAi.countDown();
+                    assertThat(allowAiFinish.await(5, TimeUnit.SECONDS)).isTrue();
+                    return new AiServiceClient.AiChatResult("Ta là Ngô Quyền.", List.of(), List.of(),
+                            new AiMetricsService.TokenUsage("ollama", "test", 10, 5, 15));
+                })
+                .thenReturn(new AiServiceClient.AiChatResult("Lượt tiếp theo.", List.of(), List.of(),
+                        new AiMetricsService.TokenUsage("ollama", "test", 5, 5, 10)));
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<SendMessageResponse> firstTurn = executor.submit(() -> service.sendMessage(userId.toString(), request));
+            assertThat(enteredAi.await(5, TimeUnit.SECONDS)).isTrue();
+
+            assertThatThrownBy(() -> service.sendMessage(userId.toString(), request))
+                    .isInstanceOf(InvalidRequestException.class)
+                    .hasMessageContaining("đang được xử lý");
+
+            allowAiFinish.countDown();
+            SendMessageResponse firstResponse = firstTurn.get(5, TimeUnit.SECONDS);
+            assertThat(firstResponse.getAssistantMessage().getContent()).isEqualTo("Ta là Ngô Quyền.");
+
+            SendMessageResponse thirdResponse = service.sendMessage(userId.toString(), request);
+            assertThat(thirdResponse.getAssistantMessage().getContent()).isEqualTo("Lượt tiếp theo.");
+        } finally {
+            allowAiFinish.countDown();
+            executor.shutdownNow();
+        }
     }
 
     @SuppressWarnings("unchecked")

@@ -12,6 +12,10 @@ import java.util.UUID;
 @Repository
 public interface SchoolRepository extends JpaRepository<School, UUID> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT s FROM School s WHERE s.id = :id")
+    Optional<School> findByIdForUpdate(@org.springframework.data.repository.query.Param("id") UUID id);
+
     Optional<School> findBySchoolCodeIgnoreCase(String schoolCode);
 
     boolean existsBySchoolCodeIgnoreCase(String schoolCode);

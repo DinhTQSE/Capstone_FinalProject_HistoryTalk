@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -256,5 +257,64 @@ class DailyTokenAllowanceServiceImplTest {
         assertTrue(TokenDay.isNewDay(justBefore));
         assertFalse(TokenDay.isNewDay(justAfter));
         assertTrue(TokenDay.isNewDay(null));
+    }
+
+    @Test
+    @DisplayName("recordStudentTokenUsage caps dailyTokensUsed at effectiveDailyLimit while deducting actual school pool")
+    void recordStudentTokenUsage_CapsDailyTokensUsedAtEffectiveDailyLimit_WhileDeductingActualSchoolPool() {
+        activeStudent.setDailyTokensUsed(900);
+        activeStudent.setDailyBonusTokens(0);
+        activeStudent.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        when(classStudentRepository.findActiveClassroomsByStudentUid(activeStudent.getUid()))
+                .thenReturn(Collections.emptyList());
+
+        int remainingToday = dailyTokenAllowanceService.recordStudentTokenUsage(activeStudent, 424);
+
+        assertEquals(1_000, activeStudent.getDailyTokensUsed());
+        assertEquals(0, remainingToday);
+        assertEquals(0, activeStudent.getToken());
+        assertEquals(99_576, activeSchool.getUnallocatedTokenQuota());
+        verify(schoolRepository).save(activeSchool);
+        verify(userRepository).save(activeStudent);
+    }
+
+    @Test
+    @DisplayName("recordStudentTokenUsage resets stale daily usage and bonus before charging on a new token day")
+    void recordStudentTokenUsage_OnNewTokenDay_ResetsBeforeAddingUsage() {
+        activeStudent.setDailyTokensUsed(800);
+        activeStudent.setDailyBonusTokens(500);
+        activeStudent.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC).minusDays(1));
+        when(classStudentRepository.findActiveClassroomsByStudentUid(activeStudent.getUid()))
+                .thenReturn(Collections.emptyList());
+
+        int remainingToday = dailyTokenAllowanceService.recordStudentTokenUsage(activeStudent, 150);
+
+        assertEquals(150, activeStudent.getDailyTokensUsed());
+        assertEquals(0, activeStudent.getDailyBonusTokens());
+        assertEquals(850, remainingToday);
+        assertEquals(850, activeStudent.getToken());
+        assertEquals(LocalDate.now(ZoneOffset.UTC), activeStudent.getLastTokenResetAt().toLocalDate());
+        assertEquals(99_850, activeSchool.getUnallocatedTokenQuota());
+    }
+
+    @Test
+    @DisplayName("recordStudentTokenUsage locks User then School rows when available")
+    void recordStudentTokenUsage_UsesLockedUserAndSchoolRows() {
+        activeStudent.setDailyTokensUsed(100);
+        activeStudent.setDailyBonusTokens(0);
+        activeStudent.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        when(userRepository.findByIdForUpdate(activeStudent.getUid())).thenReturn(Optional.of(activeStudent));
+        when(userRepository.findSchoolIdByUid(activeStudent.getUid())).thenReturn(Optional.of(activeSchool.getId()));
+        when(schoolRepository.findByIdForUpdate(activeSchool.getId())).thenReturn(Optional.of(activeSchool));
+        when(classStudentRepository.findActiveClassroomsByStudentUid(activeStudent.getUid()))
+                .thenReturn(Collections.emptyList());
+
+        int remainingToday = dailyTokenAllowanceService.recordStudentTokenUsage(activeStudent, 250);
+
+        assertEquals(350, activeStudent.getDailyTokensUsed());
+        assertEquals(650, remainingToday);
+        verify(userRepository).findByIdForUpdate(activeStudent.getUid());
+        verify(userRepository).findSchoolIdByUid(activeStudent.getUid());
+        verify(schoolRepository).findByIdForUpdate(activeSchool.getId());
     }
 }
