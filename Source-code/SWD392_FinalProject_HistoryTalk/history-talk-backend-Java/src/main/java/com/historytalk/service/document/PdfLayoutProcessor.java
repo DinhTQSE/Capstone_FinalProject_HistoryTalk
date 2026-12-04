@@ -50,6 +50,7 @@ public final class PdfLayoutProcessor {
             "^(?:#{1,6}\\s+.*|(?:PHẦN|CHƯƠNG|MỤC|BÀI|TIẾT)\\s+[\\p{L}\\dIVXLCDM]+.*|[IVXLCDM]+\\.\\s+\\S.*)$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
+    private static final Pattern MARKDOWN_IMAGE_ALT = Pattern.compile("^!\\[([^\\]]+)]\\([^)]+\\)");
 
     private PdfLayoutProcessor() {
     }
@@ -390,8 +391,12 @@ public final class PdfLayoutProcessor {
                     appendBlock(out, block);
                 }
             }
-            appendBlock(out, paragraphs.get(i).text.toString());
+            List<String> afterPrev = (i > 0) ? afterParagraphImages.get(i - 1) : null;
             List<String> after = afterParagraphImages.get(i);
+            String paragraphText = paragraphs.get(i).text.toString();
+            if (!isDuplicateImageCaption(paragraphText, afterPrev, before, after)) {
+                appendBlock(out, paragraphText);
+            }
             if (after != null) {
                 for (String block : after) {
                     appendBlock(out, block);
@@ -400,6 +405,39 @@ public final class PdfLayoutProcessor {
         }
 
         return out.toString().trim();
+    }
+
+    private static boolean isDuplicateImageCaption(
+            String paragraphText,
+            List<String> afterPrev,
+            List<String> before,
+            List<String> after) {
+        String normalizedPara = normalizeWhitespace(paragraphText);
+        if (normalizedPara.isEmpty()) {
+            return false;
+        }
+        return matchesAnyImageAlt(normalizedPara, afterPrev)
+                || matchesAnyImageAlt(normalizedPara, before)
+                || matchesAnyImageAlt(normalizedPara, after);
+    }
+
+    private static boolean matchesAnyImageAlt(String normalizedPara, List<String> imageBlocks) {
+        if (imageBlocks == null || imageBlocks.isEmpty()) {
+            return false;
+        }
+        for (String block : imageBlocks) {
+            if (block == null || block.isBlank()) {
+                continue;
+            }
+            var matcher = MARKDOWN_IMAGE_ALT.matcher(block.trim());
+            if (matcher.find()) {
+                String alt = normalizeWhitespace(matcher.group(1));
+                if (!alt.isEmpty() && normalizedPara.equalsIgnoreCase(alt)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static List<ParagraphBlock> buildParagraphs(List<ExtractedLine> lines) {
