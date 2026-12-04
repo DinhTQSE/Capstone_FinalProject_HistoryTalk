@@ -90,9 +90,9 @@ public class HistoricalContextController {
      * Create a new historical context (Staff only)
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Create a new historical context", description = "Create a new historical context (Staff/Admin only)")
+    @Operation(summary = "Create a new historical context", description = "Create a new global historical context (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> createContext(
             @Valid @RequestBody CreateHistoricalContextRequest request) {
         
@@ -111,9 +111,9 @@ public class HistoricalContextController {
      * Update an existing historical context
      */
     @PutMapping("/{contextId}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-        @Operation(summary = "Update a historical context", description = "Update an existing historical context (Staff/Admin only)")
+        @Operation(summary = "Update a historical context", description = "Update an existing global historical context (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> updateContext(
             @PathVariable String contextId,
             @Valid @RequestBody UpdateHistoricalContextRequest request) {

@@ -11,6 +11,7 @@ import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.EventEra;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
@@ -199,6 +200,9 @@ public class CharacterServiceImpl implements CharacterService {
             throw new InvalidRequestException(
                     "Bạn không có quyền cập nhật nhân vật này");
         }
+        if (character.getSchool() != null) {
+            throw new ForbiddenException("Không thể chỉnh sửa nhân vật nội bộ của trường qua endpoint hệ thống");
+        }
 
         if (request.getName() != null && !request.getName().isBlank()) {
             if (characterRepository.existsByNameIgnoreCaseAndSchoolIsNullAndCharacterIdNot(request.getName(), character.getCharacterId())) {
@@ -260,6 +264,9 @@ public class CharacterServiceImpl implements CharacterService {
             throw new InvalidRequestException(
                     "Bạn không có quyền xóa nhân vật này");
         }
+        if (character.getSchool() != null) {
+            throw new ForbiddenException("Không thể xóa nhân vật nội bộ của trường qua endpoint hệ thống");
+        }
 
         characterRepository.delete(character);
         log.info("Character deleted: {}", characterId);
@@ -276,6 +283,9 @@ public class CharacterServiceImpl implements CharacterService {
         if (!isStaffOrAdmin(userRole)) {
             throw new InvalidRequestException(
                     "Bạn không có quyền xóa mềm nhân vật này");
+        }
+        if (character.getSchool() != null) {
+            throw new ForbiddenException("Không thể xóa mềm nhân vật nội bộ của trường qua endpoint hệ thống");
         }
 
         java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
@@ -332,6 +342,10 @@ public class CharacterServiceImpl implements CharacterService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
 
+        if (character.getSchool() != null || context.getSchool() != null) {
+            throw new ForbiddenException("Không thể gắn liên kết nội dung nội bộ của trường qua endpoint hệ thống");
+        }
+
         if (character.getHistoricalContexts().contains(context)) {
             return;
         }
@@ -354,6 +368,10 @@ public class CharacterServiceImpl implements CharacterService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
 
+        if (character.getSchool() != null || context.getSchool() != null) {
+            throw new ForbiddenException("Không thể gỡ liên kết nội dung nội bộ của trường qua endpoint hệ thống");
+        }
+
         if (!character.getHistoricalContexts().remove(context)) {
             throw new ResourceNotFoundException("Không tìm thấy liên kết giữa nhân vật và bối cảnh");
         }
@@ -365,13 +383,10 @@ public class CharacterServiceImpl implements CharacterService {
     public List<CharacterResponse.ContextInfo> getContextsOfCharacter(String characterId, String role) {
         log.info("Getting contexts of character {}", characterId);
 
-        Character character = characterRepository.findById(UUID.fromString(characterId))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân vật với id: " + characterId));
+        Character character = findVisibleCharacter(characterId, role);
 
-        boolean includeDraftAndDeleted = isStaffOrAdmin(role);
         return character.getHistoricalContexts().stream()
-                .filter(ctx -> includeDraftAndDeleted
-                        || (Boolean.TRUE.equals(ctx.getIsPublished()) && ctx.getDeletedAt() == null))
+                .filter(ctx -> contentAccessPolicy.canView(ctx, role))
                 .sorted(Comparator.comparing(HistoricalContext::getName, String.CASE_INSENSITIVE_ORDER))
                 .map(hc -> CharacterResponse.ContextInfo.builder()
                         .contextId(hc.getContextId().toString())

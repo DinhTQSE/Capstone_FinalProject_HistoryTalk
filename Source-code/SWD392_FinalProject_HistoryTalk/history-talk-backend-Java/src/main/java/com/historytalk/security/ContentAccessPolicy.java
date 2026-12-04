@@ -2,19 +2,25 @@ package com.historytalk.security;
 
 import com.historytalk.entity.character.Character;
 import com.historytalk.entity.document.Document;
+import com.historytalk.entity.enums.ContentScope;
 import com.historytalk.entity.enums.EntityType;
+import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
 import com.historytalk.repository.CharacterRepository;
+import com.historytalk.repository.ClassLocalContentRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -40,6 +46,12 @@ public class ContentAccessPolicy {
     private final HistoricalContextRepository contextRepository;
     private final CharacterRepository characterRepository;
 
+    @Autowired(required = false)
+    private ClassLocalContentRepository classLocalContentRepository;
+
+    @Autowired(required = false)
+    private ClassStudentRepository classStudentRepository;
+
     /** Content staff: the only roles allowed to see drafts of global content and to write through shared endpoints. */
     public static boolean isStaff(String role) {
         if (role == null) return false;
@@ -50,14 +62,15 @@ public class ContentAccessPolicy {
     public boolean canView(HistoricalContext ctx, String role) {
         if (ctx == null) return false;
         if (isStaff(role)) return true;
-        return canViewOwned(ctx.getSchool(), ctx.getIsPublished(), ctx.getDeletedAt(), ctx.getCreatedBy(), currentUser());
+        return canViewOwned(ctx.getSchool(), ctx.getContentScope(), ctx.getContextId(), EntityType.CONTEXT,
+                ctx.getIsPublished(), ctx.getDeletedAt(), ctx.getCreatedBy(), currentUser());
     }
 
     public boolean canView(Character character, String role) {
         if (character == null) return false;
         if (isStaff(role)) return true;
-        return canViewOwned(character.getSchool(), character.getIsPublished(), character.getDeletedAt(),
-                character.getCreatedBy(), currentUser());
+        return canViewOwned(character.getSchool(), character.getContentScope(), character.getCharacterId(), EntityType.CHARACTER,
+                character.getIsPublished(), character.getDeletedAt(), character.getCreatedBy(), currentUser());
     }
 
     /** A document is visible when it is not deleted and its parent context / character is visible. */
@@ -77,12 +90,14 @@ public class ContentAccessPolicy {
             return parentVisible.computeIfAbsent(doc.getEntityId(), id -> {
                 if (doc.getEntityType() == EntityType.CONTEXT) {
                     return contextRepository.findById(id)
-                            .map(c -> canViewOwned(c.getSchool(), c.getIsPublished(), c.getDeletedAt(), c.getCreatedBy(), viewer))
+                            .map(c -> canViewOwned(c.getSchool(), c.getContentScope(), c.getContextId(), EntityType.CONTEXT,
+                                    c.getIsPublished(), c.getDeletedAt(), c.getCreatedBy(), viewer))
                             .orElse(false);
                 }
                 if (doc.getEntityType() == EntityType.CHARACTER) {
                     return characterRepository.findById(id)
-                            .map(c -> canViewOwned(c.getSchool(), c.getIsPublished(), c.getDeletedAt(), c.getCreatedBy(), viewer))
+                            .map(c -> canViewOwned(c.getSchool(), c.getContentScope(), c.getCharacterId(), EntityType.CHARACTER,
+                                    c.getIsPublished(), c.getDeletedAt(), c.getCreatedBy(), viewer))
                             .orElse(false);
                 }
                 return false;
@@ -90,7 +105,8 @@ public class ContentAccessPolicy {
         };
     }
 
-    private boolean canViewOwned(School school, Boolean isPublished, LocalDateTime deletedAt, User createdBy,
+    private boolean canViewOwned(School school, ContentScope scope, UUID entityId, EntityType entityType,
+                                 Boolean isPublished, LocalDateTime deletedAt, User createdBy,
                                  Optional<User> viewer) {
         if (deletedAt != null) return false;
         boolean published = Boolean.TRUE.equals(isPublished);
@@ -99,8 +115,29 @@ public class ContentAccessPolicy {
         if (viewer.isEmpty()) return false;
         User user = viewer.get();
         if (user.getSchool() == null || !school.getId().equals(user.getSchool().getId())) return false;
-        if (published) return true;
-        return createdBy != null && user.getUid().equals(createdBy.getUid());
+
+        boolean isAuthor = createdBy != null && user.getUid().equals(createdBy.getUid());
+        if (isAuthor) return true;
+        if (!published) return false;
+
+        if (scope == ContentScope.CLASS_ONLY) {
+            if (user.getRole() == UserRole.SCHOOL_ADMIN) {
+                return true;
+            }
+            if (user.getRole() == UserRole.TEACHER) {
+                return false;
+            }
+            if (classLocalContentRepository != null && classStudentRepository != null && entityId != null) {
+                List<UUID> assignedClassIds = classLocalContentRepository
+                        .findClassIdsByEntityIdAndEntityType(entityId, entityType);
+                if (assignedClassIds.isEmpty()) {
+                    return false;
+                }
+                return classStudentRepository.findActiveClassroomsByStudentUid(user.getUid()).stream()
+                        .anyMatch(c -> assignedClassIds.contains(c.getId()));
+            }
+        }
+        return true;
     }
 
     private Optional<User> currentUser() {

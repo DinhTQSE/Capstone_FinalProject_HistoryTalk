@@ -63,9 +63,9 @@ public class CharacterController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Create a new character", description = "Create a new historical character (Staff/Admin only)")
+    @Operation(summary = "Create a new character", description = "Create a new global historical character (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> createCharacter(
             @Valid @RequestBody CreateCharacterRequest request) {
         log.info("POST /v1/characters - name: {}", request.getName());
@@ -76,9 +76,9 @@ public class CharacterController {
     }
 
     @PutMapping("/{characterId}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Update a character", description = "Update character details (Staff/Admin only)")
+    @Operation(summary = "Update a character", description = "Update global character details (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> updateCharacter(
             @PathVariable String characterId,
             @Valid @RequestBody UpdateCharacterRequest request) {
@@ -116,9 +116,9 @@ public class CharacterController {
     }
 
     @PostMapping("/{characterId}/contexts/{contextId}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Map context to character", description = "Create a character-context mapping (Staff/Admin/Teacher only)")
+    @Operation(summary = "Map context to character", description = "Create a global character-context mapping (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> addContextToCharacter(
             @PathVariable String characterId,
             @PathVariable String contextId) {
@@ -130,9 +130,9 @@ public class CharacterController {
     }
 
     @DeleteMapping("/{characterId}/contexts/{contextId}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Unmap context from character", description = "Remove a character-context mapping (Staff/Admin only)")
+    @Operation(summary = "Unmap context from character", description = "Remove a global character-context mapping (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> removeContextFromCharacter(
             @PathVariable String characterId,
             @PathVariable String contextId) {

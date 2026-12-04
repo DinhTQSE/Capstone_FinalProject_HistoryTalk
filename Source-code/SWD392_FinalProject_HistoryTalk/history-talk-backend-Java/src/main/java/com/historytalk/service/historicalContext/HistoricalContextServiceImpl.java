@@ -14,6 +14,7 @@ import com.historytalk.entity.enums.EventEra;
 import com.historytalk.entity.enums.FeatureCode;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.DocumentRepository;
@@ -110,8 +111,8 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         
         log.info("Creating historical context: {} by user: {}", request.getName(), userId);
         
-        // Check for duplicate name
-        if (contextRepository.findByNameIgnoreCase(request.getName()).isPresent()) {
+        // Check for duplicate name among active global contexts only
+        if (contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNull(request.getName())) {
             throw new InvalidRequestException("Bối cảnh lịch sử đã tồn tại");
         }
 
@@ -160,15 +161,18 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
         
-        // Check if user has permission to update (staff/admin)
+        // Check if user has permission to update (staff/admin) and target is global content
         if (!isStaffOrAdmin(userRole)) {
             throw new InvalidRequestException("Bạn không có quyền cập nhật bối cảnh lịch sử này");
         }
+        if (context.getSchool() != null) {
+            throw new ForbiddenException("Không thể chỉnh sửa bối cảnh nội bộ của trường qua endpoint hệ thống");
+        }
         
-        // Check for duplicate name (if name is being changed)
+        // Check for duplicate name among active global contexts only (if name is being changed)
         if (request.getName() != null && 
             !request.getName().equalsIgnoreCase(context.getName()) &&
-            contextRepository.existsByNameIgnoreCaseAndContextIdNot(request.getName(), UUID.fromString(contextId))) {
+            contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(request.getName(), UUID.fromString(contextId))) {
             throw new InvalidRequestException("Bối cảnh lịch sử \"" + request.getName() + "\" đã tồn tại");
         }
         
@@ -241,9 +245,12 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
                         "Không tìm thấy bối cảnh lịch sử với ID: " + contextId
                 ));
         
-        // Check if user has permission to delete (staff/admin)
+        // Check if user has permission to delete (staff/admin) and target is global content
         if (!isStaffOrAdmin(userRole)) {
             throw new InvalidRequestException("Bạn không có quyền xóa bối cảnh lịch sử này");
+        }
+        if (context.getSchool() != null) {
+            throw new ForbiddenException("Không thể xóa bối cảnh nội bộ của trường qua endpoint hệ thống");
         }
         
         cleanupContextAssetsAndDocuments(context);
@@ -265,6 +272,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         
         if (!isStaffOrAdmin(userRole)) {
             throw new InvalidRequestException("Bạn không có quyền xóa mềm bối cảnh lịch sử này");
+        }
+        if (context.getSchool() != null) {
+            throw new ForbiddenException("Không thể xóa mềm bối cảnh nội bộ của trường qua endpoint hệ thống");
         }
         
         java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
