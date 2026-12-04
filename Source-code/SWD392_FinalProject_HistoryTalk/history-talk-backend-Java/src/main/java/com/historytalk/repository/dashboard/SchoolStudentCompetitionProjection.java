@@ -10,6 +10,12 @@ public interface SchoolStudentCompetitionProjection {
 
     String getFullName();
 
+    String getEmail();
+
+    String getUserName();
+
+    UUID getClassroomId();
+
     String getClassName();
 
     Long getTotalAssigned();
@@ -17,6 +23,8 @@ public interface SchoolStudentCompetitionProjection {
     Long getCompletedAssignments();
 
     Long getOnTimeAssignments();
+
+    Long getLateAssignments();
 
     Long getOverduePendingAssignments();
 

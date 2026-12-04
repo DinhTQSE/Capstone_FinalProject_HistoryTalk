@@ -175,13 +175,16 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         List<SchoolAdminDashboardResponse.StudentRecognitionItem> allStudents = loadSchoolStudentCompetition(finalSchoolId);
         List<SchoolAdminDashboardResponse.StudentRecognitionItem> topDiligentStudents = allStudents.stream()
                 .filter(s -> s.getCompletedAssignments() > 0 || s.getAiMessagesCount() > 0)
-                .sorted(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getCompletedAssignments).reversed()
-                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getOnTimeAssignments).reversed())
-                        .thenComparing(SchoolAdminDashboardResponse.StudentRecognitionItem::getAvgAssignmentScore,
+                .sorted(Comparator
+                        .comparing(SchoolAdminDashboardResponse.StudentRecognitionItem::getAvgAssignmentScore,
                                 Comparator.nullsLast(Comparator.reverseOrder()))
-                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getAiMessagesCount).reversed())
-                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getTokensUsedTotal).reversed()))
-                .limit(8)
+                        .thenComparingDouble((SchoolAdminDashboardResponse.StudentRecognitionItem s) ->
+                                -(s.getTotalAssigned() > 0
+                                        ? (double) s.getCompletedAssignments() / s.getTotalAssigned()
+                                        : 0.0))
+                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getCompletedAssignments).reversed())
+                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getOnTimeAssignments).reversed())
+                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getAiMessagesCount).reversed()))
                 .toList();
         List<SchoolAdminDashboardResponse.StudentRecognitionItem> studentsNeedingAttention = allStudents.stream()
                 .filter(s -> s.getOverduePendingAssignments() > 0
@@ -194,7 +197,6 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                         .thenComparingDouble((SchoolAdminDashboardResponse.StudentRecognitionItem s) ->
                                 s.getAvgAssignmentScore() != null ? s.getAvgAssignmentScore() : Double.MAX_VALUE)
                         .thenComparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getAiMessagesCount))
-                .limit(8)
                 .toList();
 
         return SchoolAdminDashboardResponse.builder()
@@ -1307,23 +1309,54 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         if (rows == null || rows.isEmpty()) {
             return List.of();
         }
+        List<UUID> studentUids = rows.stream()
+                .filter(Objects::nonNull)
+                .map(SchoolStudentCompetitionProjection::getStudentId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, StudentQuizSummaryProjection> quizMap = Map.of();
+        if (quizSessionRepository != null && !studentUids.isEmpty()) {
+            List<StudentQuizSummaryProjection> quizSummaries = quizSessionRepository.findQuizSummariesByStudentUids(studentUids);
+            if (quizSummaries != null) {
+                quizMap = quizSummaries.stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(StudentQuizSummaryProjection::getStudentUid, Function.identity(), (a, b) -> a));
+            }
+        }
+        final Map<UUID, StudentQuizSummaryProjection> finalQuizMap = quizMap;
         return rows.stream()
                 .filter(Objects::nonNull)
-                .map(p -> SchoolAdminDashboardResponse.StudentRecognitionItem.builder()
-                        .studentId(p.getStudentId())
-                        .studentCode(p.getStudentCode())
-                        .fullName(p.getFullName())
-                        .className(p.getClassName())
-                        .totalAssigned(p.getTotalAssigned() != null ? p.getTotalAssigned() : 0L)
-                        .completedAssignments(p.getCompletedAssignments() != null ? p.getCompletedAssignments() : 0L)
-                        .onTimeAssignments(p.getOnTimeAssignments() != null ? p.getOnTimeAssignments() : 0L)
-                        .overduePendingAssignments(p.getOverduePendingAssignments() != null ? p.getOverduePendingAssignments() : 0L)
-                        .avgAssignmentScore(p.getAvgAssignmentScore() != null
-                                ? Math.round(p.getAvgAssignmentScore() * 100.0) / 100.0
-                                : null)
-                        .aiMessagesCount(p.getAiMessagesCount() != null ? p.getAiMessagesCount() : 0L)
-                        .tokensUsedTotal(p.getTokensUsedTotal() != null ? p.getTokensUsedTotal() : 0L)
-                        .build())
+                .map(p -> {
+                    StudentQuizSummaryProjection quizStat = finalQuizMap.get(p.getStudentId());
+                    long quizzesAttempted = quizStat != null && quizStat.getQuizzesAttempted() != null
+                            ? quizStat.getQuizzesAttempted()
+                            : 0L;
+                    Double avgQuizScore = quizzesAttempted > 0 && quizStat.getAverageScorePercentage() != null
+                            ? Math.round((quizStat.getAverageScorePercentage() / 10.0) * 100.0) / 100.0
+                            : null;
+                    return SchoolAdminDashboardResponse.StudentRecognitionItem.builder()
+                            .studentId(p.getStudentId())
+                            .studentCode(p.getStudentCode())
+                            .fullName(p.getFullName())
+                            .email(p.getEmail())
+                            .userName(p.getUserName())
+                            .classroomId(p.getClassroomId())
+                            .className(p.getClassName())
+                            .totalAssigned(p.getTotalAssigned() != null ? p.getTotalAssigned() : 0L)
+                            .completedAssignments(p.getCompletedAssignments() != null ? p.getCompletedAssignments() : 0L)
+                            .onTimeAssignments(p.getOnTimeAssignments() != null ? p.getOnTimeAssignments() : 0L)
+                            .lateAssignments(p.getLateAssignments() != null ? p.getLateAssignments() : 0L)
+                            .overduePendingAssignments(p.getOverduePendingAssignments() != null ? p.getOverduePendingAssignments() : 0L)
+                            .avgAssignmentScore(p.getAvgAssignmentScore() != null
+                                    ? Math.round(p.getAvgAssignmentScore() * 100.0) / 100.0
+                                    : null)
+                            .quizzesAttempted(quizzesAttempted)
+                            .avgQuizScore(avgQuizScore)
+                            .aiMessagesCount(p.getAiMessagesCount() != null ? p.getAiMessagesCount() : 0L)
+                            .tokensUsedTotal(p.getTokensUsedTotal() != null ? p.getTokensUsedTotal() : 0L)
+                            .build();
+                })
                 .toList();
     }
 

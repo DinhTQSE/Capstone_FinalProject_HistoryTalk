@@ -704,4 +704,81 @@ class ClassroomServiceImplTest {
         assertThrows(DataConflictException.class, () ->
                 classroomService.promoteClassroom(sourceClassId, request, adminPrincipal));
     }
+
+    @Test
+    @DisplayName("Update classroom blocks reactivating ARCHIVED class when student is already in another ACTIVE class")
+    void updateClassroom_ReactivateArchivedClass_WithStudentInAnotherActiveClass_ThrowsDataConflict() {
+        UUID archivedClassId = UUID.randomUUID();
+        UUID activeClassId = UUID.randomUUID();
+        Classroom archivedClass = Classroom.builder()
+                .id(archivedClassId)
+                .school(school)
+                .className("10A2")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ARCHIVED")
+                .build();
+        Classroom activeClass = Classroom.builder()
+                .id(activeClassId)
+                .school(school)
+                .className("11A2")
+                .gradeLevel(11)
+                .academicYear(2027)
+                .status("ACTIVE")
+                .build();
+        User movedStudent = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("BVB01")
+                .fullName("Nguyễn Minh Khôi")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedClassId, schoolId))
+                .thenReturn(Optional.of(archivedClass));
+        when(classStudentRepository.findActiveRosterWithStudents(archivedClassId, schoolId))
+                .thenReturn(List.of(ClassStudent.builder().classroom(archivedClass).student(movedStudent).status("ACTIVE").build()));
+        when(classStudentRepository.findActiveEnrollmentsByStudentUids(any()))
+                .thenReturn(List.of(ClassStudent.builder().classroom(activeClass).student(movedStudent).status("ACTIVE").build()));
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .status("ACTIVE")
+                .build();
+
+        DataConflictException ex = assertThrows(DataConflictException.class, () ->
+                classroomService.updateClassroom(archivedClassId, request, adminPrincipal));
+        assertTrue(ex.getMessage().contains("11A2"));
+        assertTrue(ex.getMessage().contains("BVB01"));
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Update classroom allows reactivating ARCHIVED class when no student is in another ACTIVE class")
+    void updateClassroom_ReactivateArchivedClass_WithoutConflicts_Succeeds() {
+        UUID archivedClassId = UUID.randomUUID();
+        Classroom archivedClass = Classroom.builder()
+                .id(archivedClassId)
+                .school(school)
+                .className("10A2")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ARCHIVED")
+                .build();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedClassId, schoolId))
+                .thenReturn(Optional.of(archivedClass));
+        when(classStudentRepository.findActiveRosterWithStudents(archivedClassId, schoolId))
+                .thenReturn(List.of(ClassStudent.builder().classroom(archivedClass).student(studentUser).status("ACTIVE").build()));
+        when(classStudentRepository.findActiveEnrollmentsByStudentUids(any()))
+                .thenReturn(Collections.emptyList());
+        when(classroomRepository.save(any(Classroom.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(classStudentRepository.countByClassroomIdAndStatus(archivedClassId, "ACTIVE")).thenReturn(1L);
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .status("ACTIVE")
+                .build();
+
+        ClassroomResponse response = classroomService.updateClassroom(archivedClassId, request, adminPrincipal);
+        assertEquals("ACTIVE", response.getStatus());
+        verify(classroomRepository).save(archivedClass);
+    }
 }

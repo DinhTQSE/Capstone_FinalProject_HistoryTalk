@@ -1036,16 +1036,21 @@ class AnalyticsDashboardServiceImplTest {
 
         UUID diligentTopId = UUID.randomUUID();
         UUID attentionTopId = UUID.randomUUID();
+        UUID classId = UUID.randomUUID();
 
         com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection diligentTop =
                 mock(com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection.class);
         when(diligentTop.getStudentId()).thenReturn(diligentTopId);
         when(diligentTop.getStudentCode()).thenReturn("BV001");
         when(diligentTop.getFullName()).thenReturn("Nguyễn Văn An");
+        when(diligentTop.getEmail()).thenReturn("bv001@baove26.edu.vn");
+        when(diligentTop.getUserName()).thenReturn("bv2-hcm_hs_bv001");
+        when(diligentTop.getClassroomId()).thenReturn(classId);
         when(diligentTop.getClassName()).thenReturn("10A1");
         when(diligentTop.getTotalAssigned()).thenReturn(4L);
         when(diligentTop.getCompletedAssignments()).thenReturn(4L);
         when(diligentTop.getOnTimeAssignments()).thenReturn(4L);
+        when(diligentTop.getLateAssignments()).thenReturn(0L);
         when(diligentTop.getOverduePendingAssignments()).thenReturn(0L);
         when(diligentTop.getAvgAssignmentScore()).thenReturn(9.25);
         when(diligentTop.getAiMessagesCount()).thenReturn(20L);
@@ -1060,6 +1065,7 @@ class AnalyticsDashboardServiceImplTest {
         when(attentionTop.getTotalAssigned()).thenReturn(4L);
         when(attentionTop.getCompletedAssignments()).thenReturn(1L);
         when(attentionTop.getOnTimeAssignments()).thenReturn(0L);
+        when(attentionTop.getLateAssignments()).thenReturn(1L);
         when(attentionTop.getOverduePendingAssignments()).thenReturn(3L);
         when(attentionTop.getAvgAssignmentScore()).thenReturn(3.5);
         when(attentionTop.getAiMessagesCount()).thenReturn(2L);
@@ -1072,10 +1078,13 @@ class AnalyticsDashboardServiceImplTest {
 
         assertEquals(2, response.getTopDiligentStudents().size());
         assertEquals("BV001", response.getTopDiligentStudents().get(0).getStudentCode());
+        assertEquals("bv001@baove26.edu.vn", response.getTopDiligentStudents().get(0).getEmail());
+        assertEquals(classId, response.getTopDiligentStudents().get(0).getClassroomId());
         assertEquals(9.25, response.getTopDiligentStudents().get(0).getAvgAssignmentScore());
 
         assertEquals(1, response.getStudentsNeedingAttention().size());
         assertEquals("BV009", response.getStudentsNeedingAttention().get(0).getStudentCode());
+        assertEquals(1L, response.getStudentsNeedingAttention().get(0).getLateAssignments());
         assertEquals(3L, response.getStudentsNeedingAttention().get(0).getOverduePendingAssignments());
     }
 }

@@ -321,7 +321,11 @@ public class ClassroomServiceImpl implements ClassroomService {
         }
 
         if (request.getStatus() != null) {
-            classroom.setStatus(request.getStatus().trim());
+            String requestedStatus = request.getStatus().trim().toUpperCase(Locale.ROOT);
+            if ("ACTIVE".equals(requestedStatus) && !"ACTIVE".equalsIgnoreCase(classroom.getStatus())) {
+                validateNoActiveEnrollmentConflictsOnReactivate(id, schoolId);
+            }
+            classroom.setStatus(requestedStatus);
         }
 
         // Cập nhật giáo viên (chỉ School Admin mới được đổi)
@@ -334,6 +338,48 @@ public class ClassroomServiceImpl implements ClassroomService {
         long studentCount = classStudentRepository.countByClassroomIdAndStatus(id, "ACTIVE");
 
         return mapToResponse(updated, studentCount);
+    }
+
+    /**
+     * Ngăn mở lại lớp ARCHIVED nếu học sinh cũ của lớp đã chuyển sang một lớp ACTIVE khác,
+     * bảo toàn quy tắc mỗi học sinh chỉ thuộc tối đa một lớp đang hoạt động tại một thời điểm.
+     */
+    private void validateNoActiveEnrollmentConflictsOnReactivate(UUID classroomId, UUID schoolId) {
+        List<ClassStudent> roster = classStudentRepository.findActiveRosterWithStudents(classroomId, schoolId);
+        if (roster == null || roster.isEmpty()) {
+            return;
+        }
+        Set<UUID> studentUids = roster.stream()
+                .map(ClassStudent::getStudent)
+                .filter(Objects::nonNull)
+                .map(User::getUid)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (studentUids.isEmpty()) {
+            return;
+        }
+        List<ClassStudent> conflicts = classStudentRepository.findActiveEnrollmentsByStudentUids(studentUids)
+                .stream()
+                .filter(cs -> cs.getStudent() != null
+                        && cs.getClassroom() != null
+                        && !classroomId.equals(cs.getClassroom().getId()))
+                .toList();
+        if (conflicts.isEmpty()) {
+            return;
+        }
+        String sample = conflicts.stream()
+                .limit(3)
+                .map(cs -> {
+                    User st = cs.getStudent();
+                    String code = st.getStudentCode() != null && !st.getStudentCode().isBlank()
+                            ? " (" + st.getStudentCode() + ")"
+                            : "";
+                    return st.getFullName() + code + " đang ở lớp " + cs.getClassroom().getClassName();
+                })
+                .collect(Collectors.joining(", "));
+        String extra = conflicts.size() > 3 ? " và " + (conflicts.size() - 3) + " học sinh khác" : "";
+        throw new DataConflictException(
+                "Không thể kích hoạt lại lớp vì " + conflicts.size()
+                        + " học sinh đã chuyển sang lớp đang hoạt động khác: " + sample + extra + ".");
     }
 
     @Override

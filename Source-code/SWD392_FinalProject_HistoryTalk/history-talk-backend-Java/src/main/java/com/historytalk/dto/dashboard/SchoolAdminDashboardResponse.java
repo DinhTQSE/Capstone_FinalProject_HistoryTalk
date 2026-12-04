@@ -83,12 +83,18 @@ public class SchoolAdminDashboardResponse {
         private UUID studentId;
         private String studentCode;
         private String fullName;
+        private String email;
+        private String userName;
+        private UUID classroomId;
         private String className;
         private long totalAssigned;
         private long completedAssignments;
         private long onTimeAssignments;
+        private long lateAssignments;
         private long overduePendingAssignments;
         private Double avgAssignmentScore;
+        private long quizzesAttempted;
+        private Double avgQuizScore;
         private long aiMessagesCount;
         private long tokensUsedTotal;
     }

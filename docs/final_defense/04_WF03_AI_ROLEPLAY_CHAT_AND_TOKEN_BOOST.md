@@ -1,6 +1,6 @@
 # 04. WF-03: Grounded AI Roleplay Chat, Hybrid RAG, Voice TTS & Token Boost Ticket
 
-> **Mục tiêu file này:** Giúp **Trần Quốc Dinh** làm chủ toàn bộ luồng AI Roleplay Chat từ FE → Caddy → Spring Boot → FastAPI → Supabase pgvector/LLM/Reranker, cách giải quyết bài toán **SSE Streaming + Hikari Connection Pool**, các kỹ thuật **chống AI Hallucination**, **TTS Voice Streaming**, và luồng **Token Boost Ticket** (Học sinh → Giáo viên → School Admin).
+> **Mục tiêu file này:** Giúp **Trần Quốc Dinh** làm chủ toàn bộ luồng AI Roleplay Chat từ FE → Caddy → Spring Boot → FastAPI → Supabase pgvector/LLM/Reranker, cách giải quyết bài toán **SSE Streaming + Hikari Connection Pool**, các kỹ thuật **chống AI Hallucination**, **TTS Voice Streaming**, và đặc biệt là **Bước 5 — Luồng Điều phối Token Boost 3 cấp** (*được Dinh demo trực tiếp xuyên suốt Màn 1 → Màn 4 của kịch bản 7 phút*).
 
 ---
 
@@ -91,13 +91,20 @@ sequenceDiagram
 - [CharacterSpeechServiceImpl.java#L36-L99](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/service/speech/CharacterSpeechServiceImpl.java#L36-L99) **không đặt `@Transactional`** (chỉ lookup voice của nhân vật trong tích tắc rồi stream), lọc bỏ Markdown ảnh/URL trước khi đọc (`sanitizeForSpeech`), và cache sẵn câu mẫu preview theo từng voice trong `ConcurrentHashMap`.
 - Python AI ([service.py#L350-L449](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-AI/src/history_talk_ai/application/chat/service.py#L350-L449)) gọi `VieNeu-TTS`, downsample PCM từ `48 kHz` xuống `24 kHz` bằng `_PcmDownsampler` (numpy) để giảm một nửa băng thông mạng mà vẫn giữ độ nét giọng nói; FE phát qua Web Audio `AudioContext` + `AnalyserNode` đồng bộ **lip-sync avatar 3D** ([useVoiceChatStream.ts#L33-L80](file:///d:/CAPSTONE_FE_SOURCECODE/src/features/chat/useVoiceChatStream.ts#L33-L80)).
 
-### Bước 5: Luồng Token Boost Ticket (`TokenBoostRequestServiceImpl`)
-- Controller: [SchoolLifecycleAndTokenController.java#L112-L239](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/controller/school/SchoolLifecycleAndTokenController.java#L112-L239).
-- **Chống race condition bằng Pessimistic Lock (`findByIdForUpdate`):**
-  - Khi HS gửi xin token (`createBoostRequest`, [TokenBoostRequestServiceImpl.java#L59-L105](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/service/school/token/TokenBoostRequestServiceImpl.java#L59-L105)), hệ thống lock row `User` để đảm bảo quy tắc **mỗi ngày chỉ có 1 yêu cầu active** (chỉ khi bị `REJECTED` mới được xin lại trong ngày).
-  - Khi GV hoặc School Admin duyệt (`reviewBoostRequest`, [TokenBoostRequestServiceImpl.java#L313-L433](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/service/school/token/TokenBoostRequestServiceImpl.java#L313-L433)), hệ thống dùng `tokenBoostRequestRepository.findByIdForUpdate(requestId)` để tránh duyệt trùng 2 lần:
-    - **`TEACHER` duyệt (`APPROVE`):** Trích từ hạn mức ngày của chính Giáo viên sang cho Học sinh (`transferFromTeacherAllowanceToStudent`), chưa trừ quỹ chung trường cho đến khi HS chat. Nếu GV không đủ hạn mức ngày → chọn **`ESCALATE`** chuyển sang `PENDING_ADMIN`.
-    - **`SCHOOL_ADMIN` duyệt:** Nâng `dailyBonusTokens` cho HS/GV và kiểm tra trần quỹ chung `school.unallocatedTokenQuota`.
+### Bước 5: Luồng Điều phối Token Boost 3 Cấp (`TokenBoostRequestServiceImpl` — Demo Trực tiếp Màn 1 → Màn 4)
+- **Controller:** [SchoolLifecycleAndTokenController.java#L115-L265](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/controller/school/SchoolLifecycleAndTokenController.java#L115-L265).
+- **3 điểm chạm thực tế trong kịch bản demo 7 phút + Pessimistic Lock (`findByIdForUpdate`):**
+  1. **Màn 1 — Học sinh xin token (`createBoostRequest`, [TokenBoostRequestServiceImpl.java#L56-L105](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/service/school/token/TokenBoostRequestServiceImpl.java#L56-L105)):**
+     - Học sinh xin ngay tại `/profile?tab=billing` hoặc trong phòng chat AI `/chat/[id]` (demo `500` token).
+     - Hệ thống khóa dòng `User` bằng `findByIdForUpdate` (`L61`) để ép quy tắc `MSG38` (`L76`): **mỗi ngày UTC chỉ được 1 yêu cầu active** (chỉ khi bị `REJECTED` mới được gửi lại trong ngày), chặn spam double-click.
+  2. **Màn 2 — Giáo viên xử lý & Tự xin thêm (`reviewBoostRequest` & `createTeacherAdminTicket`, `#L106-L164`, `#L310-L433`):**
+     - Tại `/teaching/token-requests`, Giáo viên vừa thấy ticket của học sinh (`PENDING`) vừa thấy thẻ **`Hạn mức token của bạn hôm nay`**:
+     - **Nhánh A (Cấp thẳng hoặc Chuyển lên):** Giáo viên có thể `APPROVE` trích thẳng từ hạn mức ngày của chính GV sang HS (`transferFromTeacherAllowanceToStudent`), hoặc bấm **`Chuyển lên`** (`ESCALATE`, `L393-L407`) đổi trạng thái sang `PENDING_ADMIN`.
+     - **Nhánh B (Giáo viên tự xin School Admin):** Bấm **`Xin quản trị trường cấp thêm`** gọi `createTeacherAdminTicket` (`L106-L164`), demo `2.000` token → tạo ticket `requesterRole = TEACHER`, trạng thái `PENDING_ADMIN`.
+  3. **Màn 3 & Màn 4 — School Admin duyệt & Học sinh nhận tức thì (`reviewBoostRequest`, [TokenBoostRequestServiceImpl.java#L310-L433](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/service/school/token/TokenBoostRequestServiceImpl.java#L310-L433)):**
+     - Tại đầu trang `/school/tokens` (`Yêu cầu chờ duyệt`), School Admin lock row ticket qua `tokenBoostRequestRepository.findByIdForUpdate(requestId)` (`L318`) rồi duyệt cả ticket `500` của HS lẫn ticket `2.000` của GV (`APPROVED`).
+     - Hệ thống **chặn duyệt vượt số token đã xin** (*thử gõ `600` cho yêu cầu `500` → báo lỗi*), cộng `dailyBonusTokens` cho HS/GV và kiểm tra trần quỹ chung `school.unallocatedTokenQuota`.
+     - Cuối buổi demo, quay lại `/grades` của HS bấm `F5` thấy thẻ **`Token còn dùng hôm nay`** tăng ngay lên **`5.500`** (*`Hạn mức 5.500/ngày · gồm +500 thầy cô duyệt thêm`*).
 
 ---
 
@@ -111,3 +118,5 @@ sequenceDiagram
    - **Trả lời:** Không, vì `TokenBoostRequestServiceImpl` sử dụng **Pessimistic Locking (`SELECT ... FOR UPDATE`)** thông qua `userRepository.findByIdForUpdate()` khi tạo request và `tokenBoostRequestRepository.findByIdForUpdate()` khi duyệt ticket, kết hợp kiểm tra trạng thái hợp lệ (`PENDING` / `PENDING_ADMIN`) trước khi cấp `dailyBonusTokens`.
 4. **Hỏi: *"Tại sao mỗi tin nhắn lại tính `prompt_tokens // 10` khi trừ người dùng?"***
    - **Trả lời:** Trong `_scale_prompt_tokens` (`service.py#L160-L162`), phần prompt gửi LLM chứa system prompt nhập vai dài và 3–5 đoạn tư liệu RAG (~1.500–3.000 tokens). Nếu trừ 100% prompt tokens, người học chỉ hỏi 1 câu ngắn 10 chữ đã mất hàng nghìn token. Chia 10 giúp chi phí phản ánh công bằng độ dài hội thoại mà vẫn chống được spam.
+5. **Hỏi: *"Tại sao luồng Token Boost cho phép Giáo viên vừa đẩy yêu cầu học sinh lên School Admin, vừa tự xin thêm hạn mức cho chính mình?"***
+   - **Trả lời:** Vì trong mô hình **Pure Shared Pool**, Giáo viên cũng bị giới hạn trần ngày (`defaultDailyTeacherQuota`, mặc định `5.000` token) và hạn mức này vừa dùng để soạn bài/chấm AI vừa dùng để trích cấp trực tiếp cho học sinh. Khi lớp đang ôn thi cao điểm, Giáo viên có quyền chủ động **đẩy ticket của HS lên School Admin (`ESCALATE`)** để giữ nguyên quota cá nhân, đồng thời gửi ticket riêng (`createTeacherAdminTicket` -> `PENDING_ADMIN`) xin tăng hạn mức ngày cho mình — đảm bảo cả thầy và trò đều được School Admin kiểm soát từ quỹ chung trường.

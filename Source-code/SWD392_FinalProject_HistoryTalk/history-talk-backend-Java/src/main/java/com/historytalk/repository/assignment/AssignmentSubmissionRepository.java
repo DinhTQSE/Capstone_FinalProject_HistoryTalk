@@ -155,6 +155,18 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                 u.uid AS "studentId",
                 u.student_code AS "studentCode",
                 u.full_name AS "fullName",
+                u.email AS "email",
+                u.user_name AS "userName",
+                (SELECT c.id
+                 FROM class_student cs
+                 JOIN classroom c ON c.id = cs.classroom_id
+                 WHERE cs.student_id = u.uid
+                   AND cs.status = 'ACTIVE'
+                   AND c.deleted_at IS NULL
+                 ORDER BY CASE WHEN UPPER(COALESCE(c.status, 'ACTIVE')) = 'ACTIVE' THEN 0 ELSE 1 END,
+                          c.academic_year DESC,
+                          c.created_at DESC
+                 LIMIT 1) AS "classroomId",
                 (SELECT c.class_name
                  FROM class_student cs
                  JOIN classroom c ON c.id = cs.classroom_id
@@ -168,6 +180,7 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                 COALESCE(sub.total_assigned, 0) AS "totalAssigned",
                 COALESCE(sub.completed_assignments, 0) AS "completedAssignments",
                 COALESCE(sub.on_time_assignments, 0) AS "onTimeAssignments",
+                COALESCE(sub.late_assignments, 0) AS "lateAssignments",
                 COALESCE(sub.overdue_pending_assignments, 0) AS "overduePendingAssignments",
                 sub.avg_assignment_score AS "avgAssignmentScore",
                 COALESCE(msg.ai_messages_count, 0) AS "aiMessagesCount",
@@ -179,6 +192,7 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                     COUNT(s.id) AS total_assigned,
                     COUNT(CASE WHEN s.status IN ('SUBMITTED', 'LATE_SUBMITTED') THEN 1 END) AS completed_assignments,
                     COUNT(CASE WHEN s.status = 'SUBMITTED' THEN 1 END) AS on_time_assignments,
+                    COUNT(CASE WHEN s.status = 'LATE_SUBMITTED' THEN 1 END) AS late_assignments,
                     COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') AND a.deadline < :now THEN 1 END) AS overdue_pending_assignments,
                     AVG(CAST(s.score AS double precision)) AS avg_assignment_score
                 FROM assignment_submission s
