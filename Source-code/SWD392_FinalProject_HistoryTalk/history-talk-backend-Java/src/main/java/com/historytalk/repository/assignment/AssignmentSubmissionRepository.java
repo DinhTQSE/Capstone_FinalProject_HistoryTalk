@@ -28,6 +28,9 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
     @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.student WHERE s.assignment.id = :assignmentId")
     List<AssignmentSubmission> findByAssignmentId(@Param("assignmentId") UUID assignmentId);
 
+    @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.student WHERE s.id = :submissionId AND s.assignment.id = :assignmentId")
+    Optional<AssignmentSubmission> findByIdAndAssignmentId(@Param("submissionId") UUID submissionId, @Param("assignmentId") UUID assignmentId);
+
     List<AssignmentSubmission> findByStudentUid(UUID studentUid);
 
     List<AssignmentSubmission> findByAssignmentIdInAndStudentUid(Collection<UUID> assignmentIds, UUID studentUid);
@@ -45,14 +48,14 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                     "JOIN FETCH s.assignment a " +
                     "JOIN FETCH a.classroom c " +
                     "WHERE s.student.uid = :studentUid " +
-                    "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED'))) " +
+                    "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED', 'INVALIDATED'))) " +
                     "AND a.deletedAt IS NULL " +
                     "AND (:classroomId IS NULL OR c.id = :classroomId) " +
                     "AND (:status IS NULL OR s.status = :status)",
             countQuery = "SELECT COUNT(s) FROM AssignmentSubmission s " +
                          "JOIN s.assignment a " +
                          "WHERE s.student.uid = :studentUid " +
-                         "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED'))) " +
+                         "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED', 'INVALIDATED'))) " +
                          "AND a.deletedAt IS NULL " +
                          "AND (:classroomId IS NULL OR a.classroom.id = :classroomId) " +
                          "AND (:status IS NULL OR s.status = :status)"

@@ -3,6 +3,7 @@ package com.historytalk.service.assignment;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.assignment.*;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.character.Character;
 import com.historytalk.entity.classroom.Classroom;
@@ -18,6 +19,7 @@ import com.historytalk.repository.CharacterRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.QuizRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionBatchStatsProjection;
@@ -33,6 +35,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
@@ -46,6 +50,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
     private final AssignmentRepository assignmentRepository;
     private final AssignmentSubmissionRepository assignmentSubmissionRepository;
+    private final AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
     private final ClassroomRepository classroomRepository;
     private final ClassStudentRepository classStudentRepository;
     private final UserRepository userRepository;
@@ -258,19 +263,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         List<AssignmentSubmission> submissions = assignmentSubmissionRepository.findByAssignmentId(assignmentId);
 
         List<SubmissionItemResponse> submissionItems = submissions.stream()
-                .map(sub -> SubmissionItemResponse.builder()
-                        .submissionId(sub.getId())
-                        .studentId(sub.getStudent().getUid())
-                        .studentCode(sub.getStudent().getStudentCode())
-                        .fullName(sub.getStudent().getFullName())
-                        .email(sub.getStudent().getEmail())
-                        .status(sub.getStatus())
-                        .score(sub.getScore())
-                        .messageCount(sub.getMessageCount())
-                        .readingDurationSeconds(sub.getReadingDurationSeconds())
-                        .startedAt(sub.getStartedAt())
-                        .submittedAt(sub.getSubmittedAt())
-                        .build())
+                .map(this::mapToSubmissionItemResponse)
                 .toList();
 
 
@@ -369,6 +362,145 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         assignment.setStatus(AssignmentStatus.CANCELLED);
         assignmentRepository.save(assignment);
         log.info("Teacher {} cancelled assignment {}", teacherUid, assignmentId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AntiCheatEventLogResponse> getSubmissionAntiCheatLogs(
+            UUID assignmentId, UUID submissionId, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID schoolId = userPrincipal.getSchoolId();
+        UUID teacherUid = UUID.fromString(userPrincipal.getUid());
+
+        Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
+        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài nộp của học sinh trong bài tập này"));
+
+        if (assignmentAntiCheatLogRepository == null) {
+            return Collections.emptyList();
+        }
+
+        List<AssignmentAntiCheatLog> logs = assignmentAntiCheatLogRepository.findBySubmissionIdOrderByLeftAtDesc(submission.getId());
+        return logs.stream()
+                .map(entry -> AntiCheatEventLogResponse.builder()
+                        .logId(entry.getId())
+                        .eventType(entry.getEventType())
+                        .leftAt(entry.getLeftAt())
+                        .returnedAt(entry.getReturnedAt())
+                        .awayDurationSeconds(entry.getAwayDurationSeconds())
+                        .createdAt(entry.getCreatedAt())
+                        .build())
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public SubmissionItemResponse invalidateSubmission(
+            UUID assignmentId, UUID submissionId, InvalidateSubmissionRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID schoolId = userPrincipal.getSchoolId();
+        UUID teacherUid = UUID.fromString(userPrincipal.getUid());
+
+        Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
+        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài nộp của học sinh trong bài tập này"));
+
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm này đã bị hủy do gian lận trước đó");
+        }
+        if (submission.getStatus() == SubmissionStatus.NOT_STARTED || submission.getStatus() == SubmissionStatus.EXEMPTED) {
+            throw new InvalidRequestException("Không thể hủy bài làm ở trạng thái chưa bắt đầu hoặc được miễn");
+        }
+        int tabSwitchCount = submission.getTabSwitchCount() != null ? submission.getTabSwitchCount() : 0;
+        if (tabSwitchCount <= 0) {
+            throw new InvalidRequestException("Chỉ có thể hủy bài khi hệ thống ghi nhận học sinh có vi phạm rời màn hình");
+        }
+
+        User teacher = userRepository.findById(teacherUid).orElse(null);
+        String reason = (request != null && request.getReason() != null && !request.getReason().trim().isEmpty())
+                ? request.getReason().trim()
+                : "Phát hiện gian lận (rời màn hình làm bài quá 2 giây)";
+
+        submission.setOriginalScore(submission.getScore());
+        submission.setPreviousStatus(submission.getStatus());
+        submission.setScore(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        submission.setStatus(SubmissionStatus.INVALIDATED);
+        submission.setInvalidatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        submission.setInvalidatedBy(teacher);
+        submission.setInvalidationReason(reason);
+
+        assignmentSubmissionRepository.save(submission);
+        log.info("Teacher {} invalidated submission {} of assignment {} (violations={}, awaySeconds={}s, originalScore={})",
+                teacherUid, submissionId, assignmentId, tabSwitchCount, submission.getTotalAwaySeconds(), submission.getOriginalScore());
+
+        return mapToSubmissionItemResponse(submission);
+    }
+
+    @Override
+    @Transactional
+    public SubmissionItemResponse restoreSubmission(
+            UUID assignmentId, UUID submissionId, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID schoolId = userPrincipal.getSchoolId();
+        UUID teacherUid = UUID.fromString(userPrincipal.getUid());
+
+        Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
+        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài nộp của học sinh trong bài tập này"));
+
+        if (submission.getStatus() != SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Chỉ có thể khôi phục bài làm đang ở trạng thái đã bị hủy");
+        }
+
+        SubmissionStatus restoredStatus = submission.getPreviousStatus() != null
+                ? submission.getPreviousStatus()
+                : SubmissionStatus.SUBMITTED;
+        submission.setStatus(restoredStatus);
+        submission.setScore(submission.getOriginalScore());
+        submission.setOriginalScore(null);
+        submission.setPreviousStatus(null);
+        submission.setInvalidatedAt(null);
+        submission.setInvalidatedBy(null);
+        submission.setInvalidationReason(null);
+
+        assignmentSubmissionRepository.save(submission);
+        log.info("Teacher {} restored invalidated submission {} of assignment {} to status={}, score={}",
+                teacherUid, submissionId, assignmentId, restoredStatus, submission.getScore());
+
+        return mapToSubmissionItemResponse(submission);
+    }
+
+    private SubmissionItemResponse mapToSubmissionItemResponse(AssignmentSubmission sub) {
+        int tabSwitchCount = sub.getTabSwitchCount() != null ? sub.getTabSwitchCount() : 0;
+        int totalAwaySeconds = sub.getTotalAwaySeconds() != null ? sub.getTotalAwaySeconds() : 0;
+        return SubmissionItemResponse.builder()
+                .submissionId(sub.getId())
+                .studentId(sub.getStudent().getUid())
+                .studentCode(sub.getStudent().getStudentCode())
+                .fullName(sub.getStudent().getFullName())
+                .email(sub.getStudent().getEmail())
+                .status(sub.getStatus())
+                .score(sub.getScore())
+                .messageCount(sub.getMessageCount())
+                .readingDurationSeconds(sub.getReadingDurationSeconds())
+                .startedAt(sub.getStartedAt())
+                .submittedAt(sub.getSubmittedAt())
+                .tabSwitchCount(tabSwitchCount)
+                .totalAwaySeconds(totalAwaySeconds)
+                .hasViolation(tabSwitchCount > 0)
+                .originalScore(sub.getOriginalScore())
+                .invalidatedAt(sub.getInvalidatedAt())
+                .invalidationReason(sub.getInvalidationReason())
+                .build();
     }
 
     // Helper methods

@@ -1,13 +1,19 @@
 package com.historytalk.service.assignment;
 
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatEventLogResponse;
 import com.historytalk.dto.assignment.CreateAssignmentRequest;
+import com.historytalk.dto.assignment.InvalidateSubmissionRequest;
+import com.historytalk.dto.assignment.SubmissionItemResponse;
 import com.historytalk.dto.assignment.TeacherAssignmentResponse;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.classroom.Classroom;
+import com.historytalk.entity.enums.AntiCheatEventType;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
+import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -18,6 +24,7 @@ import com.historytalk.repository.CharacterRepository;
 import com.historytalk.repository.QuizRepository;
 import org.springframework.security.access.AccessDeniedException;
 
+import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionBatchStatsProjection;
@@ -35,6 +42,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -52,6 +60,8 @@ class TeacherAssignmentServiceImplTest {
     private AssignmentRepository assignmentRepository;
     @Mock
     private AssignmentSubmissionRepository assignmentSubmissionRepository;
+    @Mock
+    private AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
     @Mock
     private ClassroomRepository classroomRepository;
     @Mock
@@ -547,5 +557,117 @@ class TeacherAssignmentServiceImplTest {
 
         assertThrows(InvalidRequestException.class, () ->
                 teacherAssignmentService.updateAssignment(assignmentId, req, teacherPrincipal));
+    }
+
+    @Test
+    @DisplayName("Giáo viên hủy bài do gian lận: set điểm về 0.00, lưu điểm gốc và cho phép khôi phục")
+    void testInvalidateAndRestoreSubmission_Success() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        User student = User.builder().uid(UUID.randomUUID()).fullName("Trần Minh B").studentCode("HS001").build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(submissionId)
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.SUBMITTED)
+                .score(new BigDecimal("8.50"))
+                .tabSwitchCount(3)
+                .totalAwaySeconds(42)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)).thenReturn(Optional.of(submission));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+
+        SubmissionItemResponse invalidated = teacherAssignmentService.invalidateSubmission(
+                assignmentId,
+                submissionId,
+                InvalidateSubmissionRequest.builder().reason("Chuyển tab tra đáp án 3 lần").build(),
+                teacherPrincipal);
+
+        assertEquals(SubmissionStatus.INVALIDATED, invalidated.getStatus());
+        assertEquals(new BigDecimal("0.00"), invalidated.getScore());
+        assertEquals(new BigDecimal("8.50"), invalidated.getOriginalScore());
+        assertEquals("Chuyển tab tra đáp án 3 lần", invalidated.getInvalidationReason());
+        assertNotNull(invalidated.getInvalidatedAt());
+
+        SubmissionItemResponse restored = teacherAssignmentService.restoreSubmission(assignmentId, submissionId, teacherPrincipal);
+        assertEquals(SubmissionStatus.SUBMITTED, restored.getStatus());
+        assertEquals(new BigDecimal("8.50"), restored.getScore());
+        assertNull(restored.getOriginalScore());
+        assertNull(restored.getInvalidatedAt());
+    }
+
+    @Test
+    @DisplayName("Chặn hủy bài khi học sinh không có log vi phạm gian lận nào (tabSwitchCount = 0)")
+    void testInvalidateSubmission_NoViolations_ThrowsInvalidRequest() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        User student = User.builder().uid(UUID.randomUUID()).fullName("Lê Thị C").build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(submissionId)
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.SUBMITTED)
+                .score(new BigDecimal("9.00"))
+                .tabSwitchCount(0)
+                .totalAwaySeconds(0)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)).thenReturn(Optional.of(submission));
+
+        assertThrows(InvalidRequestException.class, () ->
+                teacherAssignmentService.invalidateSubmission(assignmentId, submissionId, null, teacherPrincipal));
+    }
+
+    @Test
+    @DisplayName("Giáo viên xem lịch sử chi tiết các lần rời tab của học sinh")
+    void testGetSubmissionAntiCheatLogs_Success() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(submissionId)
+                .assignment(assignment)
+                .build();
+        AssignmentAntiCheatLog logEntry = AssignmentAntiCheatLog.builder()
+                .id(UUID.randomUUID())
+                .submission(submission)
+                .eventType(AntiCheatEventType.TAB_SWITCH)
+                .leftAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(20))
+                .returnedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(5))
+                .awayDurationSeconds(15)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)).thenReturn(Optional.of(submission));
+        when(assignmentAntiCheatLogRepository.findBySubmissionIdOrderByLeftAtDesc(submissionId)).thenReturn(List.of(logEntry));
+
+        List<AntiCheatEventLogResponse> logs = teacherAssignmentService.getSubmissionAntiCheatLogs(
+                assignmentId, submissionId, teacherPrincipal);
+
+        assertEquals(1, logs.size());
+        assertEquals(15, logs.get(0).getAwayDurationSeconds());
+        assertEquals(AntiCheatEventType.TAB_SWITCH, logs.get(0).getEventType());
     }
 }

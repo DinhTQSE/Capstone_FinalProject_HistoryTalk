@@ -65,6 +65,34 @@ public class AssignmentSubmission {
     @Column(name = "chat_session_id")
     private UUID chatSessionId;
 
+    @Builder.Default
+    @Column(name = "tab_switch_count", nullable = false)
+    private Integer tabSwitchCount = 0;
+
+    @Builder.Default
+    @Column(name = "total_away_seconds", nullable = false)
+    private Integer totalAwaySeconds = 0;
+
+    @Column(name = "last_reading_heartbeat_at")
+    private LocalDateTime lastReadingHeartbeatAt;
+
+    @Column(name = "original_score", precision = 4, scale = 2)
+    private BigDecimal originalScore;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "previous_status", length = 20)
+    private SubmissionStatus previousStatus;
+
+    @Column(name = "invalidated_at")
+    private LocalDateTime invalidatedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "invalidated_by")
+    private User invalidatedBy;
+
+    @Column(name = "invalidation_reason", columnDefinition = "TEXT")
+    private String invalidationReason;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

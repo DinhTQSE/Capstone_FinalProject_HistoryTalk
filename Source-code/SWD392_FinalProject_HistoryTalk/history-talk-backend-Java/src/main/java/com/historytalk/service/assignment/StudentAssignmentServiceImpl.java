@@ -1,12 +1,18 @@
 package com.historytalk.service.assignment;
 
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
 import com.historytalk.dto.assignment.StudentAssignmentResponse;
 import com.historytalk.dto.assignment.StudentSubmissionResponse;
 import com.historytalk.dto.assignment.SubmitAssignmentRequest;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.chat.ChatSession;
+import com.historytalk.entity.enums.AntiCheatEventType;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
 import com.historytalk.entity.enums.SubmissionStatus;
@@ -23,6 +29,7 @@ import com.historytalk.repository.QuestionRepository;
 import com.historytalk.repository.QuizRepository;
 import com.historytalk.repository.QuizSessionRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.security.UserPrincipal;
@@ -49,8 +56,14 @@ import java.util.UUID;
 @Slf4j
 public class StudentAssignmentServiceImpl implements StudentAssignmentService {
 
+    private static final long ANTI_CHEAT_GRACE_MS = 2_000L;
+    private static final int MAX_AWAY_DURATION_SECONDS = 86_400;
+    private static final int MAX_HEARTBEAT_DELTA_SECONDS = 20;
+    private static final int HEARTBEAT_JITTER_BUFFER_SECONDS = 2;
+
     private final AssignmentRepository assignmentRepository;
     private final AssignmentSubmissionRepository assignmentSubmissionRepository;
+    private final AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
     private final UserRepository userRepository;
     private final HistoricalContextRepository historicalContextRepository;
     private final CharacterRepository characterRepository;
@@ -122,6 +135,10 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             throw new InvalidRequestException("Bài tập này đã đóng, không thể bắt đầu làm bài nữa");
         }
 
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
+        }
+
         if (submission.getStatus() == SubmissionStatus.NOT_STARTED) {
             submission.setStatus(SubmissionStatus.IN_PROGRESS);
             submission.setStartedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -149,6 +166,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             throw new InvalidRequestException("Bài tập này đã đóng, không thể nộp bài nữa");
         }
 
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận, không thể nộp lại");
+        }
         if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
             throw new InvalidRequestException("Bạn đã nộp bài tập này rồi, không thể nộp lại");
         }
@@ -245,18 +265,18 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             }
             case CONTEXT_READING -> {
                 if (submission.getStartedAt() == null) {
-                    submission.setStartedAt(now.minusSeconds(1));
+                    submission.setStartedAt(now);
                 }
-                long seconds = Duration.between(submission.getStartedAt(), now).getSeconds();
-                int durationSeconds = (int) Math.max(0, seconds);
+                if (request != null && request.getFinalActiveDeltaSeconds() != null && request.getFinalActiveDeltaSeconds() > 0) {
+                    applyVerifiedReadingDelta(submission, request.getFinalActiveDeltaSeconds(), now);
+                }
+                int durationSeconds = submission.getReadingDurationSeconds() != null
+                        ? Math.max(0, submission.getReadingDurationSeconds())
+                        : 0;
                 submission.setReadingDurationSeconds(durationSeconds);
 
-                int readMinReq = assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0
-                        ? assignment.getMinRequirement()
-                        : 60;
-                double rawScore = ((double) durationSeconds / readMinReq) * 10.0;
-                BigDecimal score = BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
-                submission.setScore(score);
+                int readMinReq = resolveReadingMinRequirement(assignment);
+                submission.setScore(calculateReadingScore(durationSeconds, readMinReq));
             }
         }
 
@@ -268,6 +288,171 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 studentUid, assignmentId, finalStatus, submission.getScore());
 
         return mapToStudentSubmissionResponse(submission);
+    }
+
+    @Override
+    @Transactional
+    public AntiCheatSummaryResponse logAntiCheatEvent(
+            UUID assignmentId, LogAntiCheatEventRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID studentUid = UUID.fromString(userPrincipal.getUid());
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
+
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+
+        int currentCount = submission.getTabSwitchCount() != null ? submission.getTabSwitchCount() : 0;
+        int currentAway = submission.getTotalAwaySeconds() != null ? submission.getTotalAwaySeconds() : 0;
+
+        // Chỉ ghi nhận khi bài đang làm (IN_PROGRESS) và rời màn hình quá ngưỡng ân hạn 2 giây
+        if (submission.getStatus() != SubmissionStatus.IN_PROGRESS
+                || assignment.getStatus() == AssignmentStatus.ARCHIVED
+                || request == null
+                || request.getAwayDurationMs() == null
+                || request.getAwayDurationMs() <= ANTI_CHEAT_GRACE_MS
+                || request.getLeftAt() == null) {
+            return AntiCheatSummaryResponse.builder()
+                    .submissionId(submission.getId())
+                    .logged(false)
+                    .tabSwitchCount(currentCount)
+                    .totalAwaySeconds(currentAway)
+                    .build();
+        }
+
+        LocalDateTime leftAtUtc = LocalDateTime.ofInstant(request.getLeftAt(), ZoneOffset.UTC);
+        LocalDateTime returnedAtUtc = request.getReturnedAt() != null
+                ? LocalDateTime.ofInstant(request.getReturnedAt(), ZoneOffset.UTC)
+                : null;
+
+        // Chống ghi trùng sự kiện nếu cả visibilitychange và pagehide cùng bắn
+        if (assignmentAntiCheatLogRepository != null
+                && assignmentAntiCheatLogRepository.existsBySubmissionIdAndLeftAt(submission.getId(), leftAtUtc)) {
+            return AntiCheatSummaryResponse.builder()
+                    .submissionId(submission.getId())
+                    .logged(false)
+                    .tabSwitchCount(currentCount)
+                    .totalAwaySeconds(currentAway)
+                    .build();
+        }
+
+        int awaySeconds = (int) Math.min(
+                MAX_AWAY_DURATION_SECONDS,
+                Math.max(2L, Math.round(request.getAwayDurationMs() / 1000.0))
+        );
+
+        AntiCheatEventType eventType = request.getEventType() != null
+                ? request.getEventType()
+                : AntiCheatEventType.TAB_SWITCH;
+
+        AssignmentAntiCheatLog logEntry = AssignmentAntiCheatLog.builder()
+                .submission(submission)
+                .eventType(eventType)
+                .leftAt(leftAtUtc)
+                .returnedAt(returnedAtUtc)
+                .awayDurationSeconds(awaySeconds)
+                .build();
+        if (assignmentAntiCheatLogRepository != null) {
+            assignmentAntiCheatLogRepository.save(logEntry);
+        }
+
+        submission.setTabSwitchCount(currentCount + 1);
+        submission.setTotalAwaySeconds(currentAway + awaySeconds);
+        assignmentSubmissionRepository.save(submission);
+
+        log.info("Anti-cheat logged for student {} assignment {}: type={}, awaySeconds={}, totalCount={}",
+                studentUid, assignmentId, eventType, awaySeconds, submission.getTabSwitchCount());
+
+        return AntiCheatSummaryResponse.builder()
+                .submissionId(submission.getId())
+                .logged(true)
+                .tabSwitchCount(submission.getTabSwitchCount())
+                .totalAwaySeconds(submission.getTotalAwaySeconds())
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public ReadingHeartbeatResponse recordReadingHeartbeat(
+            UUID assignmentId, ReadingHeartbeatRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID studentUid = UUID.fromString(userPrincipal.getUid());
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
+
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ARCHIVED) {
+            throw new InvalidRequestException("Bài tập này đã đóng, không thể ghi nhận thêm thời gian đọc");
+        }
+        if (assignment.getAssignmentType() != AssignmentType.CONTEXT_READING) {
+            throw new InvalidRequestException("Chỉ bài tập đọc bối cảnh (CONTEXT_READING) mới hỗ trợ ghi nhận nhịp thời gian đọc");
+        }
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
+        }
+        if (submission.getStatus() != SubmissionStatus.IN_PROGRESS) {
+            throw new InvalidRequestException("Bài tập chưa ở trạng thái đang làm (IN_PROGRESS)");
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        int requestedDelta = request != null && request.getActiveDeltaSeconds() != null
+                ? request.getActiveDeltaSeconds()
+                : 0;
+
+        applyVerifiedReadingDelta(submission, requestedDelta, now);
+        assignmentSubmissionRepository.save(submission);
+
+        int durationSeconds = submission.getReadingDurationSeconds() != null ? submission.getReadingDurationSeconds() : 0;
+        int minReq = resolveReadingMinRequirement(assignment);
+
+        return ReadingHeartbeatResponse.builder()
+                .readingDurationSeconds(durationSeconds)
+                .minRequirement(minReq)
+                .estimatedScore(calculateReadingScore(durationSeconds, minReq))
+                .build();
+    }
+
+    private void applyVerifiedReadingDelta(AssignmentSubmission submission, int requestedDeltaSeconds, LocalDateTime now) {
+        if (submission.getStartedAt() == null) {
+            submission.setStartedAt(now);
+        }
+        int current = submission.getReadingDurationSeconds() != null ? Math.max(0, submission.getReadingDurationSeconds()) : 0;
+        if (requestedDeltaSeconds <= 0) {
+            submission.setLastReadingHeartbeatAt(now);
+            return;
+        }
+
+        int clampedRequest = Math.min(requestedDeltaSeconds, MAX_HEARTBEAT_DELTA_SECONDS);
+        LocalDateTime anchor = submission.getLastReadingHeartbeatAt() != null
+                ? submission.getLastReadingHeartbeatAt()
+                : submission.getStartedAt();
+        long realWindowSeconds = Math.max(0L, Duration.between(anchor, now).getSeconds());
+        int maxAllowedByWindow = (int) Math.min(MAX_HEARTBEAT_DELTA_SECONDS, realWindowSeconds + HEARTBEAT_JITTER_BUFFER_SECONDS);
+        int acceptedDelta = Math.max(0, Math.min(clampedRequest, maxAllowedByWindow));
+
+        long wallClockCap = Math.max(0L, Duration.between(submission.getStartedAt(), now).getSeconds()) + HEARTBEAT_JITTER_BUFFER_SECONDS;
+        int updatedTotal = (int) Math.min(wallClockCap, (long) current + acceptedDelta);
+
+        submission.setReadingDurationSeconds(Math.max(current, updatedTotal));
+        submission.setLastReadingHeartbeatAt(now);
+    }
+
+    private int resolveReadingMinRequirement(Assignment assignment) {
+        return assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0
+                ? assignment.getMinRequirement()
+                : 60;
+    }
+
+    private BigDecimal calculateReadingScore(int durationSeconds, int minRequirement) {
+        double rawScore = ((double) Math.max(0, durationSeconds) / Math.max(1, minRequirement)) * 10.0;
+        return BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
     }
 
     private StudentAssignmentResponse mapToStudentAssignmentResponse(AssignmentSubmission s) {
@@ -297,6 +482,10 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .startedAt(s.getStartedAt())
                 .submittedAt(s.getSubmittedAt())
                 .isExpired(isExpired)
+                .tabSwitchCount(s.getTabSwitchCount() != null ? s.getTabSwitchCount() : 0)
+                .totalAwaySeconds(s.getTotalAwaySeconds() != null ? s.getTotalAwaySeconds() : 0)
+                .invalidatedAt(s.getInvalidatedAt())
+                .invalidationReason(s.getInvalidationReason())
                 .build();
     }
 
@@ -343,6 +532,10 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .readingDurationSeconds(s.getReadingDurationSeconds())
                 .startedAt(s.getStartedAt())
                 .submittedAt(s.getSubmittedAt())
+                .tabSwitchCount(s.getTabSwitchCount() != null ? s.getTabSwitchCount() : 0)
+                .totalAwaySeconds(s.getTotalAwaySeconds() != null ? s.getTotalAwaySeconds() : 0)
+                .invalidatedAt(s.getInvalidatedAt())
+                .invalidationReason(s.getInvalidationReason())
                 .build();
     }
 

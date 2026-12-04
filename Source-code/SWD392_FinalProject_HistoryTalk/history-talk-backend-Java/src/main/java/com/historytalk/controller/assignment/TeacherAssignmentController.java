@@ -3,8 +3,11 @@ package com.historytalk.controller.assignment;
 import com.historytalk.dto.ApiResponse;
 import com.historytalk.dto.PaginatedApiResponse;
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatEventLogResponse;
 import com.historytalk.dto.assignment.AssignmentGradebookResponse;
 import com.historytalk.dto.assignment.CreateAssignmentRequest;
+import com.historytalk.dto.assignment.InvalidateSubmissionRequest;
+import com.historytalk.dto.assignment.SubmissionItemResponse;
 import com.historytalk.dto.assignment.TeacherAssignmentResponse;
 import com.historytalk.dto.assignment.UpdateAssignmentRequest;
 import com.historytalk.entity.enums.AssignmentStatus;
@@ -24,6 +27,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -87,5 +91,42 @@ public class TeacherAssignmentController {
             @AuthenticationPrincipal UserPrincipal principal) {
         teacherAssignmentService.cancelAssignment(assignmentId, principal);
         return ResponseEntity.ok(ApiResponse.success(null, "Hủy bài tập thành công"));
+    }
+
+    @GetMapping("/{assignmentId}/submissions/{submissionId}/anti-cheat-logs")
+    @PreAuthorize("hasRole('TEACHER')")
+    @Operation(summary = "Xem lịch sử chi tiết các lần rời màn hình làm bài quá 2 giây của một học sinh")
+    public ResponseEntity<ApiResponse<List<AntiCheatEventLogResponse>>> getSubmissionAntiCheatLogs(
+            @PathVariable UUID assignmentId,
+            @PathVariable UUID submissionId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        List<AntiCheatEventLogResponse> response = teacherAssignmentService.getSubmissionAntiCheatLogs(
+                assignmentId, submissionId, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Lấy lịch sử giám sát thành công"));
+    }
+
+    @PostMapping("/{assignmentId}/submissions/{submissionId}/invalidate")
+    @PreAuthorize("hasRole('TEACHER')")
+    @Operation(summary = "Giáo viên hủy bài làm của học sinh do gian lận và đặt điểm về 0.00")
+    public ResponseEntity<ApiResponse<SubmissionItemResponse>> invalidateSubmission(
+            @PathVariable UUID assignmentId,
+            @PathVariable UUID submissionId,
+            @Valid @RequestBody(required = false) InvalidateSubmissionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SubmissionItemResponse response = teacherAssignmentService.invalidateSubmission(
+                assignmentId, submissionId, request, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã hủy bài làm của học sinh và đặt điểm về 0"));
+    }
+
+    @PostMapping("/{assignmentId}/submissions/{submissionId}/restore")
+    @PreAuthorize("hasRole('TEACHER')")
+    @Operation(summary = "Giáo viên khôi phục điểm và trạng thái trước đó của bài làm đã bị hủy")
+    public ResponseEntity<ApiResponse<SubmissionItemResponse>> restoreSubmission(
+            @PathVariable UUID assignmentId,
+            @PathVariable UUID submissionId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SubmissionItemResponse response = teacherAssignmentService.restoreSubmission(
+                assignmentId, submissionId, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã khôi phục bài làm của học sinh"));
     }
 }
