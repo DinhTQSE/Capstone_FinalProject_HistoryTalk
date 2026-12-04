@@ -37,7 +37,9 @@
 | **School Admin** | `admin.bv26@baove26.edu.vn` / `12345678` | `admin.bp26@baove26b.edu.vn` / `Demo@2026` |
 | **System Admin** | `systemadmin@historytalk.com` / `123456789` | *(như bên trái)* |
 | **Số token HS xin thêm** | `500` *(thử duyệt vượt `600` nếu muốn show validate)* | `500` |
-| **Lý do xin thêm token** | `Cần thêm token để ôn tập lịch sử` | `Cần thêm token để ôn tập lịch sử` |
+| **Lý do HS xin thêm token** | `Cần thêm token để ôn tập lịch sử` | `Cần thêm token để ôn tập lịch sử` |
+| **Số token GV tự xin thêm** | `2000` *(GV xin thêm hạn mức ngày của mình)* | `2000` |
+| **Lý do GV xin thêm token** | `Cần thêm token hỗ trợ lớp 10A1 ôn tập AI` | `Cần thêm token hỗ trợ lớp 10A1 ôn tập AI` |
 | **Số token trường mua PayOS** | `100000` *(hiển thị `15.000đ`)* | `100000` |
 
 ---
@@ -58,41 +60,45 @@
 
 ---
 
-## 2. Màn 2 — Đánh Giá Học Tập (Góc Nhìn Giáo Viên) & Chuyển Tiếp Ticket (1:45 – 3:15)
+## 2. Màn 2 — Đánh Giá Học Tập (Góc Nhìn Giáo Viên), Chuyển Tiếp Ticket HS & GV Xin Thêm Token (1:45 – 3:25)
 
 - **Màn hình (Profile 2 — `gv.lan.tap1@tapdemo01.edu.vn` / `123456789`):**
-  1. Đứng tại **`/teaching/assignments`** → mở chi tiết bài tập đã giao cho lớp **`10A1`** (ví dụ **`Kiểm tra: Demo123`** tại **`/teaching/assignments/[id]`**).
+  1. Đứng tại **`/teaching/assignments`** → mở chi tiết bài tập đã giao cho lớp **`10A1`** (ví dụ **`Kiểm tra: Demo123`** tại **`/teaching/assignments/[id]`**), hoặc lướt nhanh **`/teaching`** (`Câu hỏi lớp hay sai nhất`).
      - `[Giới thiệu màn hình — 2–3s]` Giới thiệu đây là **Sổ điểm bài tập của Giáo viên**, giúp giáo viên theo dõi tiến độ nộp bài và kết quả tự chấm của cả `30` học sinh lớp `10A1`.
      - Chỉ 4 thẻ KPI trên đầu: **`Được giao` (`30`)**, **`Đã nộp` (`1/30`)**, **`Chưa nộp` (`29`)**, **`Điểm TB (tự chấm)` (`4.00`)**.
      - Lướt nhanh bảng **`Bài nộp của học sinh`**: chỉ rõ dòng bài nộp + điểm số của `Nguyễn Văn An`, đồng thời chỉ 3 nút điều hành phía trên (**`Sửa / gia hạn`**, **`Đóng bài`**, **`Hủy bài`**).
   2. Chuyển sang **`/teaching/token-requests`** (**Yêu cầu token**).
-     - `[Giới thiệu màn hình — 2s]` Giải thích cơ chế phê duyệt phân cấp: giáo viên có thể tự trích từ hạn mức ngày của mình (`5.000` token) để cấp ngay cho học sinh, hoặc **chuyển lên School Admin** duyệt từ quỹ chung của trường.
-     - Tìm yêu cầu `500` token của `Nguyễn Văn An` → bấm **`Chuyển lên`** (`PENDING_ADMIN`).
+     - `[Giới thiệu màn hình — 2s]` Giải thích cơ chế phân cấp: giáo viên có hạn mức riêng mỗi ngày (`5.000` token) dùng chung cho AI và cấp cho học sinh; tại đây vừa xử lý yêu cầu học sinh, vừa xin thêm hạn mức cho chính mình khi hết hạn mức.
+     - **Thao tác 1 — Đẩy request của Học sinh lên School Admin:** Tìm yêu cầu `500` token của `Nguyễn Văn An` → bấm **`Chuyển lên`** (`PENDING_ADMIN`).
+     - **Thao tác 2 — Giáo viên tự xin thêm token:** Ngay ở khối **`Hạn mức token của bạn hôm nay`** phía trên, bấm **`Xin quản trị trường cấp thêm`** → trong hộp thoại **`Xin thêm hạn mức`**, nhập **`2000`**, lý do **`Cần thêm token hỗ trợ lớp 10A1 ôn tập AI`** → bấm **`Gửi yêu cầu`** (`PENDING_ADMIN`).
 - **Lời thoại gợi ý:**
-  > *"Chuyển sang cổng Giáo viên, cô Nguyễn Thị Lan mở Sổ điểm bài tập để đánh giá tức thì tỷ lệ hoàn thành và điểm trung bình tự chấm của cả lớp 10A1, có thể đóng bài hoặc gia hạn cho các em nộp muộn. Ngay sau đó ở mục Yêu cầu token, giáo viên tiếp nhận yêu cầu 500 token của học sinh An và chuyển tiếp lên Quản trị trường xét duyệt từ quỹ chung."*
+  > *"Chuyển sang cổng Giáo viên, cô Nguyễn Thị Lan mở Sổ điểm bài tập để đánh giá tức thì tỷ lệ hoàn thành và điểm trung bình tự chấm của cả lớp 10A1, có thể đóng bài hoặc gia hạn cho các em nộp muộn. Ngay sau đó ở mục Yêu cầu token, cô tiếp nhận yêu cầu 500 token của học sinh An và đẩy lên Quản trị trường xét duyệt từ quỹ chung; đồng thời giáo viên cũng gửi luôn một yêu cầu xin cấp thêm 2.000 token hạn mức ngày của mình để phục vụ hướng dẫn lớp ôn tập với AI."*
 
 ---
 
-## 3. Màn 3 — Đánh Giá Cấp Trường, Duyệt Token & Thanh Toán PayOS (3:15 – 5:20)
+## 3. Màn 3 — Đánh Giá Cấp Trường, Duyệt 2 Ticket Token & Thanh Toán PayOS (3:25 – 5:25)
 
 - **Màn hình (Profile 3 — `admin.bv26@baove26.edu.vn` / `12345678`):**
   1. Đứng tại **`/school`** (**Tổng quan trường**).
-     - `[Giới thiệu màn hình — 3s]` Điểm nhanh quỹ trường ở đầu trang (`1.016.747.684 / 1.016.750.000`, hạn mức `5.000`), sau đó chỉ thẳng vào **`Tình hình nộp bài`** toàn trường và các khối phân tích học tập & sử dụng AI ở giữa màn hình:
-       - Hàng KPI phân tích: `Điểm TB Quiz`, `Lượt làm Quiz`, `Token dùng trong kỳ`, `Tin nhắn AI trong kỳ`.
-       - Hai biểu đồ xu hướng và nhóm phân tích học tập ngay phía dưới: **`Nhân vật được trò chuyện nhiều nhất`**, **`Quiz của trường`** *(kết quả làm bài và những câu học sinh hay sai trong kỳ)*, rồi tới **`Token theo vai trò`** và **`Dùng token nhiều nhất`**.
+     - `[Giới thiệu màn hình — 3s]` Điểm nhanh quỹ trường ở đầu trang (`1.016.747.684 / 1.016.750.000`, hạn mức `5.000`), sau đó đi đúng trọng tâm quản trị toàn trường:
+       - **`Tình hình nộp bài`** toàn trường & **`Thi đua học tập & sử dụng AI giữa các lớp`** *(so sánh tỷ lệ hoàn thành bài tập, điểm trung bình, token AI giữa các lớp đang hoạt động — có thể đổi tiêu chí xếp hạng và click từng lớp xem chi tiết)*.
+       - **`Học sinh chăm chỉ nhất (Khen thưởng)`** & **`Học sinh cần nhắc nhở (Hỗ trợ / Phê bình)`** *(tổng hợp học sinh tích cực nhất và các em đang quá hạn / điểm dưới 5,0 toàn trường)*.
+       - **`Mức độ sử dụng toàn trường`**: 4 thẻ KPI (`Tỷ lệ hoạt động (7 ngày)`, `Token dùng trong kỳ`, `Tin nhắn AI trong kỳ`, `Phiên hội thoại trong kỳ`), biểu đồ xu hướng, **`Nhân vật được trò chuyện nhiều nhất`**, và **`Token theo vai trò`**.
   2. Chuyển sang **`/school/tokens`** (**Hạn mức token**).
-     - `[Giới thiệu màn hình — 2s]` Nói nhanh màn hình này đặt **`Yêu cầu chờ duyệt`** ngay đầu trang để School Admin xử lý nhanh, phía dưới là **`Mua thêm token`** qua PayOS và cấu hình hạn mức ngày HS/GV (chống lạm dụng quỹ chung).
-     - **Duyệt ticket của `Nguyễn Văn An` (ngay khối trên cùng):** Bấm **`Duyệt`** → *(tùy chọn 3s: thử gõ `600` cho thấy hệ thống chặn `"Không được vượt quá số token đã xin (500)"`)* → duyệt đúng **`500`** (`APPROVED`).
+     - `[Giới thiệu màn hình — 2s]` Nói nhanh màn hình này đặt **`Yêu cầu chờ duyệt`** ngay đầu trang để School Admin xử lý nhanh cả ticket của học sinh lẫn giáo viên, phía dưới là **`Mua thêm token`** qua PayOS và khối **`Hạn mức token mỗi ngày`** (cho phép chỉnh hạn mức mặc định theo ngày cho cả **`Mỗi học sinh`** lẫn **`Mỗi giáo viên`**).
+     - **Duyệt cả 2 ticket trong `Yêu cầu chờ duyệt (2)`:**
+       - **Ticket 1 — Học sinh `Nguyễn Văn An` (`500` token):** Bấm **`Duyệt`** → *(tùy chọn 3s: thử gõ `600` cho thấy hệ thống chặn `"Không được vượt quá số token đã xin (500)"`)* → duyệt đúng **`500`** (`APPROVED`).
+       - **Ticket 2 — Giáo viên `GV Nguyễn Thị Lan` (`2.000` token):** Bấm **`Duyệt`** → duyệt **`2000`** (`APPROVED`).
      - **Kéo tới khối `Mua thêm token`:** Nhập **`100000`** (`15.000đ`) → bấm **`Thanh toán qua PayOS`**.
      - Khi chuyển sang cổng **`pay.payos.vn`** (`15,000 VND`):
        - *Nếu muốn chốt giao dịch thật (10s):* Quét QR thanh toán 15k → tự redirect về `/school/tokens` với trạng thái `Đã thanh toán` và quỹ trường cộng `+100.000` token.
        - *Nếu không quét QR thật:* Dừng 2 giây chỉ mã QR & số tiền `15,000 VND` trên PayOS rồi bấm quay lại `/school/tokens` → chỉ đơn vừa tạo nằm ngay ở **`Lịch sử mua token`** (`Chờ thanh toán`, hiển thị đúng giờ Việt Nam `UTC+7`).
 - **Lời thoại gợi ý:**
-  > *"Ở góc nhìn Nhà trường `/school`, Ban giám hiệu nắm toàn cảnh tình hình học tập: nhân vật được học nhiều nhất, kết quả làm quiz và những câu hỏi học sinh hay sai trong kỳ để kịp thời điều chỉnh giảng dạy, cùng quỹ token 1,016 tỷ của trường. Tại trang Hạn mức token, School Admin duyệt cấp 500 token cho học sinh An — hệ thống cũng ràng buộc không cho duyệt vượt số đã xin. Khi quỹ chung gần cạn, nhà trường có thể nạp bổ sung trực tuyến qua cổng PayOS và theo dõi lịch sử giao dịch ngay bên dưới."*
+  > *"Ở góc nhìn Nhà trường `/school`, Ban giám hiệu nắm toàn cảnh tình hình nộp bài, bảng thi đua học tập & sử dụng AI giữa các lớp, danh sách học sinh chăm chỉ nhất để khen thưởng cùng nhóm học sinh cần nhắc nhở, hỗ trợ, bên cạnh quỹ token 1,016 tỷ và xu hướng sử dụng toàn trường. Tại trang Hạn mức token, School Admin xử lý ngay 2 yêu cầu ở đầu trang: duyệt 500 token cho học sinh An (hệ thống cũng ràng buộc không cho duyệt vượt số đã xin) và duyệt 2.000 token bổ sung hạn mức ngày cho giáo viên Lan. Bên dưới nhà trường còn cấu hình được hạn mức ngày cho cả học sinh lẫn giáo viên, và nạp thêm quỹ trực tuyến qua cổng PayOS."*
 
 ---
 
-## 4. Màn 4 — Đánh Giá Toàn Hệ Thống, Đối Soát Thanh Toán & Chốt Vòng Khép Kín (5:20 – 7:00)
+## 4. Màn 4 — Đánh Giá Toàn Hệ Thống, Đối Soát Thanh Toán & Chốt Vòng Khép Kín (5:25 – 7:00)
 
 - **Màn hình (System Admin + Quay lại Profile 1 Học sinh):**
   1. Đăng nhập **`systemadmin@historytalk.com` / `123456789`** → vào **`/staff/admin`** (**Tổng quan hệ thống**).
@@ -112,8 +118,8 @@
 
 | Điểm dễ vấp khi demo | Cách xử lý chuẩn |
 |---|---|
-| Học sinh `BV001` đã lỡ bấm xin token trước đó trong ngày (bị `MSG38`) | Trước buổi bảo vệ kiểm tra `BV001` chưa gửi request nào trong ngày UTC; nếu lỡ bấm khi test thì đổi dùng `bv002@baove26.edu.vn` (mật khẩu mặc định `HistoryTalk@2026` nếu chưa đổi lần đầu, hoặc `123456789` nếu đã đổi). |
-| Thấy `/school` hiện `Lớp năm học 2026–2027: 3` nhưng `Token theo lớp` liệt kê 4 lớp | Dữ liệu thực tế của `BV2-HCM` trên production đang có `10A1` (`30` HS, `ACTIVE`), `10A2` (`6` HS, `ARCHIVED`), `12A1` (`0` HS, `ARCHIVED`) thuộc năm `2026` và `11A1` (`0` HS) thuộc năm `2027`. Đây là dữ liệu thật đã setup từ trước; nếu hội đồng hỏi thì giải thích lớp `2027` là lớp chuẩn bị cho năm kế tiếp. |
+| Học sinh `BV001` đã lỡ bấm xin token trước đó trong ngày (bị `MSG38`) | Trước buổi bảo vệ kiểm tra cả `BV001` (nút tại `/profile?tab=billing`) và GV `gv.lan.tap1` (không còn ticket trùng chờ duyệt trong ngày UTC); nếu `BV001` lỡ bấm thì đổi dùng `bv002@baove26.edu.vn` (`HistoryTalk@2026` nếu chưa đổi lần đầu, hoặc `123456789` nếu đã đổi). |
+| Thấy `/school` hiện `Lớp năm học 2026–2027: 3` nhưng khi đổi bộ lọc sang `Tất cả trạng thái` ở `Thi đua giữa các lớp` thấy 4 lớp | Dữ liệu thực tế của `BV2-HCM` trên production đang có `10A1` (`30` HS, `ACTIVE`), `10A2` (`6` HS, `ARCHIVED`), `12A1` (`0` HS, `ARCHIVED`) thuộc năm `2026` và `11A1` (`0` HS) thuộc năm `2027` (mặc định bảng thi đua lọc `Lớp đang hoạt động`). Nếu hội đồng hỏi thì giải thích lớp `2027` là lớp chuẩn bị cho năm kế tiếp. |
 | Chuyển qua lại 4 tài khoản mất 30–40 giây gõ mật khẩu | Dùng sẵn **3 Chrome Profile** (HS ở Profile 1, GV ở Profile 2, Admin ở Profile 3) — chỉ `Alt + Tab` hoặc click icon cửa sổ là qua ngay màn tiếp theo. |
 | Muốn PayOS nhảy `Đã thanh toán` ngay lúc demo | Chuẩn bị sẵn app ngân hàng mở QR quét nhanh `15.000đ` (chỉ tốn 5–10s), còn nếu không muốn chuyển khoản thật thì dừng ở trang `pay.payos.vn` rồi back về show đơn `Chờ thanh toán` (hệ thống vẫn ghi nhận đúng đơn trên `/staff/admin/payment/history`). |
 | Hội đồng hỏi *"Sao không thấy bước tạo trường, tạo lớp và import hàng loạt học sinh?"* | Nhắc *"Thưa thầy, theo cấu trúc trình bày bọn em ưu tiên tập trung phần học tập và đánh giá; toàn bộ quy trình B2B Onboarding và Bulk CSV Import 30 học sinh bọn em đã xây dựng hoàn chỉnh và sẵn sàng mở demo ngay ở phần Q&A ạ"* → chuyển sang **Phụ lục A** bên dưới. |
@@ -123,7 +129,7 @@
 ## 6. Bộ Câu Hỏi Phản Biện Hội Đồng (Q&A)
 
 1. **"Hệ thống chấm điểm bài tập như thế nào? Có những tiêu chí gì để đánh giá học tập?"**
-   - *Trả lời:* Bài tập trắc nghiệm (`Quiz`) được hệ thống tự động chấm theo thang điểm `10` dựa trên đáp án đúng/sai ngay khi nộp; bài đọc tài liệu/visual story hoặc hội thoại nhập vai AI (`AI_CHAT_ROLEPLAY`) đánh giá hoàn thành dựa trên ngưỡng thời gian đọc tối thiểu hoặc số lượt tin nhắn tối thiểu giáo viên cấu hình. Toàn bộ kết quả tổng hợp lên 3 tầng: **Học sinh** (`/grades`), **Sổ điểm Giáo viên** (`/teaching/assignments/[id]`), và **Phân tích cấp Trường/Hệ thống** (`/school`, `/staff/admin` với thống kê `Câu hỏi hay sai nhất`).
+   - *Trả lời:* Bài tập trắc nghiệm (`Quiz`) được hệ thống tự động chấm theo thang điểm `10` dựa trên đáp án đúng/sai ngay khi nộp; bài đọc tài liệu/visual story hoặc hội thoại nhập vai AI (`AI_CHAT_ROLEPLAY`) đánh giá hoàn thành dựa trên ngưỡng thời gian đọc tối thiểu hoặc số lượt tin nhắn tối thiểu giáo viên cấu hình. Toàn bộ kết quả được phân tầng rõ theo 4 vai trò: **Học sinh** (`/grades` xem điểm và tiến độ cá nhân), **Giáo viên** (`/teaching` & `/teaching/assignments/[id]` xem sổ điểm lớp và `Câu hỏi lớp hay sai nhất`), **School Admin** (`/school` xem tình hình nộp bài toàn trường, bảng thi đua giữa các lớp và danh sách khen thưởng/nhắc nhở học sinh), và **System Admin** (`/staff/admin` giám sát xu hướng học tập toàn nền tảng).
 2. **"Tại sao phải thiết kế cơ chế xin token 3 cấp (HS → GV → School Admin) thay vì cho học sinh dùng không giới hạn hoặc nạp trực tiếp?"**
    - *Trả lời:* Hệ thống áp dụng kiến trúc **Pure Shared Pool Pay-As-You-Go**: toàn trường dùng chung một quỹ token lớn (`unallocatedTokenQuota`), mỗi học sinh bị giới hạn bởi trần ngày (`defaultDailyStudentQuota`, vd `5.000` token/ngày) để tránh một vài học sinh spam prompt làm cạn quỹ cả trường. Khi học sinh có nhu cầu ôn tập thật vượt trần ngày, luồng xin thêm token giúp giáo viên kiểm tra đúng đối tượng trước khi duyệt (từ hạn mức của GV hoặc chuyển lên School Admin trích từ quỹ chung), đồng thời BE chặn duyệt vượt quá số lượng học sinh đã xin và chặn spam trùng trong ngày (`MSG38`).
 3. **"Thanh toán PayOS xong làm sao đảm bảo tiền và token cộng đúng, không bị cộng trùng?"**

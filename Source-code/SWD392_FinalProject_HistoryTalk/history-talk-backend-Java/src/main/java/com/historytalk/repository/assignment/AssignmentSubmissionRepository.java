@@ -3,6 +3,8 @@ package com.historytalk.repository.assignment;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.repository.dashboard.AssignmentSubmissionStatsProjection;
+import com.historytalk.repository.dashboard.ClassroomLearningStatsProjection;
+import com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection;
 import com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -129,5 +131,82 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
     List<StudentClassroomAssignmentStatsProjection> getStudentAssignmentStatsByClassroomId(
             @Param("classroomId") UUID classroomId,
             @Param("studentUids") Collection<UUID> studentUids,
+            @Param("now") LocalDateTime now);
+
+    @Query(value = """
+            SELECT
+                a.classroom_id AS "classroomId",
+                COUNT(DISTINCT a.id) AS "totalAssignments",
+                COUNT(s.id) AS "totalSubmissions",
+                COUNT(CASE WHEN s.status IN ('SUBMITTED', 'LATE_SUBMITTED') THEN 1 END) AS "completedSubmissions",
+                AVG(CAST(s.score AS double precision)) AS "avgAssignmentScore"
+            FROM assignment_submission s
+            JOIN assignment a ON a.id = s.assignment_id
+            WHERE a.classroom_id IN (:classroomIds)
+              AND a.deleted_at IS NULL
+              AND a.status <> 'CANCELLED'
+            GROUP BY a.classroom_id
+            """, nativeQuery = true)
+    List<ClassroomLearningStatsProjection> getClassroomLearningStatsByClassroomIds(
+            @Param("classroomIds") Collection<UUID> classroomIds);
+
+    @Query(value = """
+            SELECT
+                u.uid AS "studentId",
+                u.student_code AS "studentCode",
+                u.full_name AS "fullName",
+                (SELECT c.class_name
+                 FROM class_student cs
+                 JOIN classroom c ON c.id = cs.classroom_id
+                 WHERE cs.student_id = u.uid
+                   AND cs.status = 'ACTIVE'
+                   AND c.deleted_at IS NULL
+                 ORDER BY CASE WHEN UPPER(COALESCE(c.status, 'ACTIVE')) = 'ACTIVE' THEN 0 ELSE 1 END,
+                          c.academic_year DESC,
+                          c.created_at DESC
+                 LIMIT 1) AS "className",
+                COALESCE(sub.total_assigned, 0) AS "totalAssigned",
+                COALESCE(sub.completed_assignments, 0) AS "completedAssignments",
+                COALESCE(sub.on_time_assignments, 0) AS "onTimeAssignments",
+                COALESCE(sub.overdue_pending_assignments, 0) AS "overduePendingAssignments",
+                sub.avg_assignment_score AS "avgAssignmentScore",
+                COALESCE(msg.ai_messages_count, 0) AS "aiMessagesCount",
+                COALESCE(msg.tokens_used_total, 0) AS "tokensUsedTotal"
+            FROM "user" u
+            LEFT JOIN (
+                SELECT
+                    s.student_id,
+                    COUNT(s.id) AS total_assigned,
+                    COUNT(CASE WHEN s.status IN ('SUBMITTED', 'LATE_SUBMITTED') THEN 1 END) AS completed_assignments,
+                    COUNT(CASE WHEN s.status = 'SUBMITTED' THEN 1 END) AS on_time_assignments,
+                    COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') AND a.deadline < :now THEN 1 END) AS overdue_pending_assignments,
+                    AVG(CAST(s.score AS double precision)) AS avg_assignment_score
+                FROM assignment_submission s
+                JOIN assignment a ON a.id = s.assignment_id
+                JOIN classroom c ON c.id = a.classroom_id
+                WHERE c.school_id = :schoolId
+                  AND c.deleted_at IS NULL
+                  AND a.deleted_at IS NULL
+                  AND a.status <> 'CANCELLED'
+                GROUP BY s.student_id
+            ) sub ON sub.student_id = u.uid
+            LEFT JOIN (
+                SELECT
+                    cs.uid AS student_uid,
+                    COUNT(m.message_id) AS ai_messages_count,
+                    COALESCE(SUM(COALESCE(m.token, 0)), 0) AS tokens_used_total
+                FROM message m
+                JOIN chat_session cs ON cs.session_id = m.session_id
+                WHERE m.deleted_at IS NULL
+                  AND cs.deleted_at IS NULL
+                GROUP BY cs.uid
+            ) msg ON msg.student_uid = u.uid
+            WHERE u.school_id = :schoolId
+              AND u.role = 'SCHOOL_STUDENT'
+              AND u.deleted_at IS NULL
+              AND (u.account_status IS NULL OR u.account_status <> 'DEACTIVATED')
+            """, nativeQuery = true)
+    List<SchoolStudentCompetitionProjection> getSchoolStudentCompetitionStats(
+            @Param("schoolId") UUID schoolId,
             @Param("now") LocalDateTime now);
 }

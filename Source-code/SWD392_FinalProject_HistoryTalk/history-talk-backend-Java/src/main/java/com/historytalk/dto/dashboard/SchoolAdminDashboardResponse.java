@@ -56,6 +56,13 @@ public class SchoolAdminDashboardResponse {
     @Builder.Default
     private List<ClassroomTokenUsageSummaryDto> topClassroomsByTokenUsage = new ArrayList<>();
 
+    // Khen thưởng & Cần nhắc nhở toàn trường (School Admin)
+    @Builder.Default
+    private List<StudentRecognitionItem> topDiligentStudents = new ArrayList<>();
+
+    @Builder.Default
+    private List<StudentRecognitionItem> studentsNeedingAttention = new ArrayList<>();
+
     // Tỷ lệ hoàn thành bài tập toàn trường
     private AssignmentStats assignmentStats;
 
@@ -67,6 +74,24 @@ public class SchoolAdminDashboardResponse {
     @Builder.Default
     private List<DashboardOverviewResponse.TopCharacterOverview> topLocalCharacters = new ArrayList<>();
     private DashboardQuizAnalyticsResponse.QuizSummary quiz;
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class StudentRecognitionItem {
+        private UUID studentId;
+        private String studentCode;
+        private String fullName;
+        private String className;
+        private long totalAssigned;
+        private long completedAssignments;
+        private long onTimeAssignments;
+        private long overduePendingAssignments;
+        private Double avgAssignmentScore;
+        private long aiMessagesCount;
+        private long tokensUsedTotal;
+    }
 
     @Data
     @NoArgsConstructor

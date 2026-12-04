@@ -980,4 +980,102 @@ class AnalyticsDashboardServiceImplTest {
         assertEquals(5L, item.getTotalAnswers());
         assertEquals(60.0, item.getWrongRate());
     }
+
+    @Test
+    @DisplayName("getClassroomsTokenUsage enriches classroom learning competition metrics")
+    void getClassroomsTokenUsage_EnrichesLearningCompetitionStats() {
+        UUID classId = UUID.randomUUID();
+        com.historytalk.repository.dashboard.ClassroomTokenUsageProjection classProj =
+                mock(com.historytalk.repository.dashboard.ClassroomTokenUsageProjection.class);
+        when(classProj.getClassroomId()).thenReturn(classId);
+        when(classProj.getClassName()).thenReturn("10A1");
+        when(classProj.getClassCode()).thenReturn("BV2HCM-10A1-2026");
+        when(classProj.getGradeLevel()).thenReturn(10);
+        when(classProj.getAcademicYear()).thenReturn(2026);
+        when(classProj.getStatus()).thenReturn("ACTIVE");
+        when(classProj.getTeacherName()).thenReturn("GV Nguyễn Thị Lan");
+        when(classProj.getStudentCount()).thenReturn(30L);
+        when(classProj.getTokensUsedTotal()).thenReturn(2004L);
+        when(classProj.getTokensUsedToday()).thenReturn(150L);
+
+        when(schoolRepository.existsById(schoolId)).thenReturn(true);
+        when(messageRepository.sumTokensUsedBySchoolStudents(schoolId)).thenReturn(2004L);
+        when(messageRepository.sumTokensUsedBySchoolTeachers(schoolId)).thenReturn(312L);
+        org.springframework.data.domain.Page<com.historytalk.repository.dashboard.ClassroomTokenUsageProjection> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(classProj));
+        when(classroomRepository.findClassroomTokenUsageList(
+                eq(schoolId), any(LocalDateTime.class), isNull(), isNull(), isNull(), isNull(), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(page);
+
+        com.historytalk.repository.dashboard.ClassroomLearningStatsProjection learnProj =
+                mock(com.historytalk.repository.dashboard.ClassroomLearningStatsProjection.class);
+        when(learnProj.getClassroomId()).thenReturn(classId);
+        when(learnProj.getTotalAssignments()).thenReturn(3L);
+        when(learnProj.getTotalSubmissions()).thenReturn(30L);
+        when(learnProj.getCompletedSubmissions()).thenReturn(21L);
+        when(learnProj.getAvgAssignmentScore()).thenReturn(8.126);
+        when(assignmentSubmissionRepository.getClassroomLearningStatsByClassroomIds(List.of(classId)))
+                .thenReturn(List.of(learnProj));
+
+        com.historytalk.dto.PaginatedResponse<com.historytalk.dto.dashboard.ClassroomTokenUsageSummaryDto> result =
+                dashboardService.getClassroomsTokenUsage(schoolId, null, null, null, null, org.springframework.data.domain.PageRequest.of(0, 50));
+
+        assertEquals(1, result.getContent().size());
+        com.historytalk.dto.dashboard.ClassroomTokenUsageSummaryDto dto = result.getContent().get(0);
+        assertEquals(3L, dto.getTotalAssignments());
+        assertEquals(30L, dto.getTotalSubmissions());
+        assertEquals(21L, dto.getCompletedSubmissions());
+        assertEquals(70.0, dto.getAssignmentCompletionRate());
+        assertEquals(8.13, dto.getAvgAssignmentScore());
+    }
+
+    @Test
+    @DisplayName("getSchoolAdminDashboard populates topDiligentStudents and studentsNeedingAttention in ranked order")
+    void getSchoolAdminDashboard_PopulatesDiligentAndAttentionStudents() {
+        when(schoolRepository.findById(schoolId)).thenReturn(Optional.of(school));
+
+        UUID diligentTopId = UUID.randomUUID();
+        UUID attentionTopId = UUID.randomUUID();
+
+        com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection diligentTop =
+                mock(com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection.class);
+        when(diligentTop.getStudentId()).thenReturn(diligentTopId);
+        when(diligentTop.getStudentCode()).thenReturn("BV001");
+        when(diligentTop.getFullName()).thenReturn("Nguyễn Văn An");
+        when(diligentTop.getClassName()).thenReturn("10A1");
+        when(diligentTop.getTotalAssigned()).thenReturn(4L);
+        when(diligentTop.getCompletedAssignments()).thenReturn(4L);
+        when(diligentTop.getOnTimeAssignments()).thenReturn(4L);
+        when(diligentTop.getOverduePendingAssignments()).thenReturn(0L);
+        when(diligentTop.getAvgAssignmentScore()).thenReturn(9.25);
+        when(diligentTop.getAiMessagesCount()).thenReturn(20L);
+        when(diligentTop.getTokensUsedTotal()).thenReturn(800L);
+
+        com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection attentionTop =
+                mock(com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection.class);
+        when(attentionTop.getStudentId()).thenReturn(attentionTopId);
+        when(attentionTop.getStudentCode()).thenReturn("BV009");
+        when(attentionTop.getFullName()).thenReturn("Đỗ Văn Bình");
+        when(attentionTop.getClassName()).thenReturn("10A1");
+        when(attentionTop.getTotalAssigned()).thenReturn(4L);
+        when(attentionTop.getCompletedAssignments()).thenReturn(1L);
+        when(attentionTop.getOnTimeAssignments()).thenReturn(0L);
+        when(attentionTop.getOverduePendingAssignments()).thenReturn(3L);
+        when(attentionTop.getAvgAssignmentScore()).thenReturn(3.5);
+        when(attentionTop.getAiMessagesCount()).thenReturn(2L);
+        when(attentionTop.getTokensUsedTotal()).thenReturn(50L);
+
+        when(assignmentSubmissionRepository.getSchoolStudentCompetitionStats(eq(schoolId), any(LocalDateTime.class)))
+                .thenReturn(List.of(attentionTop, diligentTop));
+
+        SchoolAdminDashboardResponse response = dashboardService.getSchoolAdminDashboard(schoolId);
+
+        assertEquals(2, response.getTopDiligentStudents().size());
+        assertEquals("BV001", response.getTopDiligentStudents().get(0).getStudentCode());
+        assertEquals(9.25, response.getTopDiligentStudents().get(0).getAvgAssignmentScore());
+
+        assertEquals(1, response.getStudentsNeedingAttention().size());
+        assertEquals("BV009", response.getStudentsNeedingAttention().get(0).getStudentCode());
+        assertEquals(3L, response.getStudentsNeedingAttention().get(0).getOverduePendingAssignments());
+    }
 }

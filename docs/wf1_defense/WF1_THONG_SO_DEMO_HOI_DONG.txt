@@ -20,6 +20,8 @@ SysAdmin Email     | systemadmin@historytalk.com
 SysAdmin Pass      | 123456789
 Req Token Amount   | 500
 Req Token Reason   | Cần thêm token để ôn tập lịch sử
+Teacher Req Token  | 2000
+Teacher Req Reason | Cần thêm token hỗ trợ lớp 10A1 ôn tập AI
 Test Over Approve  | 600
 PayOS Topup Token  | 100000
 
