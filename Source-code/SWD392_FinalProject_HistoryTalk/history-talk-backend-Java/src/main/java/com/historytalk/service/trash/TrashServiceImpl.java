@@ -69,6 +69,7 @@ public class TrashServiceImpl implements TrashService {
     @Transactional
     public BulkTrashActionResponse restoreCharacters(List<String> ids) {
         return apply(ids, id -> characterRepository.findById(id)
+                .filter(character -> character.getSchool() == null)
                 .map(character -> {
                     if (character.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Nhân vật không nằm trong thùng rác");
@@ -85,6 +86,7 @@ public class TrashServiceImpl implements TrashService {
     @Transactional
     public BulkTrashActionResponse restoreContexts(List<String> ids) {
         return apply(ids, id -> contextRepository.findById(id)
+                .filter(context -> context.getSchool() == null)
                 .map(context -> {
                     if (context.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Bối cảnh lịch sử không nằm trong thùng rác");
@@ -103,6 +105,7 @@ public class TrashServiceImpl implements TrashService {
     @Transactional
     public BulkTrashActionResponse restoreQuizzes(List<String> ids) {
         return apply(ids, id -> quizRepository.findById(id)
+                .filter(this::isGlobalQuiz)
                 .map(quiz -> {
                     if (quiz.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Quiz không nằm trong thùng rác");
@@ -117,6 +120,7 @@ public class TrashServiceImpl implements TrashService {
     @Transactional
     public BulkTrashActionResponse hardDeleteCharacters(List<String> ids) {
         return apply(ids, id -> characterRepository.findById(id)
+                .filter(character -> character.getSchool() == null)
                 .map(character -> {
                     if (character.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Nhân vật không nằm trong thùng rác");
@@ -131,6 +135,7 @@ public class TrashServiceImpl implements TrashService {
     @Transactional
     public BulkTrashActionResponse hardDeleteContexts(List<String> ids) {
         return apply(ids, id -> contextRepository.findById(id)
+                .filter(context -> context.getSchool() == null)
                 .map(context -> {
                     if (context.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Bối cảnh lịch sử không nằm trong thùng rác");
@@ -145,6 +150,7 @@ public class TrashServiceImpl implements TrashService {
     @Transactional
     public BulkTrashActionResponse hardDeleteQuizzes(List<String> ids) {
         return apply(ids, id -> quizRepository.findById(id)
+                .filter(this::isGlobalQuiz)
                 .map(quiz -> {
                     if (quiz.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Quiz không nằm trong thùng rác");
@@ -153,6 +159,10 @@ public class TrashServiceImpl implements TrashService {
                     return result(id, HARD_DELETED, "Đã xóa vĩnh viễn quiz");
                 })
                 .orElseGet(() -> result(id, NOT_FOUND, "Không tìm thấy quiz")));
+    }
+
+    private boolean isGlobalQuiz(Quiz quiz) {
+        return quiz != null && (quiz.getHistoricalContext() == null || quiz.getHistoricalContext().getSchool() == null);
     }
 
     private void hardDeleteCharacter(Character character) {

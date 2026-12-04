@@ -104,9 +104,9 @@ public class CharacterDocumentController {
      * Create/upload new document (Staff/Admin only)
      */
     @PostMapping
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Upload document", description = "Upload a new historical document (Staff/Admin only)")
+    @Operation(summary = "Upload document", description = "Upload a new global character document (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> createDocument(
             @Valid @RequestBody CreateCharacterDocumentRequest request) {
         
@@ -121,9 +121,9 @@ public class CharacterDocumentController {
      * Update document content/metadata (Staff/Admin only)
      */
     @PutMapping("/{docId}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Update document", description = "Update document content or metadata (Staff/Admin only)")
+    @Operation(summary = "Update document", description = "Update global character document content or metadata (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> updateDocument(
             @PathVariable String docId,
             @Valid @RequestBody UpdateCharacterDocumentRequest request) {
@@ -139,9 +139,9 @@ public class CharacterDocumentController {
      * Delete document
      */
     @DeleteMapping("/{docId}")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
-    @Operation(summary = "Delete document", description = "Delete a document")
+    @Operation(summary = "Delete document", description = "Delete a global character document (Content Admin only)")
     public ResponseEntity<ApiResponse<?>> deleteDocument(
             @PathVariable String docId) {
         

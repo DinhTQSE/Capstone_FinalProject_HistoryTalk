@@ -437,11 +437,11 @@ public class LocalContentServiceImpl implements LocalContentService {
                 .createdBy(teacher)
                 .build();
 
-        // Link to historical contexts if provided
+        // Link to historical contexts of the same school only (prevent cross-tenant / global linking)
         if (req.getContextIds() != null && !req.getContextIds().isEmpty()) {
             for (String ctxId : req.getContextIds()) {
-                localContextRepo.findById(UUID.fromString(ctxId))
-                        .ifPresent(hc -> character.getHistoricalContexts().add(hc));
+                HistoricalContext hc = requireLocalContext(UUID.fromString(ctxId), school.getId());
+                character.getHistoricalContexts().add(hc);
             }
         }
 
@@ -489,12 +489,12 @@ public class LocalContentServiceImpl implements LocalContentService {
             character.setContentScope(req.getContentScope());
         }
 
-        // Update linked contexts if provided
+        // Update linked contexts — every target context must belong to the same school
         if (req.getContextIds() != null) {
             character.getHistoricalContexts().clear();
             for (String ctxId : req.getContextIds()) {
-                localContextRepo.findById(UUID.fromString(ctxId))
-                        .ifPresent(hc -> character.getHistoricalContexts().add(hc));
+                HistoricalContext hc = requireLocalContext(UUID.fromString(ctxId), school.getId());
+                character.getHistoricalContexts().add(hc);
             }
         }
 
@@ -1226,7 +1226,7 @@ public class LocalContentServiceImpl implements LocalContentService {
             String contextId, CreateHistoricalContextDocumentRequest req, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        HistoricalContext ctx = requireLocalContext(UUID.fromString(contextId), schoolId);
+        HistoricalContext ctx = findLocalContextOwned(contextId, schoolId, teacher.getUid());
 
         DocumentType type = req.getType() != null ? req.getType() : DocumentType.TEXT;
         Document doc = Document.builder()
@@ -1253,7 +1253,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         }
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        HistoricalContext ctx = requireLocalContext(UUID.fromString(contextId), schoolId);
+        HistoricalContext ctx = findLocalContextOwned(contextId, schoolId, teacher.getUid());
 
         String resolvedTitle = StringUtils.hasText(title) ? title.trim()
                 : (file.getOriginalFilename() != null ? file.getOriginalFilename() : "Tài liệu PDF");
@@ -1307,7 +1307,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalContext(UUID.fromString(contextId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(contextId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(contextId)) || doc.getEntityType() != EntityType.CONTEXT) {
             throw new ResourceNotFoundException("Tài liệu không thuộc bối cảnh này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1334,7 +1334,7 @@ public class LocalContentServiceImpl implements LocalContentService {
             String characterId, CreateHistoricalContextDocumentRequest req, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
 
         DocumentType type = req.getType() != null ? req.getType() : DocumentType.TEXT;
         Document doc = Document.builder()
@@ -1361,7 +1361,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         }
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
 
         String resolvedTitle = StringUtils.hasText(title) ? title.trim()
                 : (file.getOriginalFilename() != null ? file.getOriginalFilename() : "Tài liệu PDF");
@@ -1415,7 +1415,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalCharacter(UUID.fromString(characterId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(characterId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(characterId)) || doc.getEntityType() != EntityType.CHARACTER) {
             throw new ResourceNotFoundException("Tài liệu không thuộc nhân vật này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1455,7 +1455,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalContext(UUID.fromString(contextId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(contextId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(contextId)) || doc.getEntityType() != EntityType.CONTEXT) {
             throw new ResourceNotFoundException("Tài liệu không thuộc bối cảnh này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1496,7 +1496,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalCharacter(UUID.fromString(characterId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(characterId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(characterId)) || doc.getEntityType() != EntityType.CHARACTER) {
             throw new ResourceNotFoundException("Tài liệu không thuộc nhân vật này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1533,7 +1533,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public void linkCharacterToContext(String characterId, String contextId, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
         HistoricalContext context = requireLocalContext(UUID.fromString(contextId), schoolId);
 
         if (!character.getHistoricalContexts().contains(context)) {
@@ -1548,7 +1548,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public void unlinkCharacterFromContext(String characterId, String contextId, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
         HistoricalContext context = requireLocalContext(UUID.fromString(contextId), schoolId);
 
         if (character.getHistoricalContexts().remove(context)) {
@@ -1702,23 +1702,21 @@ public class LocalContentServiceImpl implements LocalContentService {
     @Override
     @Transactional
     public QuizStaffResponse updateLocalQuiz(String quizId, UpdateQuizRequest request, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         return quizService.updateQuiz(quizId, request);
     }
 
     @Override
     @Transactional
     public void deleteLocalQuiz(String quizId, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         quizService.softDeleteQuiz(quizId);
     }
 
     @Override
     @Transactional
     public QuizStaffResponse togglePublishLocalQuiz(String quizId, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
-        var quiz = quizRepository.findById(UUID.fromString(quizId))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz"));
+        var quiz = requireOwnedLocalQuiz(quizId, principal);
         boolean nextPublished = !Boolean.TRUE.equals(quiz.getIsPublished());
         if (!nextPublished) {
             ensureNotReferencedByAssignment(
@@ -1729,6 +1727,24 @@ public class LocalContentServiceImpl implements LocalContentService {
         quiz.setIsPublished(nextPublished);
         quizRepository.save(quiz);
         return quizService.getQuizByIdForStaff(quizId);
+    }
+
+    private com.historytalk.entity.quiz.Quiz requireOwnedLocalQuiz(String quizId, UserPrincipal principal) {
+        UUID schoolId = resolveSchoolId(principal);
+        UUID teacherId = resolveUserId(principal);
+        var quiz = quizRepository.findById(UUID.fromString(quizId))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz"));
+        if (quiz.getDeletedAt() != null) {
+            throw new ResourceNotFoundException("Không tìm thấy quiz");
+        }
+        if (quiz.getHistoricalContext() == null || quiz.getHistoricalContext().getSchool() == null
+                || !quiz.getHistoricalContext().getSchool().getId().equals(schoolId)) {
+            throw new ForbiddenException(MSG11);
+        }
+        if (quiz.getCreatedBy() == null || !quiz.getCreatedBy().getUid().equals(teacherId)) {
+            throw new ForbiddenException(MSG11);
+        }
+        return quiz;
     }
 
     private void ensureNotReferencedByAssignment(
@@ -1742,21 +1758,21 @@ public class LocalContentServiceImpl implements LocalContentService {
     @Override
     @Transactional
     public QuestionResponse addLocalQuizQuestion(String quizId, QuestionRequest request, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         return quizService.addQuestion(quizId, request);
     }
 
     @Override
     @Transactional
     public void updateLocalQuizQuestion(String quizId, String questionId, QuestionRequest request, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         quizService.updateQuestion(quizId, questionId, request);
     }
 
     @Override
     @Transactional
     public void deleteLocalQuizQuestion(String quizId, String questionId, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         quizService.deleteQuestion(quizId, questionId);
     }
 

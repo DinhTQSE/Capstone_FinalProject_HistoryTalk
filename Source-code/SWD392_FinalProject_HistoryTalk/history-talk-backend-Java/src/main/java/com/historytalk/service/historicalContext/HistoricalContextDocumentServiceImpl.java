@@ -8,6 +8,7 @@ import com.historytalk.entity.document.Document;
 import com.historytalk.entity.user.User;
 import com.historytalk.entity.enums.DocumentType;
 import com.historytalk.entity.enums.EntityType;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.DocumentRepository;
@@ -155,6 +156,13 @@ public class HistoricalContextDocumentServiceImpl implements HistoricalContextDo
         User user = userRepository.findById(UUID.fromString(userId))
             .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng với ID: "+userId));
 
+        if (!isStaffOrAdmin(user.getRole() != null ? user.getRole().name() : null)) {
+            throw new ForbiddenException("Bạn không có quyền tạo tài liệu ở mục hệ thống");
+        }
+        if (context.getSchool() != null) {
+            throw new ForbiddenException("Không thể thêm tài liệu vào bối cảnh nội bộ của trường qua endpoint hệ thống");
+        }
+
         DocumentType type = request.getType() != null ? request.getType() : DocumentType.TEXT;
         DocumentProcessorStrategy processor = documentProcessorFactory.getStrategy(type);
         String committedContent = supabaseDocumentStorageService.commitStagingImages(request.getContent());
@@ -193,11 +201,12 @@ public class HistoricalContextDocumentServiceImpl implements HistoricalContextDo
             throw new ResourceNotFoundException("Không tìm thấy tài liệu: " + docId);
         }
         
-        // Staff/Admin can update any document
+        // Staff/Admin can update global documents only
         if (!isStaffOrAdmin(userRole)) {
             log.warn("Unauthorized update attempt on document {} by user {}", docId, userId);
-            throw new InvalidRequestException("Bạn không có quyền cập nhật tài liệu này");
+            throw new ForbiddenException("Bạn không có quyền cập nhật tài liệu này");
         }
+        assertGlobalParentContext(doc.getEntityId());
         
         if (request.getTitle() != null && !request.getTitle().isBlank()) {
             doc.setTitle(request.getTitle());
@@ -244,11 +253,12 @@ public class HistoricalContextDocumentServiceImpl implements HistoricalContextDo
             throw new ResourceNotFoundException("Không tìm thấy tài liệu: " + docId);
         }
         
-        // Staff/Admin can delete any document
+        // Staff/Admin can delete global documents only
         if (!isStaffOrAdmin(userRole)) {
             log.warn("Unauthorized delete attempt on document {} by user {}", docId, userId);
-            throw new InvalidRequestException("Bạn không có quyền xóa tài liệu này");
+            throw new ForbiddenException("Bạn không có quyền xóa tài liệu này");
         }
+        assertGlobalParentContext(doc.getEntityId());
 
         supabaseDocumentStorageService.deleteDocumentStorageAssets(doc.getFileUrl(), doc.getContent());
         documentRepository.delete(doc);
@@ -279,6 +289,16 @@ public class HistoricalContextDocumentServiceImpl implements HistoricalContextDo
 
     private String normalize(String value) {
         return value == null ? "" : value.trim();
+    }
+
+    private void assertGlobalParentContext(UUID contextId) {
+        if (contextId != null) {
+            contextRepository.findById(contextId)
+                    .filter(c -> c.getSchool() != null)
+                    .ifPresent(c -> {
+                        throw new ForbiddenException("Không thể sửa hoặc xóa tài liệu thuộc bối cảnh nội bộ của trường qua endpoint hệ thống");
+                    });
+        }
     }
 
     private boolean isStaffOrAdmin(String role) {

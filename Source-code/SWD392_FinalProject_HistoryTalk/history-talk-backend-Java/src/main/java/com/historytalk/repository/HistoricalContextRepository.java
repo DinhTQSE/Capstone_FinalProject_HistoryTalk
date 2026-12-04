@@ -22,6 +22,11 @@ public interface HistoricalContextRepository extends JpaRepository<HistoricalCon
 
        boolean existsByNameIgnoreCaseAndContextIdNot(String name, UUID contextId);
 
+       /** Name uniqueness for global contexts only, so school-local contexts never block or break global authoring. */
+       boolean existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNull(String name);
+
+       boolean existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(String name, UUID contextId);
+
        Page<HistoricalContext> findByCreatedByUid(UUID uid, Pageable pageable);
 
        @Query(value = """
