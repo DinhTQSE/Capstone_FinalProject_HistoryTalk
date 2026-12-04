@@ -34,8 +34,9 @@ import java.util.function.Predicate;
  *   <li>Staff (Content Admin, System Admin) see everything, drafts and deleted rows included.</li>
  *   <li>Global content (no school) is visible to everyone once published and not deleted.</li>
  *   <li>School-owned (local) content is visible only to users of the same school, and only once published,
- *       except that the author always sees their own drafts. Teachers and School Admins are NOT staff here:
- *       they manage local content through /teacher/local-contents and /school-admin/local-contents.</li>
+ *       except that the author and that school's School Admin always see unpublished drafts of their school.
+ *       Teachers and School Admins are NOT staff here: they manage local content through /teacher/local-contents
+ *       and /school-admin/local-contents.</li>
  * </ul>
  */
 @Component
@@ -66,11 +67,25 @@ public class ContentAccessPolicy {
                 ctx.getIsPublished(), ctx.getDeletedAt(), ctx.getCreatedBy(), currentUser());
     }
 
+    public boolean canView(HistoricalContext ctx, User viewer, String role) {
+        if (ctx == null) return false;
+        if (isStaff(role)) return true;
+        return canViewOwned(ctx.getSchool(), ctx.getContentScope(), ctx.getContextId(), EntityType.CONTEXT,
+                ctx.getIsPublished(), ctx.getDeletedAt(), ctx.getCreatedBy(), Optional.ofNullable(viewer));
+    }
+
     public boolean canView(Character character, String role) {
         if (character == null) return false;
         if (isStaff(role)) return true;
         return canViewOwned(character.getSchool(), character.getContentScope(), character.getCharacterId(), EntityType.CHARACTER,
                 character.getIsPublished(), character.getDeletedAt(), character.getCreatedBy(), currentUser());
+    }
+
+    public boolean canView(Character character, User viewer, String role) {
+        if (character == null) return false;
+        if (isStaff(role)) return true;
+        return canViewOwned(character.getSchool(), character.getContentScope(), character.getCharacterId(), EntityType.CHARACTER,
+                character.getIsPublished(), character.getDeletedAt(), character.getCreatedBy(), Optional.ofNullable(viewer));
     }
 
     /** A document is visible when it is not deleted and its parent context / character is visible. */
@@ -117,7 +132,7 @@ public class ContentAccessPolicy {
         if (user.getSchool() == null || !school.getId().equals(user.getSchool().getId())) return false;
 
         boolean isAuthor = createdBy != null && user.getUid().equals(createdBy.getUid());
-        if (isAuthor) return true;
+        if (isAuthor || user.getRole() == UserRole.SCHOOL_ADMIN) return true;
         if (!published) return false;
 
         if (scope == ContentScope.CLASS_ONLY) {

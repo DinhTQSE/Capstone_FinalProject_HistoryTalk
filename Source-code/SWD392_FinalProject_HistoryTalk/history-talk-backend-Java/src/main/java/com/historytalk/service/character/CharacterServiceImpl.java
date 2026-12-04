@@ -103,39 +103,13 @@ public class CharacterServiceImpl implements CharacterService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
 
-        UUID resolvedUserSchoolId = null;
-        boolean staffOrAdmin = isStaffOrAdmin(role);
-        if (!staffOrAdmin) {
-            if (!Boolean.TRUE.equals(context.getIsPublished()) || context.getDeletedAt() != null) {
-                throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
-            }
-            String userId = SecurityUtils.getUserId();
-            if (userId != null) {
-                try {
-                    resolvedUserSchoolId = userRepository.findById(UUID.fromString(userId))
-                            .map(User::getSchool)
-                            .map(com.historytalk.entity.school.School::getId)
-                            .orElse(null);
-                } catch (Exception ex) {
-                    log.debug("Error retrieving user school: {}", ex.getMessage());
-                }
-            }
-            if (context.getSchool() != null) {
-                if (resolvedUserSchoolId == null || !resolvedUserSchoolId.equals(context.getSchool().getId())) {
-                    throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
-                }
-            }
+        if (!contentAccessPolicy.canView(context, role)) {
+            throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
 
-        final UUID callerSchoolId = resolvedUserSchoolId;
-        boolean includeDraft = staffOrAdmin;
-        boolean includeDeleted = false;
-        List<Character> filteredCharacters = characterRepository.findByContextIdOrderByNameAsc(UUID.fromString(contextId), includeDraft, includeDeleted)
+        List<Character> filteredCharacters = characterRepository.findByContextIdOrderByNameAsc(UUID.fromString(contextId), true, false)
                 .stream()
-                .filter(c -> {
-                    if (c.getSchool() == null || staffOrAdmin) return true;
-                    return callerSchoolId != null && callerSchoolId.equals(c.getSchool().getId());
-                })
+                .filter(c -> contentAccessPolicy.canView(c, role))
                 .toList();
         return mapCharactersBatch(filteredCharacters);
     }
