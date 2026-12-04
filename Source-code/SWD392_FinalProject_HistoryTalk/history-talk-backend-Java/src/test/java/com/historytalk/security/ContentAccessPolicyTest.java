@@ -3,6 +3,7 @@ package com.historytalk.security;
 import com.historytalk.entity.character.Character;
 import com.historytalk.entity.document.Document;
 import com.historytalk.entity.enums.EntityType;
+import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -90,11 +91,16 @@ class ContentAccessPolicyTest {
     }
 
     @Test
-    void authorSeesOwnDraftButOtherTeacherOfSameSchoolOnlySeesPublished() {
+    void authorAndSameSchoolAdminSeeDraftButOtherTeacherOnlySeesPublished() {
         HistoricalContext draft = localDraftOf(teacherA);
 
         loginAs(teacherA);
         assertThat(policy.canView(draft, "TEACHER")).isTrue();
+
+        User schoolAdminA = User.builder().uid(UUID.randomUUID()).role(UserRole.SCHOOL_ADMIN).school(schoolA).build();
+        lenient().when(userRepository.findById(schoolAdminA.getUid())).thenReturn(Optional.of(schoolAdminA));
+        loginAs(schoolAdminA);
+        assertThat(policy.canView(draft, "SCHOOL_ADMIN")).isTrue();
 
         loginAs(teacherA2);
         assertThat(policy.canView(draft, "TEACHER")).isFalse();

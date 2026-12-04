@@ -8,6 +8,7 @@ import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.ContentScope;
 import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.UserRole;
+import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.ResourceNotFoundException;
@@ -18,6 +19,8 @@ import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.classroom.ClassStudentRepository;
+import com.historytalk.security.ContentAccessPolicy;
+import java.time.LocalDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -92,6 +95,11 @@ class ChatSessionClassOnlyIsolationTest {
 
     @BeforeEach
     void setUp() {
+        ContentAccessPolicy accessPolicy = new ContentAccessPolicy(userRepository, contextRepository, characterRepository);
+        ReflectionTestUtils.setField(accessPolicy, "classLocalContentRepository", classLocalContentRepository);
+        ReflectionTestUtils.setField(accessPolicy, "classStudentRepository", classStudentRepository);
+        ReflectionTestUtils.setField(chatSessionService, "contentAccessPolicy", accessPolicy);
+
         school = School.builder().id(UUID.randomUUID()).name("THPT A").build();
         author = User.builder().uid(UUID.randomUUID()).role(UserRole.TEACHER).school(school).build();
         assignedClassId = UUID.randomUUID();
@@ -172,5 +180,81 @@ class ChatSessionClassOnlyIsolationTest {
 
         assertThat(response.getCharacterId()).isEqualTo(classOnlyCharacter.getCharacterId().toString());
         verify(classStudentRepository, never()).findActiveClassroomsByStudentUid(any());
+    }
+
+    @Test
+    void authorTeacher_canChatWithUnpublishedLocalCharacterAndDraftContext() {
+        classOnlyCharacter.setIsPublished(false);
+        HistoricalContext draftContext = HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .name("Khởi nghĩa Hai Bà Trưng (nháp)")
+                .description("Bối cảnh nháp")
+                .isPublished(false)
+                .school(school)
+                .contentScope(ContentScope.CLASS_ONLY)
+                .createdBy(author)
+                .build();
+        classOnlyCharacter.getHistoricalContexts().add(draftContext);
+        ReflectionTestUtils.setField(request, "contextId", draftContext.getContextId().toString());
+
+        when(userRepository.findById(author.getUid())).thenReturn(Optional.of(author));
+        when(contextRepository.findById(draftContext.getContextId())).thenReturn(Optional.of(draftContext));
+
+        var response = chatSessionService.createSession(author.getUid().toString(), "TEACHER", request);
+
+        assertThat(response.getCharacterId()).isEqualTo(classOnlyCharacter.getCharacterId().toString());
+        assertThat(response.getContextId()).isEqualTo(draftContext.getContextId().toString());
+    }
+
+    @Test
+    void schoolAdminOfSameSchool_canChatWithUnpublishedLocalCharacter() {
+        classOnlyCharacter.setIsPublished(false);
+        User schoolAdmin = User.builder().uid(UUID.randomUUID()).role(UserRole.SCHOOL_ADMIN).school(school).build();
+        when(userRepository.findById(schoolAdmin.getUid())).thenReturn(Optional.of(schoolAdmin));
+
+        var response = chatSessionService.createSession(schoolAdmin.getUid().toString(), "SCHOOL_ADMIN", request);
+
+        assertThat(response.getCharacterId()).isEqualTo(classOnlyCharacter.getCharacterId().toString());
+    }
+
+    @Test
+    void studentAndOtherTeacher_cannotChatWithUnpublishedLocalCharacter() {
+        classOnlyCharacter.setIsPublished(false);
+        User student = student();
+        when(classStudentRepository.findActiveClassroomsByStudentUid(student.getUid()))
+                .thenReturn(List.of(Classroom.builder().id(assignedClassId).build()));
+
+        assertThatThrownBy(() -> chatSessionService.createSession(student.getUid().toString(), "SCHOOL_STUDENT", request))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        User otherTeacher = User.builder().uid(UUID.randomUUID()).role(UserRole.TEACHER).school(school).build();
+        when(userRepository.findById(otherTeacher.getUid())).thenReturn(Optional.of(otherTeacher));
+
+        assertThatThrownBy(() -> chatSessionService.createSession(otherTeacher.getUid().toString(), "TEACHER", request))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void contentAdmin_canChatWithUnpublishedGlobalCharacter_butNotSoftDeleted() {
+        User contentAdmin = User.builder().uid(UUID.randomUUID()).role(UserRole.CONTENT_ADMIN).build();
+        Character globalDraft = Character.builder()
+                .characterId(UUID.randomUUID())
+                .name("Ngô Quyền (nháp)")
+                .background("Nháp")
+                .isPublished(false)
+                .createdBy(contentAdmin)
+                .build();
+        CreateChatSessionRequest draftRequest = new CreateChatSessionRequest();
+        ReflectionTestUtils.setField(draftRequest, "characterId", globalDraft.getCharacterId().toString());
+
+        when(userRepository.findById(contentAdmin.getUid())).thenReturn(Optional.of(contentAdmin));
+        when(characterRepository.findById(globalDraft.getCharacterId())).thenReturn(Optional.of(globalDraft));
+
+        var response = chatSessionService.createSession(contentAdmin.getUid().toString(), "ROLE_CONTENT_ADMIN", draftRequest);
+        assertThat(response.getCharacterId()).isEqualTo(globalDraft.getCharacterId().toString());
+
+        globalDraft.setDeletedAt(LocalDateTime.now());
+        assertThatThrownBy(() -> chatSessionService.createSession(contentAdmin.getUid().toString(), "CONTENT_ADMIN", draftRequest))
+                .isInstanceOf(ResourceNotFoundException.class);
     }
 }

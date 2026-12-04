@@ -71,15 +71,11 @@ public class HistoricalContextDocumentServiceImpl implements HistoricalContextDo
         log.info("Fetching documents for context: {}", contextId);
         boolean isStaffOrAdmin = isStaffOrAdmin(userRole);
         
-        // If caller is customer/public, verify parent context exists, is published, and not deleted
+        // Delegate visibility (staff, author draft, school/class scope) to ContentAccessPolicy
         if (!isStaffOrAdmin) {
-            java.util.Optional<com.historytalk.entity.historicalContext.HistoricalContext> contextOpt = 
+            java.util.Optional<com.historytalk.entity.historicalContext.HistoricalContext> contextOpt =
                     contextRepository.findById(UUID.fromString(contextId));
-            if (contextOpt.isEmpty()) {
-                return java.util.Collections.emptyList();
-            }
-            com.historytalk.entity.historicalContext.HistoricalContext context = contextOpt.get();
-            if (!Boolean.TRUE.equals(context.getIsPublished()) || context.getDeletedAt() != null) {
+            if (contextOpt.isEmpty() || !contentAccessPolicy.canView(contextOpt.get(), userRole)) {
                 return java.util.Collections.emptyList();
             }
         }

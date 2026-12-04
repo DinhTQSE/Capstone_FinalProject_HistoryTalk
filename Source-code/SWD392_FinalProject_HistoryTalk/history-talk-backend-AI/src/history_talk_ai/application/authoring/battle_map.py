@@ -8,9 +8,10 @@ import base64
 import io
 import json
 import logging
+import math
 from typing import Literal
 
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
 from history_talk_ai.application.authoring.jobs import AuthoringInputError, Progress
@@ -252,6 +253,7 @@ def _prepare_image(data: bytes) -> tuple[str, int, int]:
         image.load()
     except Exception as exc:
         raise AuthoringInputError("File không phải ảnh hợp lệ.") from exc
+    image = ImageOps.exif_transpose(image)
     image = image.convert("RGB")
     image.thumbnail((_MAX_IMAGE_SIDE, _MAX_IMAGE_SIDE))
     buffer = io.BytesIO()
@@ -259,24 +261,59 @@ def _prepare_image(data: bytes) -> tuple[str, int, int]:
     return base64.b64encode(buffer.getvalue()).decode(), image.width, image.height
 
 
-def to_percent(point, width: int, height: int) -> tuple[float, float] | None:
-    """
-    The model is asked for 0–1000 coordinates, but Qwen vision models sometimes answer in pixels of the image
-    they were given. Values above 1000 can only be pixels.
-    """
+CoordinateSpace = Literal["ratio", "pixels", "norm1000"]
+
+
+def _parse_point(point) -> tuple[float, float] | None:
     if not isinstance(point, (list, tuple)) or len(point) != 2:
         return None
     try:
         x, y = float(point[0]), float(point[1])
     except (TypeError, ValueError):
         return None
-    if x < 0 or y < 0:
+    if not (math.isfinite(x) and math.isfinite(y)) or x < 0 or y < 0:
         return None
-    if max(x, y) <= 1000:
-        px, py = x / 10, y / 10
-    else:
+    return x, y
+
+
+def _detect_coordinate_space(points: list[tuple[float, float]], width: int, height: int) -> CoordinateSpace:
+    """
+    Infers the coordinate system for the whole model response so every landmark in a batch is
+    converted consistently (never mixing pixel coordinates and 0-1000 coordinates in the same image).
+    """
+    if not points:
+        return "norm1000"
+    if any(x > 1000 or y > 1000 for x, y in points):
+        return "pixels"
+    if all(x <= 1.0 and y <= 1.0 for x, y in points) and any(x > 0 or y > 0 for x, y in points):
+        return "ratio"
+    return "norm1000"
+
+
+def to_percent(
+    point,
+    width: int,
+    height: int,
+    space: CoordinateSpace | None = None,
+) -> tuple[float, float] | None:
+    """
+    Converts a model-returned [x, y] point to image percentages (0-100).
+    Supports 0-1000 normalized coordinates, 0-1 ratios, and image pixel coordinates.
+    """
+    parsed = _parse_point(point)
+    if parsed is None:
+        return None
+    x, y = parsed
+    resolved = space or _detect_coordinate_space([parsed], width, height)
+    if resolved == "pixels":
+        if width <= 0 or height <= 0:
+            return None
         px, py = x / width * 100, y / height * 100
-    if px > 100 or py > 100:
+    elif resolved == "ratio":
+        px, py = x * 100, y * 100
+    else:
+        px, py = x / 10, y / 10
+    if px < 0 or py < 0 or px > 100 or py > 100:
         return None
     return round(px, 1), round(py, 1)
 
@@ -312,10 +349,20 @@ async def locate_anchors(image_url: str | None, image_base64: str | None, anchor
         logger.warning(f"Locate model did not return JSON: {content[:200]}")
         found = {}
 
+    raw_points = [
+        parsed
+        for anchor in anchors
+        for item in [found.get(anchor["id"]) or {}]
+        if item.get("found")
+        for parsed in [_parse_point(item.get("point"))]
+        if parsed is not None
+    ]
+    space = _detect_coordinate_space(raw_points, width, height)
+
     results = []
     for anchor in anchors:
         item = found.get(anchor["id"]) or {}
-        position = to_percent(item.get("point"), width, height) if item.get("found") else None
+        position = to_percent(item.get("point"), width, height, space=space) if item.get("found") else None
         if position is None:
             results.append({"id": anchor["id"], "found": False})
             continue
