@@ -549,6 +549,57 @@ class PaymentServiceTest {
     }
 
     @Test
+    @DisplayName("createSchoolTokenPurchase - an abandoned open top-up is cancelled before the new checkout")
+    void createSchoolTokenPurchase_openOrderExists_cancelsItFirst() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        AuthenticatedPrincipal principal = new AuthenticatedPrincipal(
+                "admin@school.edu.vn", adminId.toString(), "SCHOOL_ADMIN");
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, List.of(new SimpleGrantedAuthority("ROLE_SCHOOL_ADMIN"))));
+        School school = School.builder().id(UUID.randomUUID()).name("Trường THPT Lê Quý Đôn").schoolCode("LQD-HCM").build();
+        User schoolAdmin = User.builder().uid(adminId).userName("lqd_admin").school(school).role(UserRole.SCHOOL_ADMIN).build();
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(schoolAdmin));
+
+        PaymentOrder old = PaymentOrder.builder()
+                .orderId(UUID.randomUUID())
+                .user(schoolAdmin)
+                .school(school)
+                .orderType(PaymentOrderType.SCHOOL_TOKEN_TOPUP)
+                .orderCode(OLD_CODE)
+                .amount(15_000)
+                .status(PaymentOrderStatus.PENDING)
+                .expiredAt(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(10))
+                .build();
+        when(paymentOrderRepository.findOrderCodesByUserAndStatusAndType(
+                adminId, PaymentOrderStatus.PENDING, PaymentOrderType.SCHOOL_TOKEN_TOPUP)).thenReturn(List.of(OLD_CODE));
+        when(paymentOrderRepository.findByOrderCodeForUpdate(OLD_CODE)).thenReturn(Optional.of(old));
+
+        CreatePaymentLinkResponse linkResp = mock(CreatePaymentLinkResponse.class);
+        when(payOSConfig.getReturnUrl()).thenReturn("https://app.historytalk.vn/return");
+        when(payOSConfig.getCancelUrl()).thenReturn("https://app.historytalk.vn/cancel");
+        when(linkResp.getCheckoutUrl()).thenReturn("https://pay.payos.vn/web/1000");
+        when(payOS.paymentRequests().create(any(CreatePaymentLinkRequest.class))).thenReturn(linkResp);
+        when(paymentOrderRepository.save(any(PaymentOrder.class))).thenAnswer(inv -> {
+            PaymentOrder o = inv.getArgument(0);
+            if (o.getOrderId() == null) {
+                o.setOrderId(UUID.randomUUID());
+            }
+            return o;
+        });
+
+        SchoolTokenPurchaseResponse resp = paymentService.createSchoolTokenPurchase(
+                CreateSchoolTokenPurchaseRequest.builder().tokens(100_000L).build());
+
+        verify(payOS.paymentRequests()).cancel(OLD_CODE, CANCEL_REASON);
+        assertThat(old.getStatus()).isEqualTo(PaymentOrderStatus.CANCELLED);
+        verify(paymentOrderRepository).saveAndFlush(old);
+        assertThat(resp.getOrderCode()).isNotEqualTo(OLD_CODE);
+        assertThat(resp.getStatus()).isEqualTo("PENDING");
+
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
     @DisplayName("getSchoolTokenPurchaseHistory - Success returns paginated purchases")
     void getSchoolTokenPurchaseHistory_Success() {
         UUID adminId = UUID.randomUUID();

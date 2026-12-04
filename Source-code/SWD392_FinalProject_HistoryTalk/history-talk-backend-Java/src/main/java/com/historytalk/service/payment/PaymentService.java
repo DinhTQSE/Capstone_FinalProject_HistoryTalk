@@ -83,7 +83,7 @@ public class PaymentService {
         UpgradeQuote quote = resolveQuote(uid, plan, now);
 
         // One open tier checkout per user, so two orders can never spend the same upgrade credit
-        closeOpenTierOrders(uid, now);
+        closeOpenOrders(uid, PaymentOrderType.TIER_SUBSCRIPTION, now);
 
         Instant expiredAtInstant = Instant.now().plus(15, ChronoUnit.MINUTES);
         long payosExpiredAt = expiredAtInstant.getEpochSecond();
@@ -150,14 +150,16 @@ public class PaymentService {
     }
 
     /**
-     * Closes the user's open tier checkout before a new one is created (TECH-GUIDE §4.1: no double fulfillment).
+     * Closes the user's open checkouts of one kind before a new one is created (TECH-GUIDE §4.1: no double
+     * fulfillment). For school token top-ups this also keeps an abandoned checkout (PayOS page left with Back or a
+     * closed tab) from lingering as "Chờ thanh toán" next to the order that was actually paid.
      * Each order is re-read under its row lock; an order already closed meanwhile is left alone. If PayOS refuses
      * the cancel, its own link status decides: already cancelled/expired is recorded locally, anything else
      * (paid, processing) means the old order may still be fulfilled, so the new checkout is refused.
      */
-    private void closeOpenTierOrders(UUID uid, LocalDateTime now) {
+    private void closeOpenOrders(UUID uid, PaymentOrderType type, LocalDateTime now) {
         List<Long> openCodes = paymentOrderRepository.findOrderCodesByUserAndStatusAndType(
-                uid, PaymentOrderStatus.PENDING, PaymentOrderType.TIER_SUBSCRIPTION);
+                uid, PaymentOrderStatus.PENDING, type);
         for (Long code : openCodes) {
             PaymentOrder open = paymentOrderRepository.findByOrderCodeForUpdate(code)
                     .filter(o -> o.getStatus() == PaymentOrderStatus.PENDING)
@@ -173,8 +175,8 @@ public class PaymentService {
             // Flush now: Hibernate runs INSERTs before UPDATEs, so an unflushed close would let the new
             // PENDING row hit ux_payment_order_one_pending_tier while this row is still PENDING in the DB
             paymentOrderRepository.saveAndFlush(open);
-            log.info("Closed open tier order before new checkout: orderCode={}, user={}, status={}",
-                    code, uid, open.getStatus());
+            log.info("Closed open {} order before new checkout: orderCode={}, user={}, status={}",
+                    type, code, uid, open.getStatus());
         }
     }
 
@@ -491,6 +493,9 @@ public class PaymentService {
         if (amount < 2_000) {
             amount = 2_000;
         }
+
+        // One open top-up checkout per School Admin: buying again replaces an abandoned one.
+        closeOpenOrders(uid, PaymentOrderType.SCHOOL_TOKEN_TOPUP, LocalDateTime.now(ZoneOffset.UTC));
 
         Instant expiredAtInstant = Instant.now().plus(15, ChronoUnit.MINUTES);
         long payosExpiredAt = expiredAtInstant.getEpochSecond();
