@@ -175,9 +175,27 @@ public class LocalContentServiceImpl implements LocalContentService {
         if (StringUtils.hasText(req.getVideoUrl()))    ctx.setVideoUrl(req.getVideoUrl());
         if (req.getLatitude() != null)                 ctx.setLatitude(req.getLatitude());
         if (req.getLongitude() != null)                ctx.setLongitude(req.getLongitude());
-        if (req.getBattleMap() != null)                ctx.setBattleMap(serializeBattleMap(req.getBattleMap()));
+        if (req.getBattleMap() != null) {
+            String serializedBattleMap = serializeBattleMap(req.getBattleMap());
+            if (!com.historytalk.service.assignment.BattleMapScorer.isGradableMap(serializedBattleMap, objectMapper)) {
+                ensureNotReferencedByAssignment(
+                        com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
+                        ctx.getContextId(),
+                        "Không thể đổi lược đồ sang dạng không chấm được vì đang có bài tập thử thách trí nhớ bản đồ giao cho học sinh. Vui lòng hủy bài tập trước.");
+            }
+            ctx.setBattleMap(serializedBattleMap);
+        }
         // storyScript: absent key keeps the stored script, an explicit null deletes it
-        if (req.isStoryScriptPresent())                ctx.setStoryScript(StoryScripts.serialize(req.getStoryScript(), objectMapper));
+        if (req.isStoryScriptPresent()) {
+            String serializedStory = StoryScripts.serialize(req.getStoryScript(), objectMapper);
+            if (!com.historytalk.service.assignment.StoryScriptGrader.isPlayablePublished(serializedStory, objectMapper)) {
+                ensureNotReferencedByAssignment(
+                        com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING,
+                        ctx.getContextId(),
+                        "Không thể xóa hoặc gỡ xuất bản kịch bản Visual Novel vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+            }
+            ctx.setStoryScript(serializedStory);
+        }
 
         if (req.getIsPublished() != null) {
             ctx.setIsPublished(req.getIsPublished());
@@ -343,6 +361,14 @@ public class LocalContentServiceImpl implements LocalContentService {
                 com.historytalk.entity.enums.AssignmentType.CONTEXT_READING,
                 ctx.getContextId(),
                 "Không thể xóa bối cảnh vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+        ensureNotReferencedByAssignment(
+                com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
+                ctx.getContextId(),
+                "Không thể xóa bối cảnh vì đang có bài tập thử thách trí nhớ bản đồ giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+        ensureNotReferencedByAssignment(
+                com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING,
+                ctx.getContextId(),
+                "Không thể xóa bối cảnh vì đang có bài tập Visual Novel giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
         // The delete cascades to the context's quizzes, so an assigned quiz would vanish for its students
         if (ctx.getQuizzes() != null) {
             ctx.getQuizzes().stream()

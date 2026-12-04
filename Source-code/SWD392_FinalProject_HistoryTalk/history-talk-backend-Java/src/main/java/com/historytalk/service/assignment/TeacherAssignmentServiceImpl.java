@@ -1,5 +1,7 @@
 package com.historytalk.service.assignment;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.assignment.*;
 import com.historytalk.entity.assignment.Assignment;
@@ -48,6 +50,11 @@ import java.util.stream.Collectors;
 @Slf4j
 public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
+    private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
+    private static final int MIN_EXAM_QUESTION_COUNT = 3;
+    private static final int MAX_EXAM_QUESTION_COUNT = 10;
+    private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
+
     private final AssignmentRepository assignmentRepository;
     private final AssignmentSubmissionRepository assignmentSubmissionRepository;
     private final AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
@@ -85,7 +92,21 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                     case AI_CHAT_ROLEPLAY -> 5;
                     case QUIZ_TEST -> 1;
                     case CONTEXT_READING -> 180;
+                    case BATTLE_MAP_MEMORY -> 100;
+                    case VISUAL_NOVEL_READING -> 30;
                 };
+
+        if (request.getAssignmentType() == AssignmentType.BATTLE_MAP_MEMORY && minRequirement > 100) {
+            throw new InvalidRequestException("Ngưỡng độ chính xác bản đồ (minRequirement) tối đa là 100%");
+        }
+
+        Integer examQuestionCount = null;
+        if (request.getAssignmentType() == AssignmentType.AI_CHAT_ROLEPLAY) {
+            examQuestionCount = request.getExamQuestionCount() != null
+                    ? request.getExamQuestionCount()
+                    : DEFAULT_EXAM_QUESTION_COUNT;
+            validateExamQuestionCount(examQuestionCount);
+        }
 
         User teacher = userRepository.findById(teacherUid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin Giáo viên"));
@@ -100,6 +121,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .targetId(request.getTargetId())
                 .deadline(request.getDeadline())
                 .minRequirement(minRequirement)
+                .examQuestionCount(examQuestionCount)
                 .status(AssignmentStatus.ACTIVE)
                 .build();
 
@@ -136,6 +158,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .targetTitle(targetTitle)
                 .deadline(savedAssignment.getDeadline())
                 .minRequirement(savedAssignment.getMinRequirement())
+                .examQuestionCount(savedAssignment.getExamQuestionCount())
                 .status(savedAssignment.getStatus())
                 .totalStudents(submissions.size())
                 .submittedCount(0)
@@ -172,7 +195,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                     .collect(Collectors.toMap(AssignmentSubmissionBatchStatsProjection::getAssignmentId, Function.identity(), (k1, k2) -> k1));
 
             Set<UUID> contextIds = assignments.stream()
-                    .filter(a -> a.getAssignmentType() == AssignmentType.CONTEXT_READING && a.getTargetId() != null)
+                    .filter(a -> isContextBasedType(a.getAssignmentType()) && a.getTargetId() != null)
                     .map(Assignment::getTargetId)
                     .collect(Collectors.toSet());
             Map<UUID, String> contextMap = contextIds.isEmpty() ? Collections.emptyMap() :
@@ -206,7 +229,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 String targetTitle = "Nội dung bài tập";
                 if (a.getAssignmentType() != null && a.getTargetId() != null) {
                     switch (a.getAssignmentType()) {
-                        case CONTEXT_READING -> targetTitle = contextMap.getOrDefault(a.getTargetId(), "Unknown Context");
+                        case CONTEXT_READING, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING ->
+                                targetTitle = contextMap.getOrDefault(a.getTargetId(), "Unknown Context");
                         case AI_CHAT_ROLEPLAY -> targetTitle = charMap.getOrDefault(a.getTargetId(), "Unknown Character");
                         case QUIZ_TEST -> targetTitle = quizMap.getOrDefault(a.getTargetId(), "Unknown Quiz");
                     }
@@ -223,6 +247,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         .targetTitle(targetTitle)
                         .deadline(a.getDeadline())
                         .minRequirement(a.getMinRequirement())
+                        .examQuestionCount(a.getExamQuestionCount())
                         .status(a.getStatus())
                         .totalStudents(total)
                         .submittedCount(submitted)
@@ -282,6 +307,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .targetTitle(targetTitle)
                 .deadline(assignment.getDeadline())
                 .minRequirement(assignment.getMinRequirement())
+                .examQuestionCount(assignment.getExamQuestionCount())
                 .status(assignment.getStatus())
                 .totalAssignedStudents(submissions.size())
                 .totalSubmittedStudents(submittedCount)
@@ -312,7 +338,14 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             assignment.setDescription(request.getDescription());
         }
         if (request.getMinRequirement() != null && request.getMinRequirement() > 0) {
+            if (assignment.getAssignmentType() == AssignmentType.BATTLE_MAP_MEMORY && request.getMinRequirement() > 100) {
+                throw new InvalidRequestException("Ngưỡng độ chính xác bản đồ (minRequirement) tối đa là 100%");
+            }
             assignment.setMinRequirement(request.getMinRequirement());
+        }
+        if (request.getExamQuestionCount() != null && assignment.getAssignmentType() == AssignmentType.AI_CHAT_ROLEPLAY) {
+            validateExamQuestionCount(request.getExamQuestionCount());
+            assignment.setExamQuestionCount(request.getExamQuestionCount());
         }
         if (request.getStatus() != null) {
             if (request.getStatus() == AssignmentStatus.ACTIVE && assignment.getAssignmentType() != null) {
@@ -500,6 +533,19 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .originalScore(sub.getOriginalScore())
                 .invalidatedAt(sub.getInvalidatedAt())
                 .invalidationReason(sub.getInvalidationReason())
+                .chatSessionId(sub.getChatSessionId())
+                .examSessionId(sub.getExamSessionId())
+                .examScore(sub.getExamScore())
+                .examCorrectCount(sub.getExamCorrectCount())
+                .examPartialCount(sub.getExamPartialCount())
+                .examIncorrectCount(sub.getExamIncorrectCount())
+                .examTotalQuestions(sub.getExamTotalQuestions())
+                .mapAccuracyPercent(sub.getMapAccuracyPercent())
+                .mapResult(deserializeJsonSafely(sub.getMapResultJson()))
+                .vnCompletedNodesCount(sub.getVnCompletedNodesCount())
+                .vnQuizCorrectCount(sub.getVnQuizCorrectCount())
+                .vnQuizTotalCount(sub.getVnQuizTotalCount())
+                .vnEndNodeId(sub.getVnEndNodeId())
                 .build();
     }
 
@@ -517,15 +563,22 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private String validateAndGetTargetTitle(AssignmentType type, UUID targetId, UUID schoolId) {
         switch (type) {
             case CONTEXT_READING -> {
-                HistoricalContext context = historicalContextRepository.findById(targetId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Bối cảnh lịch sử không tồn tại với ID: " + targetId));
-                if (context.getSchool() != null) {
-                    if (!context.getSchool().getId().equals(schoolId)) {
-                        throw new AccessDeniedException("Bối cảnh địa phương này không thuộc trường của bạn");
-                    }
-                    if (!Boolean.TRUE.equals(context.getIsPublished())) {
-                        throw new InvalidRequestException("Bối cảnh địa phương chưa được School Admin phê duyệt");
-                    }
+                HistoricalContext context = validateAndGetHistoricalContext(targetId, schoolId);
+                return context.getName();
+            }
+            case BATTLE_MAP_MEMORY -> {
+                HistoricalContext context = validateAndGetHistoricalContext(targetId, schoolId);
+                if (!BattleMapScorer.isGradableMap(context.getBattleMap(), FALLBACK_OBJECT_MAPPER)) {
+                    throw new InvalidRequestException(
+                            "Bối cảnh này chưa có lược đồ trận đánh có thể chấm điểm (cần mode='custom', ảnh nền và ít nhất 1 ký hiệu chiến thuật)");
+                }
+                return context.getName();
+            }
+            case VISUAL_NOVEL_READING -> {
+                HistoricalContext context = validateAndGetHistoricalContext(targetId, schoolId);
+                if (!StoryScriptGrader.isPlayablePublished(context.getStoryScript(), FALLBACK_OBJECT_MAPPER)) {
+                    throw new InvalidRequestException(
+                            "Bối cảnh này chưa có kịch bản Visual Novel đã xuất bản để giao bài tập");
                 }
                 return context.getName();
             }
@@ -575,7 +628,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private String getTargetTitleSafely(AssignmentType type, UUID targetId) {
         try {
             switch (type) {
-                case CONTEXT_READING -> {
+                case CONTEXT_READING, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING -> {
                     return historicalContextRepository.findById(targetId).map(HistoricalContext::getName).orElse("Unknown Context");
                 }
                 case AI_CHAT_ROLEPLAY -> {
@@ -609,6 +662,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .targetTitle(getTargetTitleSafely(a.getAssignmentType(), a.getTargetId()))
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
+                .examQuestionCount(a.getExamQuestionCount())
                 .status(a.getStatus())
                 .totalStudents(total)
                 .submittedCount(submitted)
@@ -617,6 +671,50 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .notStartedCount(notStarted)
                 .createdAt(a.getCreatedAt())
                 .build();
+    }
+
+    private HistoricalContext validateAndGetHistoricalContext(UUID targetId, UUID schoolId) {
+        HistoricalContext context = historicalContextRepository.findById(targetId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bối cảnh lịch sử không tồn tại với ID: " + targetId));
+        if (context.getDeletedAt() != null) {
+            throw new ResourceNotFoundException("Bối cảnh lịch sử đã bị xóa với ID: " + targetId);
+        }
+        if (context.getSchool() != null) {
+            if (!context.getSchool().getId().equals(schoolId)) {
+                throw new AccessDeniedException("Bối cảnh địa phương này không thuộc trường của bạn");
+            }
+            if (!Boolean.TRUE.equals(context.getIsPublished())) {
+                throw new InvalidRequestException("Bối cảnh địa phương chưa được School Admin phê duyệt");
+            }
+        }
+        return context;
+    }
+
+    private void validateExamQuestionCount(int count) {
+        if (count < MIN_EXAM_QUESTION_COUNT) {
+            throw new InvalidRequestException("Số câu vấn đáp tối thiểu là " + MIN_EXAM_QUESTION_COUNT);
+        }
+        if (count > MAX_EXAM_QUESTION_COUNT) {
+            throw new InvalidRequestException("Số câu vấn đáp tối đa là " + MAX_EXAM_QUESTION_COUNT);
+        }
+    }
+
+    private boolean isContextBasedType(AssignmentType type) {
+        return type == AssignmentType.CONTEXT_READING
+                || type == AssignmentType.BATTLE_MAP_MEMORY
+                || type == AssignmentType.VISUAL_NOVEL_READING;
+    }
+
+    private Object deserializeJsonSafely(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return FALLBACK_OBJECT_MAPPER.readValue(json, new TypeReference<Object>() {});
+        } catch (Exception e) {
+            log.warn("Could not deserialize assignment submission JSON field: {}", e.getMessage());
+            return null;
+        }
     }
 
     private UserPrincipal resolvePrincipal(UserPrincipal principal) {

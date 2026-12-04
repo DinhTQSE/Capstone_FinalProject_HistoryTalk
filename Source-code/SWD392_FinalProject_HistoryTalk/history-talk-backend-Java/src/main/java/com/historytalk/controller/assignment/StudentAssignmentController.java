@@ -71,7 +71,7 @@ public class StudentAssignmentController {
 
     @PostMapping("/{assignmentId}/submit")
     @PreAuthorize("hasRole('SCHOOL_STUDENT')")
-    @Operation(summary = "Nộp bài tập và tự động chấm điểm trên Server (AI Chat count, QuizSession score, Reading duration)")
+    @Operation(summary = "Nộp bài tập và tự động chấm điểm trên Server (AI Chat+Exam 2 bước, Quiz, Reading, Battle Map Memory, Visual Novel)")
     public ResponseEntity<ApiResponse<StudentSubmissionResponse>> submitAssignment(
             @PathVariable UUID assignmentId,
             @RequestBody(required = false) SubmitAssignmentRequest request,
@@ -93,7 +93,7 @@ public class StudentAssignmentController {
 
     @PostMapping("/{assignmentId}/reading/heartbeat")
     @PreAuthorize("hasRole('SCHOOL_STUDENT')")
-    @Operation(summary = "Ghi nhận nhịp thời gian đọc thực tế (tạm dừng ngay khi học sinh rời tab)")
+    @Operation(summary = "Ghi nhận nhịp thời gian đọc thực tế cho CONTEXT_READING và VISUAL_NOVEL_READING (tạm dừng ngay khi học sinh rời tab)")
     public ResponseEntity<ApiResponse<ReadingHeartbeatResponse>> recordReadingHeartbeat(
             @PathVariable UUID assignmentId,
             @Valid @RequestBody ReadingHeartbeatRequest request,
