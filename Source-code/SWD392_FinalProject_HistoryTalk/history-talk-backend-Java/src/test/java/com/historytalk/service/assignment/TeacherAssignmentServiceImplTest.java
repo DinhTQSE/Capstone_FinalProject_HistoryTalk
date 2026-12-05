@@ -74,6 +74,8 @@ class TeacherAssignmentServiceImplTest {
     private QuizRepository quizRepository;
     @Mock
     private CharacterRepository characterRepository;
+    @Mock
+    private com.historytalk.repository.ClassLocalContentRepository classLocalContentRepository;
 
 
     @InjectMocks
@@ -103,6 +105,59 @@ class TeacherAssignmentServiceImplTest {
                 .build();
 
         teacherPrincipal = new UserPrincipal(teacher);
+    }
+
+    /** A published school context shared with chosen classes only. */
+    private HistoricalContext classOnlyContext(UUID contextId) {
+        return HistoricalContext.builder()
+                .contextId(contextId)
+                .name("Khởi nghĩa ở quê hương")
+                .school(school)
+                .isPublished(true)
+                .contentScope(com.historytalk.entity.enums.ContentScope.CLASS_ONLY)
+                .build();
+    }
+
+    private CreateAssignmentRequest readingOf(UUID contextId) {
+        return CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Đọc tư liệu quê hương")
+                .assignmentType(AssignmentType.CONTEXT_READING)
+                .targetId(contextId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(3))
+                .build();
+    }
+
+    @Test
+    @DisplayName("Không giao được nội dung 'Lớp được chọn' cho lớp chưa được chia sẻ, vì học sinh lớp đó không mở được")
+    void testCreateAssignment_ClassOnlyContextNotSharedWithClass_Rejected() {
+        UUID contextId = UUID.randomUUID();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(classOnlyContext(contextId)));
+        when(classLocalContentRepository.findClassIdsByEntityIdAndEntityType(contextId, com.historytalk.entity.enums.EntityType.CONTEXT))
+                .thenReturn(List.of(UUID.randomUUID()));
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class,
+                () -> teacherAssignmentService.createAssignment(readingOf(contextId), teacherPrincipal));
+
+        assertTrue(ex.getMessage().contains("chưa chia sẻ cho lớp 10A1"));
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Giao được nội dung 'Lớp được chọn' cho lớp đã được chia sẻ")
+    void testCreateAssignment_ClassOnlyContextSharedWithClass_Allowed() {
+        UUID contextId = UUID.randomUUID();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(classOnlyContext(contextId)));
+        when(classLocalContentRepository.findClassIdsByEntityIdAndEntityType(contextId, com.historytalk.entity.enums.EntityType.CONTEXT))
+                .thenReturn(List.of(classroomId));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
+
+        assertNotNull(teacherAssignmentService.createAssignment(readingOf(contextId), teacherPrincipal));
+        verify(assignmentRepository).save(any(Assignment.class));
     }
 
     @Test
