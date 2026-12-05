@@ -11,6 +11,8 @@ import com.historytalk.entity.character.Character;
 import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
+import com.historytalk.entity.enums.ContentScope;
+import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.quiz.Quiz;
@@ -18,6 +20,7 @@ import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
+import com.historytalk.repository.ClassLocalContentRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.QuizRepository;
 import com.historytalk.repository.UserRepository;
@@ -64,6 +67,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private final HistoricalContextRepository historicalContextRepository;
     private final CharacterRepository characterRepository;
     private final QuizRepository quizRepository;
+    private final ClassLocalContentRepository classLocalContentRepository;
 
     @Override
     @Transactional
@@ -80,6 +84,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         // 2. Validate Target ID theo loại bài tập & lấy Title
         String targetTitle = validateAndGetTargetTitle(request.getAssignmentType(), request.getTargetId(), schoolId);
+        ensureClassCanView(request.getAssignmentType(), request.getTargetId(), classroom);
 
         // 3. Validate Deadline
         if (!request.getDeadline().isAfter(LocalDateTime.now())) {
@@ -350,6 +355,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         if (request.getStatus() != null) {
             if (request.getStatus() == AssignmentStatus.ACTIVE && assignment.getAssignmentType() != null) {
                 validateAndGetTargetTitle(assignment.getAssignmentType(), assignment.getTargetId(), schoolId);
+                ensureClassCanView(assignment.getAssignmentType(), assignment.getTargetId(), assignment.getClassroom());
             }
             assignment.setStatus(request.getStatus());
         }
@@ -558,6 +564,41 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             throw new AccessDeniedException("Bạn không được phân công phụ trách lớp học này!");
         }
         return classroom;
+    }
+
+    /**
+     * School content shared with chosen classes only (CLASS_ONLY) opens for students of those classes alone
+     * (ContentAccessPolicy), and an assignment does not widen that. Assigning it to another class would give that
+     * class work its students cannot open, so it is refused. A quiz follows the scope of its context.
+     */
+    private void ensureClassCanView(AssignmentType type, UUID targetId, Classroom classroom) {
+        if (type == null || targetId == null || classroom == null) {
+            return;
+        }
+        switch (type) {
+            case CONTEXT_READING, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING -> historicalContextRepository.findById(targetId)
+                    .ifPresent(ctx -> requireSharedWith(ctx.getSchool() != null, ctx.getContentScope(), ctx.getContextId(),
+                            EntityType.CONTEXT, "Bối cảnh \"" + ctx.getName() + "\"", classroom));
+            case AI_CHAT_ROLEPLAY -> characterRepository.findById(targetId)
+                    .ifPresent(chr -> requireSharedWith(chr.getSchool() != null, chr.getContentScope(), chr.getCharacterId(),
+                            EntityType.CHARACTER, "Nhân vật \"" + chr.getName() + "\"", classroom));
+            case QUIZ_TEST -> quizRepository.findById(targetId)
+                    .map(Quiz::getHistoricalContext)
+                    .ifPresent(ctx -> requireSharedWith(ctx.getSchool() != null, ctx.getContentScope(), ctx.getContextId(),
+                            EntityType.CONTEXT, "Bối cảnh \"" + ctx.getName() + "\" của bộ đề này", classroom));
+            default -> { }
+        }
+    }
+
+    private void requireSharedWith(boolean schoolContent, ContentScope scope, UUID entityId, EntityType entityType,
+                                   String what, Classroom classroom) {
+        if (!schoolContent || scope != ContentScope.CLASS_ONLY) {
+            return;
+        }
+        if (!classLocalContentRepository.findClassIdsByEntityIdAndEntityType(entityId, entityType).contains(classroom.getId())) {
+            throw new InvalidRequestException(what + " chưa chia sẻ cho lớp " + classroom.getClassName()
+                    + ", nên học sinh lớp này không mở được. Hãy thêm lớp vào mục \"Ai thấy nội dung này\" hoặc chọn \"Toàn trường\".");
+        }
     }
 
     private String validateAndGetTargetTitle(AssignmentType type, UUID targetId, UUID schoolId) {
