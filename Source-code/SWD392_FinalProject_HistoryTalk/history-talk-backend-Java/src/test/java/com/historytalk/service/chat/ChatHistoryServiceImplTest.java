@@ -104,5 +104,33 @@ class ChatHistoryServiceImplTest {
         assertThat(groups.get(0).getSessions().get(0).getId()).isEqualTo(session2Id.toString());
         assertThat(groups.get(0).getSessions().get(0).getMessageCount()).isEqualTo(6);
         assertThat(groups.get(0).getSessions().get(0).getMode()).isEqualTo("EXAM");
+        assertThat(groups.get(0).isSchoolContent()).isFalse();
+    }
+
+    @Test
+    @DisplayName("getHistory flags a school's own character, so two same-name groups can be told apart")
+    void getHistory_SchoolCharacter_FlaggedAsSchoolContent() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        Character schoolCharacter = Character.builder()
+                .characterId(UUID.randomUUID())
+                .name("Ngô Quyền")
+                .school(com.historytalk.entity.school.School.builder().id(UUID.randomUUID()).name("THPT Demo").build())
+                .build();
+        ChatSession session = ChatSession.builder()
+                .sessionId(sessionId)
+                .character(schoolCharacter)
+                .mode(ChatSessionMode.CHAT)
+                .lastMessageAt(LocalDateTime.now())
+                .build();
+
+        when(chatSessionRepository.findAllByUserUid(userId, false)).thenReturn(List.of(session));
+        when(messageRepository.countMessagesBySessionIds(anyList())).thenReturn(List.<Object[]>of(new Object[]{sessionId, 1L}));
+        when(messageRepository.findLatestMessageContentBySessionIds(anyList())).thenReturn(List.of());
+
+        List<ChatHistoryGroupResponse> groups = chatHistoryService.getHistory(userId.toString());
+
+        assertThat(groups).hasSize(1);
+        assertThat(groups.get(0).isSchoolContent()).isTrue();
     }
 }
