@@ -644,7 +644,13 @@ public class AiServiceClient {
                 }
         }
 
-        public static CharacterPayload buildCharacterPayload(com.historytalk.entity.character.Character c) {
+        /**
+         * @param visibleContext keeps only the linked contexts the person talking may see: their names and
+         *                       descriptions go into the prompt and their ids scope the AI's document search.
+         */
+        public static CharacterPayload buildCharacterPayload(
+                        com.historytalk.entity.character.Character c,
+                        java.util.function.Predicate<com.historytalk.entity.historicalContext.HistoricalContext> visibleContext) {
                 String born = "";
                 if (c.getBornYear() != null) {
                         born = (c.getBornDay() != null ? c.getBornDay() + "/" : "") +
@@ -665,10 +671,13 @@ public class AiServiceClient {
                 }
                 String enhancedBackground = c.getBackground() != null ? c.getBackground() : "";
                 List<ContextSummaryPayload> contexts = null;
-                if (c.getHistoricalContexts() != null && !c.getHistoricalContexts().isEmpty()) {
+                List<com.historytalk.entity.historicalContext.HistoricalContext> linked = c.getHistoricalContexts() == null
+                                ? List.of()
+                                : c.getHistoricalContexts().stream().filter(visibleContext).toList();
+                if (!linked.isEmpty()) {
                         enhancedBackground += "\n\nCác sự kiện/bối cảnh lịch sử đã tham gia:\n";
                         contexts = new java.util.ArrayList<>();
-                        for (com.historytalk.entity.historicalContext.HistoricalContext ctx : c.getHistoricalContexts()) {
+                        for (com.historytalk.entity.historicalContext.HistoricalContext ctx : linked) {
                                 String description = ctx.getDescription() != null ? ctx.getDescription().strip() : "";
                                 if (description.length() > MAX_CONTEXT_DESCRIPTION_CHARS) {
                                         description = description.substring(0, MAX_CONTEXT_DESCRIPTION_CHARS) + "...";

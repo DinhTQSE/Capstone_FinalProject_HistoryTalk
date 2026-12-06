@@ -32,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -373,8 +374,9 @@ public class CharacterServiceImpl implements CharacterService {
         if (characters.isEmpty()) {
             return List.of();
         }
+        Predicate<HistoricalContext> visible = visibleContexts();
         Set<UUID> primaryContextIds = characters.stream()
-                .map(this::resolvePrimaryContext)
+                .map(c -> resolvePrimaryContext(c, visible))
                 .filter(java.util.Objects::nonNull)
                 .map(HistoricalContext::getContextId)
                 .collect(Collectors.toSet());
@@ -389,21 +391,31 @@ public class CharacterServiceImpl implements CharacterService {
 
         return characters.stream()
                 .map(c -> {
-                    HistoricalContext ctx = resolvePrimaryContext(c);
+                    HistoricalContext ctx = resolvePrimaryContext(c, visible);
                     List<Document> docs = ctx == null ? List.of() : docsByContextId.getOrDefault(ctx.getContextId(), List.of());
-                    return mapToResponse(c, ctx, docs);
+                    return mapToResponse(c, ctx, docs, visible);
                 })
                 .collect(Collectors.toList());
     }
 
     private CharacterResponse mapToResponse(Character character) {
-        HistoricalContext ctx = resolvePrimaryContext(character);
+        Predicate<HistoricalContext> visible = visibleContexts();
+        HistoricalContext ctx = resolvePrimaryContext(character, visible);
         List<Document> contextDocs = ctx == null ? List.of() : documentRepository
             .findByEntityIdAndEntityTypeOrderByUploadDateDesc(ctx.getContextId(), EntityType.CONTEXT, false);
-        return mapToResponse(character, ctx, contextDocs);
+        return mapToResponse(character, ctx, contextDocs, visible);
     }
 
-    private CharacterResponse mapToResponse(Character character, HistoricalContext ctx, List<Document> contextDocs) {
+    /**
+     * Linked contexts the caller may see. A school-wide character can be linked to a class-only, draft or hidden
+     * context: its name must not show in the character's card or chat panel for everyone else.
+     */
+    private Predicate<HistoricalContext> visibleContexts() {
+        return contentAccessPolicy.contextFilter(SecurityUtils.getRoleName());
+    }
+
+    private CharacterResponse mapToResponse(Character character, HistoricalContext ctx, List<Document> contextDocs,
+                                            Predicate<HistoricalContext> visible) {
         List<CharacterResponse.EventInfo> events = contextDocs.stream()
             .map(doc -> CharacterResponse.EventInfo.builder()
                 .id(doc.getDocId().toString())
@@ -414,6 +426,7 @@ public class CharacterServiceImpl implements CharacterService {
             .collect(Collectors.toList());
 
         List<CharacterResponse.ContextInfo> contexts = character.getHistoricalContexts() == null ? List.of() : character.getHistoricalContexts().stream()
+            .filter(visible)
             .map(hc -> CharacterResponse.ContextInfo.builder()
                 .contextId(hc.getContextId().toString())
                 .name(hc.getName())
@@ -502,10 +515,11 @@ public class CharacterServiceImpl implements CharacterService {
         return new HashSet<>(found);
     }
 
-    private HistoricalContext resolvePrimaryContext(Character character) {
+    private HistoricalContext resolvePrimaryContext(Character character, Predicate<HistoricalContext> visible) {
         if (character.getHistoricalContexts() == null) return null;
         return character.getHistoricalContexts()
                 .stream()
+                .filter(visible)
                 .sorted(Comparator.comparing(HistoricalContext::getContextId))
                 .findFirst()
                 .orElse(null);

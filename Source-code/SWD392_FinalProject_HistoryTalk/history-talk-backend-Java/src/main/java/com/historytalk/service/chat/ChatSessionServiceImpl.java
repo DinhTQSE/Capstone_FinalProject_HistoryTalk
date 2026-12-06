@@ -254,7 +254,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                 CharacterPronouns.selfOf(character),
                 CharacterPronouns.addressOf(character),
                 context != null ? context.getContextId().toString() : "00000000-0000-0000-0000-000000000000",
-                AiServiceClient.buildCharacterPayload(character),
+                AiServiceClient.buildCharacterPayload(character, contentAccessPolicy.contextFilter(user)),
                 context != null ? AiServiceClient.buildContextPayload(context) : null);
     }
 
