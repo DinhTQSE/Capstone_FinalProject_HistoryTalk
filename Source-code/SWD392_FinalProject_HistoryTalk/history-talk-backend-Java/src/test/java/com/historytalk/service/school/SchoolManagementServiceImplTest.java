@@ -370,5 +370,56 @@ class SchoolManagementServiceImplTest {
         assertThat(admin.getPassword()).isEqualTo("encoded-new-pwd");
         verify(userRepository).save(admin);
     }
-}
 
+    @Test
+    void createSchool_leavesThePolicyForTheSchoolAdminToAccept() {
+        CreateSchoolRequest request = CreateSchoolRequest.builder()
+                .name("Trường THPT Chu Văn An")
+                .address("10 Thụy Khuê, Tây Hồ, Hà Nội")
+                .contactEmail("contact@cva.edu.vn")
+                .packageType(EnterprisePackage.ENTERPRISE_SMALL)
+                .build();
+        when(schoolRepository.save(any(School.class))).thenAnswer(invocation -> {
+            School s = invocation.getArgument(0);
+            s.setId(UUID.randomUUID());
+            return s;
+        });
+
+        SchoolResponse response = schoolManagementService.createSchool(request);
+
+        assertThat(response.getLocalHistoryPolicyAccepted()).isFalse();
+        assertThat(response.getLocalHistoryPolicyAcceptedAt()).isNull();
+    }
+
+    @Test
+    void acceptLocalHistoryPolicy_recordsWhoAcceptedAndWhen() {
+        School school = School.builder().id(UUID.randomUUID()).name("THPT A").build();
+        UUID schoolAdmin = UUID.randomUUID();
+        when(schoolRepository.findById(school.getId())).thenReturn(java.util.Optional.of(school));
+        when(schoolRepository.save(school)).thenReturn(school);
+
+        SchoolResponse response = schoolManagementService.acceptLocalHistoryPolicy(school.getId(), schoolAdmin);
+
+        assertThat(response.getLocalHistoryPolicyAccepted()).isTrue();
+        assertThat(response.getLocalHistoryPolicyAcceptedAt()).isNotNull();
+        assertThat(school.getLocalHistoryPolicyAcceptedBy()).isEqualTo(schoolAdmin);
+    }
+
+    @Test
+    void acceptLocalHistoryPolicy_again_keepsTheFirstRecord() {
+        java.time.LocalDateTime firstAcceptedAt = java.time.LocalDateTime.of(2026, 9, 1, 8, 0);
+        UUID firstAdmin = UUID.randomUUID();
+        School school = School.builder().id(UUID.randomUUID()).name("THPT A")
+                .localHistoryPolicyAccepted(true)
+                .localHistoryPolicyAcceptedAt(firstAcceptedAt)
+                .localHistoryPolicyAcceptedBy(firstAdmin)
+                .build();
+        when(schoolRepository.findById(school.getId())).thenReturn(java.util.Optional.of(school));
+
+        schoolManagementService.acceptLocalHistoryPolicy(school.getId(), UUID.randomUUID());
+
+        assertThat(school.getLocalHistoryPolicyAcceptedAt()).isEqualTo(firstAcceptedAt);
+        assertThat(school.getLocalHistoryPolicyAcceptedBy()).isEqualTo(firstAdmin);
+        verify(schoolRepository, org.mockito.Mockito.never()).save(any(School.class));
+    }
+}

@@ -117,6 +117,14 @@ public class School {
     @Column(name = "local_history_policy_accepted", nullable = false)
     private Boolean localHistoryPolicyAccepted = false;
 
+    /** When a School Admin of the school accepted the local-history content policy (first sign-in). */
+    @Column(name = "local_history_policy_accepted_at")
+    private LocalDateTime localHistoryPolicyAcceptedAt;
+
+    /** The School Admin who accepted it. */
+    @Column(name = "local_history_policy_accepted_by", columnDefinition = "uuid")
+    private UUID localHistoryPolicyAcceptedBy;
+
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "status", length = 20, nullable = false)

@@ -125,10 +125,6 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
     public SchoolResponse createSchool(CreateSchoolRequest request) {
         String finalSchoolCode = resolveOrGenerateSchoolCode(request.getSchoolCode(), request.getName(), request.getAddress());
 
-        if (Boolean.FALSE.equals(request.getLocalHistoryPolicyAccepted())) {
-            throw new InvalidRequestException("Trường phải đồng ý với điều khoản nội dung lịch sử địa phương");
-        }
-
         int totalQuota = resolvePackageTokens(request.getPackageType());
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         int academicStartYear = today.getMonthValue() >= 6 ? today.getYear() : today.getYear() - 1;
@@ -162,7 +158,8 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
                 .renewedForNextYear(false)
                 .defaultDailyStudentQuota(defaultDailyQuota)
                 .defaultDailyTeacherQuota(defaultDailyTeacherQuota)
-                .localHistoryPolicyAccepted(true)
+                // The school itself accepts the local-history content policy: its School Admin is asked on first sign-in.
+                .localHistoryPolicyAccepted(false)
                 .build();
 
         School savedSchool = schoolRepository.save(school);
@@ -177,6 +174,21 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
     public SchoolResponse getSchoolById(UUID schoolId) {
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
+        return mapToSchoolResponse(school);
+    }
+
+    @Override
+    @Transactional
+    public SchoolResponse acceptLocalHistoryPolicy(UUID schoolId, UUID schoolAdminUid) {
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
+        if (!Boolean.TRUE.equals(school.getLocalHistoryPolicyAccepted())) {
+            school.setLocalHistoryPolicyAccepted(true);
+            school.setLocalHistoryPolicyAcceptedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
+            school.setLocalHistoryPolicyAcceptedBy(schoolAdminUid);
+            school = schoolRepository.save(school);
+            log.info("School Admin {} accepted the local-history content policy for school {}", schoolAdminUid, schoolId);
+        }
         return mapToSchoolResponse(school);
     }
 
@@ -420,6 +432,7 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
                 .maxStudents(school.getMaxStudents())
                 .maxTeachers(school.getMaxTeachers())
                 .localHistoryPolicyAccepted(school.getLocalHistoryPolicyAccepted())
+                .localHistoryPolicyAcceptedAt(school.getLocalHistoryPolicyAcceptedAt())
                 .status(school.getStatus())
                 .createdAt(school.getCreatedAt() != null ? school.getCreatedAt() : java.time.LocalDateTime.now(java.time.ZoneOffset.UTC))
                 .build();
