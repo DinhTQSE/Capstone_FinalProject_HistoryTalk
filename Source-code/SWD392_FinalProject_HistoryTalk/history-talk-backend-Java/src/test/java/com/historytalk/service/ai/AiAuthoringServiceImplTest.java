@@ -71,7 +71,8 @@ class AiAuthoringServiceImplTest {
     void setUp() {
         service = new AiAuthoringServiceImpl(aiServiceClient, contextRepository, characterRepository, userRepository,
                 objectMapper, new TransactionTemplate(mock(PlatformTransactionManager.class)),
-                dailyTokenAllowanceService, chatTokenCharger);
+                dailyTokenAllowanceService, chatTokenCharger,
+                new com.historytalk.security.ContentAccessPolicy(userRepository, contextRepository, characterRepository));
         context = HistoricalContext.builder()
                 .contextId(contextId)
                 .name("Trận Bạch Đằng")

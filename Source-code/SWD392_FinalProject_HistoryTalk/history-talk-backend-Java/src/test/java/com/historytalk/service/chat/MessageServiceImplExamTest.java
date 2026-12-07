@@ -75,7 +75,8 @@ class MessageServiceImplExamTest {
         service = new MessageServiceImpl(messageRepository, chatSessionRepository, aiServiceClient, objectMapper,
                 userRepository, gamificationService, dailyTokenAllowanceService, examSessionService,
                 new ChatTokenCharger(userRepository, dailyTokenAllowanceService),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)), featureAccessService);
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), featureAccessService,
+                new com.historytalk.security.ContentAccessPolicy(mock(com.historytalk.repository.UserRepository.class), mock(com.historytalk.repository.HistoricalContextRepository.class), mock(com.historytalk.repository.CharacterRepository.class)));
 
         session = ChatSession.builder()
                 .sessionId(UUID.randomUUID())

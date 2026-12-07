@@ -80,7 +80,8 @@ class ExamSessionServiceImplTest {
         service = new ExamSessionServiceImpl(messageRepository, chatSessionRepository,
                 new ChatTokenCharger(userRepository, dailyTokenAllowanceService),
                 aiServiceClient, new ObjectMapper(), gamificationService,
-                new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                new com.historytalk.security.ContentAccessPolicy(mock(com.historytalk.repository.UserRepository.class), mock(com.historytalk.repository.HistoricalContextRepository.class), mock(com.historytalk.repository.CharacterRepository.class)));
 
         user = new User();
         user.setUid(UUID.randomUUID());

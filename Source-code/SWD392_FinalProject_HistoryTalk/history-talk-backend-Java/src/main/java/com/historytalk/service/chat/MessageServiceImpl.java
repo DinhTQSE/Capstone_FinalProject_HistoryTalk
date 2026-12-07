@@ -65,6 +65,7 @@ public class MessageServiceImpl implements MessageService {
     private final ChatTokenCharger chatTokenCharger;
     private final TransactionTemplate transactionTemplate;
     private final FeatureAccessService featureAccessService;
+    private final com.historytalk.security.ContentAccessPolicy contentAccessPolicy;
     private final Set<UUID> activeChatUsers = ConcurrentHashMap.newKeySet();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -427,7 +428,7 @@ public class MessageServiceImpl implements MessageService {
                 session.getHistoricalContext() != null
                         ? session.getHistoricalContext().getContextId().toString()
                         : "00000000-0000-0000-0000-000000000000",
-                AiServiceClient.buildCharacterPayload(session.getCharacter()),
+                AiServiceClient.buildCharacterPayload(session.getCharacter(), contentAccessPolicy.contextFilter(session.getUser())),
                 session.getHistoricalContext() != null
                         ? AiServiceClient.buildContextPayload(session.getHistoricalContext())
                         : null,
