@@ -82,4 +82,25 @@ class ContextCascadeRestorerTest {
 
         verifyNoInteractions(quizRepository, chatSessionRepository, mapPinService);
     }
+
+    @Test
+    void restoreChildren_keepsQuizWithDuplicateTitleInTrash() {
+        UUID ctxId = UUID.randomUUID();
+        Quiz duplicate = Quiz.builder().quizId(UUID.randomUUID()).title("Quiz A").deletedAt(T).build();
+        Quiz unique = Quiz.builder().quizId(UUID.randomUUID()).title("Quiz B").deletedAt(T).build();
+        when(quizRepository.findByHistoricalContext_ContextIdAndDeletedAt(ctxId, T))
+                .thenReturn(List.of(duplicate, unique));
+        when(quizRepository.existsActiveByTitleInScopeAndQuizIdNot("Quiz A", null, duplicate.getQuizId()))
+                .thenReturn(true);
+        when(quizRepository.existsActiveByTitleInScopeAndQuizIdNot("Quiz B", null, unique.getQuizId()))
+                .thenReturn(false);
+        when(chatSessionRepository.findByHistoricalContext_ContextIdAndDeletedAt(ctxId, T)).thenReturn(List.of());
+
+        List<String> skipped = restorer.restoreChildren(ctxId, T);
+
+        assertThat(skipped).containsExactly("Quiz A");
+        assertThat(duplicate.getDeletedAt()).isEqualTo(T);
+        assertThat(unique.getDeletedAt()).isNull();
+        verify(quizRepository).saveAll(List.of(unique));
+    }
 }
