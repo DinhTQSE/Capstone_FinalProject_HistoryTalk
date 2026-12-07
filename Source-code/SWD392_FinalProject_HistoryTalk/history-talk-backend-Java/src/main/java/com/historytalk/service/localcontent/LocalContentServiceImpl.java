@@ -118,7 +118,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public LocalContentResponse createLocalContext(CreateLocalContextRequest req, UserPrincipal principal) {
         School school = resolveSchool(principal);
         if (!Boolean.TRUE.equals(school.getLocalHistoryPolicyAccepted())) {
-            throw new InvalidRequestException("Trường học chưa xác nhận chính sách nội dung lịch sử địa phương.");
+            throw new InvalidRequestException("Trường chưa xác nhận cam kết nội dung do giáo viên soạn. Vui lòng nhờ Quản trị viên trường đăng nhập và xác nhận trước.");
         }
         User teacher = resolveUser(principal);
 
@@ -436,7 +436,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public LocalContentResponse createLocalCharacter(CreateLocalCharacterRequest req, UserPrincipal principal) {
         School school = resolveSchool(principal);
         if (!Boolean.TRUE.equals(school.getLocalHistoryPolicyAccepted())) {
-            throw new InvalidRequestException("Trường học chưa xác nhận chính sách nội dung lịch sử địa phương.");
+            throw new InvalidRequestException("Trường chưa xác nhận cam kết nội dung do giáo viên soạn. Vui lòng nhờ Quản trị viên trường đăng nhập và xác nhận trước.");
         }
         User teacher = resolveUser(principal);
 

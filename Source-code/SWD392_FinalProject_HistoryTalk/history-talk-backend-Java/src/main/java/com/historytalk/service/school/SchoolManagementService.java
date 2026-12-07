@@ -18,6 +18,12 @@ public interface SchoolManagementService {
 
     SchoolResponse getSchoolById(UUID schoolId);
 
+    /**
+     * A School Admin accepts the local-history content policy for their school (asked on first sign-in).
+     * Until then, teachers cannot create local contexts or characters. Accepting again keeps the first record.
+     */
+    SchoolResponse acceptLocalHistoryPolicy(UUID schoolId, UUID schoolAdminUid);
+
     PaginatedResponse<SchoolResponse> getSchools(String search, Pageable pageable);
 
     SchoolAdminResponse createSchoolAdmin(CreateSchoolAdminRequest request);

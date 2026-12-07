@@ -489,6 +489,7 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
                 .maxStudents(school.getMaxStudents())
                 .maxTeachers(school.getMaxTeachers())
                 .localHistoryPolicyAccepted(school.getLocalHistoryPolicyAccepted())
+                .localHistoryPolicyAcceptedAt(school.getLocalHistoryPolicyAcceptedAt())
                 .status(school.getStatus())
                 .createdAt(school.getCreatedAt() != null ? school.getCreatedAt() : LocalDateTime.now(ZoneOffset.UTC))
                 .build();
