@@ -61,6 +61,7 @@ class GamificationServiceImplTest {
         user = User.builder()
                 .uid(userId)
                 .userName("student_gamification")
+                .role(com.historytalk.entity.enums.UserRole.CUSTOMER)
                 .token(1000)
                 .build();
 
@@ -239,6 +240,23 @@ class GamificationServiceImplTest {
                 saved.size() == 1
                         && saved.get(0).getProgress() == 1
                         && Boolean.TRUE.equals(saved.get(0).getCompleted())));
+    }
+
+    @Test
+    @DisplayName("Staff test chat (Content Admin, teacher) does not count towards the learners' daily quests")
+    void recordProgress_StaffRole_RecordsNothing() {
+        for (com.historytalk.entity.enums.UserRole role : List.of(
+                com.historytalk.entity.enums.UserRole.CONTENT_ADMIN,
+                com.historytalk.entity.enums.UserRole.TEACHER,
+                com.historytalk.entity.enums.UserRole.SCHOOL_ADMIN)) {
+            user.setRole(role);
+            when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+            gamificationService.recordProgress(userId.toString(), QuestType.CHAT);
+        }
+
+        verify(progressRepository, never()).saveAll(any());
+        verify(questRepository, never()).findByIsActiveTrueOrderByOrderIndexAsc();
     }
 
     @Test
