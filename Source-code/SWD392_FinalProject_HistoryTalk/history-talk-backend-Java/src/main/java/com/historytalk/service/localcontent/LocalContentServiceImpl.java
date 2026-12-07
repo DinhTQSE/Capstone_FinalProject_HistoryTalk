@@ -118,7 +118,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public LocalContentResponse createLocalContext(CreateLocalContextRequest req, UserPrincipal principal) {
         School school = resolveSchool(principal);
         if (!Boolean.TRUE.equals(school.getLocalHistoryPolicyAccepted())) {
-            throw new InvalidRequestException("Trường học chưa xác nhận chính sách nội dung lịch sử địa phương.");
+            throw new InvalidRequestException("Trường chưa xác nhận cam kết nội dung do giáo viên soạn. Vui lòng nhờ Quản trị viên trường đăng nhập và xác nhận trước.");
         }
         User teacher = resolveUser(principal);
 
@@ -175,9 +175,27 @@ public class LocalContentServiceImpl implements LocalContentService {
         if (StringUtils.hasText(req.getVideoUrl()))    ctx.setVideoUrl(req.getVideoUrl());
         if (req.getLatitude() != null)                 ctx.setLatitude(req.getLatitude());
         if (req.getLongitude() != null)                ctx.setLongitude(req.getLongitude());
-        if (req.getBattleMap() != null)                ctx.setBattleMap(serializeBattleMap(req.getBattleMap()));
+        if (req.getBattleMap() != null) {
+            String serializedBattleMap = serializeBattleMap(req.getBattleMap());
+            if (!com.historytalk.service.assignment.BattleMapScorer.isGradableMap(serializedBattleMap, objectMapper)) {
+                ensureNotReferencedByAssignment(
+                        com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
+                        ctx.getContextId(),
+                        "Không thể đổi lược đồ sang dạng không chấm được vì đang có bài tập thử thách trí nhớ bản đồ giao cho học sinh. Vui lòng hủy bài tập trước.");
+            }
+            ctx.setBattleMap(serializedBattleMap);
+        }
         // storyScript: absent key keeps the stored script, an explicit null deletes it
-        if (req.isStoryScriptPresent())                ctx.setStoryScript(StoryScripts.serialize(req.getStoryScript(), objectMapper));
+        if (req.isStoryScriptPresent()) {
+            String serializedStory = StoryScripts.serialize(req.getStoryScript(), objectMapper);
+            if (!com.historytalk.service.assignment.StoryScriptGrader.isPlayablePublished(serializedStory, objectMapper)) {
+                ensureNotReferencedByAssignment(
+                        com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING,
+                        ctx.getContextId(),
+                        "Không thể xóa hoặc gỡ xuất bản kịch bản Visual Novel vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+            }
+            ctx.setStoryScript(serializedStory);
+        }
 
         if (req.getIsPublished() != null) {
             ctx.setIsPublished(req.getIsPublished());
@@ -188,6 +206,9 @@ public class LocalContentServiceImpl implements LocalContentService {
 
         if (req.getClassIds() != null) {
             saveClassAssignments(ctx.getContextId(), EntityType.CONTEXT, req.getClassIds(), teacher.getUid(), school.getId());
+        }
+        if (req.getIsPublished() != null || req.getContentScope() != null || req.getClassIds() != null) {
+            ensureAssignedClassesKeepAccess(ctx);
         }
 
         // Checked last, against the context's final state (status, scope, classes) of this same request.
@@ -274,6 +295,7 @@ public class LocalContentServiceImpl implements LocalContentService {
             Set<UUID> contextClasses = new HashSet<>(classLocalContentRepo
                     .findClassIdsByEntityIdAndEntityType(ctx.getContextId(), EntityType.CONTEXT));
             if (characterProblem(c, ctx, contextClasses) != null) {
+                ensureStoryNotAssigned(ctx);
                 ctx.setStoryScript(StoryScripts.asDraft(ctx.getStoryScript(), objectMapper));
                 localContextRepo.save(ctx);
                 log.info("Local story of context {} moved to draft: character {} is no longer visible to its students",
@@ -293,6 +315,7 @@ public class LocalContentServiceImpl implements LocalContentService {
                 .map(id -> parseUuid(id).flatMap(localCharacterRepo::findById).orElse(null))
                 .anyMatch(c -> characterProblem(c, ctx, contextClasses) != null);
         if (hidden) {
+            ensureStoryNotAssigned(ctx);
             ctx.setStoryScript(StoryScripts.asDraft(ctx.getStoryScript(), objectMapper));
             log.info("Local story of context {} moved to draft: a speaker no longer covers the context's classes", ctx.getContextId());
         }
@@ -343,6 +366,14 @@ public class LocalContentServiceImpl implements LocalContentService {
                 com.historytalk.entity.enums.AssignmentType.CONTEXT_READING,
                 ctx.getContextId(),
                 "Không thể xóa bối cảnh vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+        ensureNotReferencedByAssignment(
+                com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
+                ctx.getContextId(),
+                "Không thể xóa bối cảnh vì đang có bài tập thử thách trí nhớ bản đồ giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+        ensureNotReferencedByAssignment(
+                com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING,
+                ctx.getContextId(),
+                "Không thể xóa bối cảnh vì đang có bài tập Visual Novel giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
         // The delete cascades to the context's quizzes, so an assigned quiz would vanish for its students
         if (ctx.getQuizzes() != null) {
             ctx.getQuizzes().stream()
@@ -405,7 +436,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public LocalContentResponse createLocalCharacter(CreateLocalCharacterRequest req, UserPrincipal principal) {
         School school = resolveSchool(principal);
         if (!Boolean.TRUE.equals(school.getLocalHistoryPolicyAccepted())) {
-            throw new InvalidRequestException("Trường học chưa xác nhận chính sách nội dung lịch sử địa phương.");
+            throw new InvalidRequestException("Trường chưa xác nhận cam kết nội dung do giáo viên soạn. Vui lòng nhờ Quản trị viên trường đăng nhập và xác nhận trước.");
         }
         User teacher = resolveUser(principal);
 
@@ -437,11 +468,11 @@ public class LocalContentServiceImpl implements LocalContentService {
                 .createdBy(teacher)
                 .build();
 
-        // Link to historical contexts if provided
+        // Link to historical contexts of the same school only (prevent cross-tenant / global linking)
         if (req.getContextIds() != null && !req.getContextIds().isEmpty()) {
             for (String ctxId : req.getContextIds()) {
-                localContextRepo.findById(UUID.fromString(ctxId))
-                        .ifPresent(hc -> character.getHistoricalContexts().add(hc));
+                HistoricalContext hc = requireLocalContext(UUID.fromString(ctxId), school.getId());
+                character.getHistoricalContexts().add(hc);
             }
         }
 
@@ -489,17 +520,20 @@ public class LocalContentServiceImpl implements LocalContentService {
             character.setContentScope(req.getContentScope());
         }
 
-        // Update linked contexts if provided
+        // Update linked contexts — every target context must belong to the same school
         if (req.getContextIds() != null) {
             character.getHistoricalContexts().clear();
             for (String ctxId : req.getContextIds()) {
-                localContextRepo.findById(UUID.fromString(ctxId))
-                        .ifPresent(hc -> character.getHistoricalContexts().add(hc));
+                HistoricalContext hc = requireLocalContext(UUID.fromString(ctxId), school.getId());
+                character.getHistoricalContexts().add(hc);
             }
         }
 
         if (req.getClassIds() != null) {
             saveClassAssignments(character.getCharacterId(), EntityType.CHARACTER, req.getClassIds(), teacher.getUid(), school.getId());
+        }
+        if (req.getIsPublished() != null || req.getContentScope() != null || req.getClassIds() != null) {
+            ensureAssignedClassesKeepAccess(character);
         }
 
         Character saved = localCharacterRepo.save(character);
@@ -600,6 +634,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         HistoricalContext ctx = findLocalContextOwned(contextId, school.getId(), teacher.getUid());
 
         applyStatus(ctx, req.getStatus(), req.getNote(), teacher);
+        ensureAssignedClassesKeepAccess(ctx);
         ctx = localContextRepo.save(ctx);
         log.info("Teacher {} set local context {} to status={}", teacher.getUid(), ctx.getContextId(), req.getStatus());
         return mapContextToResponse(ctx);
@@ -613,6 +648,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         Character character = findLocalCharacterOwned(characterId, school.getId(), teacher.getUid());
 
         applyStatus(character, req.getStatus(), req.getNote(), teacher);
+        ensureAssignedClassesKeepAccess(character);
         Character saved = localCharacterRepo.save(character);
         draftStoriesHiding(saved, saved.getHistoricalContexts());
         log.info("Teacher {} set local character {} to status={}", teacher.getUid(), saved.getCharacterId(), req.getStatus());
@@ -672,6 +708,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         HistoricalContext ctx = requireLocalContext(UUID.fromString(contextId), schoolId);
 
         applyStatus(ctx, req.getStatus(), req.getNote(), admin);
+        ensureAssignedClassesKeepAccess(ctx);
         ctx = localContextRepo.save(ctx);
         log.info("School Admin {} set local context {} to status={}", admin.getUid(), ctx.getContextId(), req.getStatus());
         return mapContextToResponse(ctx);
@@ -686,6 +723,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
 
         applyStatus(character, req.getStatus(), req.getNote(), admin);
+        ensureAssignedClassesKeepAccess(character);
         Character saved = localCharacterRepo.save(character);
         draftStoriesHiding(saved, saved.getHistoricalContexts());
         log.info("School Admin {} set local character {} to status={}", admin.getUid(), saved.getCharacterId(), req.getStatus());
@@ -866,7 +904,12 @@ public class LocalContentServiceImpl implements LocalContentService {
      * content could be pointed at classes of another institution.
      */
     private void saveClassAssignments(UUID entityId, EntityType entityType, List<String> classIds, UUID teacherId, UUID schoolId) {
-        if (classIds == null || classIds.isEmpty()) return;
+        if (classIds == null) return;
+        if (classIds.isEmpty()) {
+            // No class left (e.g. switched to school-wide): drop the old rows instead of keeping stale classes.
+            classLocalContentRepo.deleteByEntityIdAndEntityType(entityId, entityType);
+            return;
+        }
         List<UUID> classUuids = classIds.stream()
                 .map(this::parseClassId)
                 .distinct()
@@ -1226,7 +1269,7 @@ public class LocalContentServiceImpl implements LocalContentService {
             String contextId, CreateHistoricalContextDocumentRequest req, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        HistoricalContext ctx = requireLocalContext(UUID.fromString(contextId), schoolId);
+        HistoricalContext ctx = findLocalContextOwned(contextId, schoolId, teacher.getUid());
 
         DocumentType type = req.getType() != null ? req.getType() : DocumentType.TEXT;
         Document doc = Document.builder()
@@ -1253,7 +1296,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         }
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        HistoricalContext ctx = requireLocalContext(UUID.fromString(contextId), schoolId);
+        HistoricalContext ctx = findLocalContextOwned(contextId, schoolId, teacher.getUid());
 
         String resolvedTitle = StringUtils.hasText(title) ? title.trim()
                 : (file.getOriginalFilename() != null ? file.getOriginalFilename() : "Tài liệu PDF");
@@ -1307,7 +1350,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalContext(UUID.fromString(contextId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(contextId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(contextId)) || doc.getEntityType() != EntityType.CONTEXT) {
             throw new ResourceNotFoundException("Tài liệu không thuộc bối cảnh này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1334,7 +1377,7 @@ public class LocalContentServiceImpl implements LocalContentService {
             String characterId, CreateHistoricalContextDocumentRequest req, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
 
         DocumentType type = req.getType() != null ? req.getType() : DocumentType.TEXT;
         Document doc = Document.builder()
@@ -1361,7 +1404,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         }
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
 
         String resolvedTitle = StringUtils.hasText(title) ? title.trim()
                 : (file.getOriginalFilename() != null ? file.getOriginalFilename() : "Tài liệu PDF");
@@ -1415,7 +1458,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalCharacter(UUID.fromString(characterId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(characterId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(characterId)) || doc.getEntityType() != EntityType.CHARACTER) {
             throw new ResourceNotFoundException("Tài liệu không thuộc nhân vật này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1455,7 +1498,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalContext(UUID.fromString(contextId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(contextId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(contextId)) || doc.getEntityType() != EntityType.CONTEXT) {
             throw new ResourceNotFoundException("Tài liệu không thuộc bối cảnh này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1496,7 +1539,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         requireLocalCharacter(UUID.fromString(characterId), schoolId);
         Document doc = documentRepository.findById(UUID.fromString(docId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài liệu"));
-        if (!doc.getEntityId().equals(UUID.fromString(characterId))) {
+        if (!doc.getEntityId().equals(UUID.fromString(characterId)) || doc.getEntityType() != EntityType.CHARACTER) {
             throw new ResourceNotFoundException("Tài liệu không thuộc nhân vật này");
         }
         if (!doc.getCreatedBy().getUid().equals(teacherId)) {
@@ -1533,7 +1576,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public void linkCharacterToContext(String characterId, String contextId, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
         HistoricalContext context = requireLocalContext(UUID.fromString(contextId), schoolId);
 
         if (!character.getHistoricalContexts().contains(context)) {
@@ -1548,7 +1591,7 @@ public class LocalContentServiceImpl implements LocalContentService {
     public void unlinkCharacterFromContext(String characterId, String contextId, UserPrincipal principal) {
         UUID schoolId = resolveSchoolId(principal);
         User teacher = resolveUser(principal);
-        Character character = requireLocalCharacter(UUID.fromString(characterId), schoolId);
+        Character character = findLocalCharacterOwned(characterId, schoolId, teacher.getUid());
         HistoricalContext context = requireLocalContext(UUID.fromString(contextId), schoolId);
 
         if (character.getHistoricalContexts().remove(context)) {
@@ -1702,23 +1745,21 @@ public class LocalContentServiceImpl implements LocalContentService {
     @Override
     @Transactional
     public QuizStaffResponse updateLocalQuiz(String quizId, UpdateQuizRequest request, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         return quizService.updateQuiz(quizId, request);
     }
 
     @Override
     @Transactional
     public void deleteLocalQuiz(String quizId, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         quizService.softDeleteQuiz(quizId);
     }
 
     @Override
     @Transactional
     public QuizStaffResponse togglePublishLocalQuiz(String quizId, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
-        var quiz = quizRepository.findById(UUID.fromString(quizId))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz"));
+        var quiz = requireOwnedLocalQuiz(quizId, principal);
         boolean nextPublished = !Boolean.TRUE.equals(quiz.getIsPublished());
         if (!nextPublished) {
             ensureNotReferencedByAssignment(
@@ -1731,6 +1772,24 @@ public class LocalContentServiceImpl implements LocalContentService {
         return quizService.getQuizByIdForStaff(quizId);
     }
 
+    private com.historytalk.entity.quiz.Quiz requireOwnedLocalQuiz(String quizId, UserPrincipal principal) {
+        UUID schoolId = resolveSchoolId(principal);
+        UUID teacherId = resolveUserId(principal);
+        var quiz = quizRepository.findById(UUID.fromString(quizId))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz"));
+        if (quiz.getDeletedAt() != null) {
+            throw new ResourceNotFoundException("Không tìm thấy quiz");
+        }
+        if (quiz.getHistoricalContext() == null || quiz.getHistoricalContext().getSchool() == null
+                || !quiz.getHistoricalContext().getSchool().getId().equals(schoolId)) {
+            throw new ForbiddenException(MSG11);
+        }
+        if (quiz.getCreatedBy() == null || !quiz.getCreatedBy().getUid().equals(teacherId)) {
+            throw new ForbiddenException(MSG11);
+        }
+        return quiz;
+    }
+
     private void ensureNotReferencedByAssignment(
             com.historytalk.entity.enums.AssignmentType type, UUID targetId, String message) {
         if (assignmentRepository != null && assignmentRepository.existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
@@ -1739,24 +1798,93 @@ public class LocalContentServiceImpl implements LocalContentService {
         }
     }
 
+    /**
+     * A story that is about to go back to draft (a speaker no longer fits its classes) must not be under an
+     * assignment: its students would be left with a Visual Novel they can no longer open.
+     */
+    private void ensureStoryNotAssigned(HistoricalContext ctx) {
+        ensureNotReferencedByAssignment(
+                com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING,
+                ctx.getContextId(),
+                "Không thể lưu thay đổi vì kịch bản Visual Novel của bối cảnh \"" + ctx.getName()
+                        + "\" sẽ bị chuyển về nháp trong khi đang có bài tập giao cho học sinh. Vui lòng hủy bài tập trước.");
+    }
+
+    /**
+     * Refuses a change that leaves a class with an assignment on a context (reading, map, story or one of its
+     * quizzes) that the class's students can no longer open: hiding or unpublishing it, or narrowing its
+     * class-only audience so the assigned class drops out. Checked against the context's state after the change.
+     */
+    private void ensureAssignedClassesKeepAccess(HistoricalContext ctx) {
+        List<UUID> targets = new ArrayList<>();
+        targets.add(ctx.getContextId());
+        if (ctx.getQuizzes() != null) {
+            ctx.getQuizzes().stream()
+                    .filter(quiz -> quiz.getDeletedAt() == null)
+                    .forEach(quiz -> targets.add(quiz.getQuizId()));
+        }
+        ensureAssignedClassesKeepAccess(
+                List.of(com.historytalk.entity.enums.AssignmentType.CONTEXT_READING, com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
+                        com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING, com.historytalk.entity.enums.AssignmentType.QUIZ_TEST),
+                targets,
+                isVisibleToStudents(ctx.getIsPublished(), ctx.getContentStatus()) && ctx.getDeletedAt() == null,
+                ctx.getContentScope(), ctx.getContextId(), EntityType.CONTEXT);
+    }
+
+    /** Same as for a context, for the chat-roleplay assignments on a character. */
+    private void ensureAssignedClassesKeepAccess(Character character) {
+        ensureAssignedClassesKeepAccess(
+                List.of(com.historytalk.entity.enums.AssignmentType.AI_CHAT_ROLEPLAY),
+                List.of(character.getCharacterId()),
+                isVisibleToStudents(character.getIsPublished(), character.getContentStatus()) && character.getDeletedAt() == null,
+                character.getContentScope(), character.getCharacterId(), EntityType.CHARACTER);
+    }
+
+    private void ensureAssignedClassesKeepAccess(
+            List<com.historytalk.entity.enums.AssignmentType> types, List<UUID> targetIds, boolean visible,
+            ContentScope scope, UUID entityId, EntityType entityType) {
+        if (assignmentRepository == null) {
+            return;
+        }
+        List<com.historytalk.entity.assignment.Assignment> assignments = assignmentRepository
+                .findByAssignmentTypeInAndTargetIdInAndStatusNotAndDeletedAtIsNull(
+                        types, targetIds, com.historytalk.entity.enums.AssignmentStatus.CANCELLED);
+        if (assignments.isEmpty()) {
+            return;
+        }
+        Set<UUID> sharedClasses = scope == ContentScope.CLASS_ONLY
+                ? new HashSet<>(classLocalContentRepo.findClassIdsByEntityIdAndEntityType(entityId, entityType))
+                : null;
+        assignments.stream()
+                .filter(a -> !visible || (sharedClasses != null && !sharedClasses.contains(a.getClassroom().getId())))
+                .findFirst()
+                .ifPresent(a -> {
+                    throw new InvalidRequestException("Không thể lưu thay đổi vì lớp " + a.getClassroom().getClassName()
+                            + " đang có bài tập \"" + a.getTitle() + "\" dùng nội dung này, học sinh lớp đó sẽ không mở được bài. "
+                            + (visible
+                                    ? "Hãy giữ lớp này trong danh sách lớp được xem hoặc hủy bài tập trước."
+                                    : "Vui lòng hủy bài tập trước."));
+                });
+    }
+
     @Override
     @Transactional
     public QuestionResponse addLocalQuizQuestion(String quizId, QuestionRequest request, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         return quizService.addQuestion(quizId, request);
     }
 
     @Override
     @Transactional
     public void updateLocalQuizQuestion(String quizId, String questionId, QuestionRequest request, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         quizService.updateQuestion(quizId, questionId, request);
     }
 
     @Override
     @Transactional
     public void deleteLocalQuizQuestion(String quizId, String questionId, UserPrincipal principal) {
-        getLocalQuizById(quizId, principal); // validates school ownership
+        requireOwnedLocalQuiz(quizId, principal);
         quizService.deleteQuestion(quizId, questionId);
     }
 

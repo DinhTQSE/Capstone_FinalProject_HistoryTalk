@@ -14,6 +14,9 @@ import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.service.chat.AiServiceClient;
 import com.historytalk.service.chat.AiServiceClient.AuthoringResponse;
+import com.historytalk.service.chat.ChatTokenCharger;
+import com.historytalk.service.school.token.DailyTokenAllowanceService;
+import com.historytalk.entity.enums.UserRole;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +41,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -52,6 +56,10 @@ class AiAuthoringServiceImplTest {
     private CharacterRepository characterRepository;
     @Mock
     private UserRepository userRepository;
+    @Mock
+    private DailyTokenAllowanceService dailyTokenAllowanceService;
+    @Mock
+    private ChatTokenCharger chatTokenCharger;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final UUID contextId = UUID.randomUUID();
@@ -62,7 +70,9 @@ class AiAuthoringServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new AiAuthoringServiceImpl(aiServiceClient, contextRepository, characterRepository, userRepository,
-                objectMapper, new TransactionTemplate(mock(PlatformTransactionManager.class)));
+                objectMapper, new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                dailyTokenAllowanceService, chatTokenCharger,
+                new com.historytalk.security.ContentAccessPolicy(userRepository, contextRepository, characterRepository));
         context = HistoricalContext.builder()
                 .contextId(contextId)
                 .name("Trận Bạch Đằng")
@@ -137,6 +147,85 @@ class AiAuthoringServiceImplTest {
     @Test
     void jobIdMustLookLikeAJobId() {
         assertThatThrownBy(() -> service.getJob("../health")).isInstanceOf(InvalidRequestException.class);
+        verify(aiServiceClient, never()).forwardAuthoring(any(), any(), any());
+    }
+
+    // ── Tokens ──
+
+    private static final String JOB_ID = "0123456789abcdef0123456789abcdef";
+
+    private User teacher() {
+        return User.builder().uid(userId).role(UserRole.TEACHER).build();
+    }
+
+    @Test
+    void teachersFinishedJobIsChargedOnceWithTheTokensTheAiReports() {
+        signIn("TEACHER");
+        User teacher = teacher();
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(teacher));
+        when(aiServiceClient.forwardAuthoring(eq("POST"), eq("/v1/ai/battle-map/locate-anchors"), anyString()))
+                .thenReturn(new AuthoringResponse(202, "{\"success\":true,\"data\":{\"jobId\":\"" + JOB_ID + "\"}}"));
+        when(aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + JOB_ID, null))
+                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"jobId\":\"" + JOB_ID
+                        + "\",\"status\":\"succeeded\",\"result\":{\"tokenUsage\":{\"promptTokens\":600,\"completionTokens\":3170,\"totalTokens\":3770}}}}"));
+
+        service.locateAnchors(objectMapper.createObjectNode());
+        service.getJob(JOB_ID);
+        service.getJob(JOB_ID);
+
+        verify(dailyTokenAllowanceService).verifyAndPrepareDailyAllowance(teacher);
+        verify(chatTokenCharger, times(1)).charge(teacher, 1234);
+    }
+
+    @Test
+    void runningJobIsNotChargedYet() {
+        signIn("TEACHER");
+        when(aiServiceClient.forwardAuthoring(eq("POST"), eq("/v1/ai/battle-map/locate-anchors"), anyString()))
+                .thenReturn(new AuthoringResponse(202, "{\"success\":true,\"data\":{\"jobId\":\"" + JOB_ID + "\"}}"));
+        when(aiServiceClient.forwardAuthoring("GET", "/v1/ai/jobs/" + JOB_ID, null))
+                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"status\":\"running\",\"progress\":40}}"));
+
+        service.locateAnchors(objectMapper.createObjectNode());
+        service.getJob(JOB_ID);
+
+        verify(chatTokenCharger, never()).charge(any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void synchronousDraftIsChargedFromItsResponse() {
+        signIn("TEACHER");
+        User teacher = teacher();
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(teacher));
+        when(aiServiceClient.forwardAuthoring(eq("POST"), eq("/v1/ai/battle-map/locate-anchors"), anyString()))
+                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"anchors\":[],\"tokenUsage\":{\"promptTokens\":200,\"completionTokens\":500,\"totalTokens\":700}}}"));
+
+        service.locateAnchors(objectMapper.createObjectNode());
+
+        verify(chatTokenCharger).charge(teacher, 300);
+    }
+
+    @Test
+    void contentAdminIsNotCharged() {
+        signIn("CONTENT_ADMIN");
+        when(aiServiceClient.forwardAuthoring(eq("POST"), eq("/v1/ai/battle-map/locate-anchors"), anyString()))
+                .thenReturn(new AuthoringResponse(200, "{\"success\":true,\"data\":{\"tokenUsage\":{\"promptTokens\":200,\"completionTokens\":500,\"totalTokens\":700}}}"));
+
+        service.locateAnchors(objectMapper.createObjectNode());
+
+        verify(dailyTokenAllowanceService, never()).verifyAndPrepareDailyAllowance(any());
+        verify(chatTokenCharger, never()).charge(any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void teacherWithoutTokensCannotStartADraft() {
+        signIn("TEACHER");
+        User teacher = teacher();
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(teacher));
+        when(dailyTokenAllowanceService.verifyAndPrepareDailyAllowance(teacher))
+                .thenThrow(new IllegalArgumentException("Bạn đã dùng hết token hôm nay."));
+
+        assertThatThrownBy(() -> service.locateAnchors(objectMapper.createObjectNode()))
+                .isInstanceOf(IllegalArgumentException.class);
         verify(aiServiceClient, never()).forwardAuthoring(any(), any(), any());
     }
 }

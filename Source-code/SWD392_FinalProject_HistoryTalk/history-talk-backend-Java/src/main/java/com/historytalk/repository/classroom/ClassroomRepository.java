@@ -75,6 +75,33 @@ public interface ClassroomRepository extends JpaRepository<Classroom, UUID> {
     Page<Classroom> findBySchoolIdAndTeacher_UidAndAcademicYearAndDeletedAtIsNull(
             UUID schoolId, UUID teacherUid, Integer academicYear, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"teacher", "school"})
+    @Query("SELECT c FROM Classroom c WHERE c.school.id = :schoolId AND c.deletedAt IS NULL " +
+           "AND (:gradeLevel IS NULL OR c.gradeLevel = :gradeLevel) " +
+           "AND (:academicYear IS NULL OR c.academicYear = :academicYear) " +
+           "AND (CAST(:status AS string) IS NULL OR :status = '' OR c.status = CAST(:status AS string)) " +
+           "AND (CAST(:search AS string) IS NULL OR :search = '' " +
+           "     OR LOWER(c.className) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')) " +
+           "     OR LOWER(c.classCode) LIKE LOWER(CONCAT('%', CAST(:search AS string), '%')))")
+    Page<Classroom> searchSchoolClassrooms(
+            @Param("schoolId") UUID schoolId,
+            @Param("search") String search,
+            @Param("gradeLevel") Integer gradeLevel,
+            @Param("academicYear") Integer academicYear,
+            @Param("status") String status,
+            Pageable pageable);
+
+    @EntityGraph(attributePaths = {"teacher", "school"})
+    @Query("SELECT c FROM Classroom c WHERE c.school.id = :schoolId AND c.teacher.uid = :teacherUid AND c.deletedAt IS NULL " +
+           "AND (:academicYear IS NULL OR c.academicYear = :academicYear) " +
+           "AND (CAST(:status AS string) IS NULL OR :status = '' OR c.status = CAST(:status AS string))")
+    Page<Classroom> searchTeacherClassrooms(
+            @Param("schoolId") UUID schoolId,
+            @Param("teacherUid") UUID teacherUid,
+            @Param("academicYear") Integer academicYear,
+            @Param("status") String status,
+            Pageable pageable);
+
     long countBySchoolIdAndDeletedAtIsNull(UUID schoolId);
 
     @Query(value = """

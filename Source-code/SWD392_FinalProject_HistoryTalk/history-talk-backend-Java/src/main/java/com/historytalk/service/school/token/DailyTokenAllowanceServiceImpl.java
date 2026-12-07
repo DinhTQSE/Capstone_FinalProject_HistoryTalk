@@ -19,14 +19,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class DailyTokenAllowanceServiceImpl implements DailyTokenAllowanceService {
-
-    private static final int DEFAULT_DAILY_STUDENT_QUOTA = 5000;
-    private static final int DEFAULT_DAILY_TEACHER_QUOTA = 5000;
 
     private final SchoolRepository schoolRepository;
     private final UserRepository userRepository;
@@ -35,21 +34,25 @@ public class DailyTokenAllowanceServiceImpl implements DailyTokenAllowanceServic
     @Override
     @Transactional
     public int verifyAndPrepareDailyAllowance(User user) {
-        if (user.getDeletedAt() != null || user.getAccountStatus() == AccountStatus.DEACTIVATED) {
+        User managedUser = (user != null && user.getUid() != null)
+                ? userRepository.findByIdForUpdate(user.getUid()).orElse(user)
+                : user;
+        if (managedUser == null || managedUser.getDeletedAt() != null || managedUser.getAccountStatus() == AccountStatus.DEACTIVATED) {
             throw new AccessDeniedException("ACCOUNT_DEACTIVATED: Tài khoản đã bị vô hiệu hóa do đã ra trường hoặc chuyển trường.");
         }
 
-        School school = user.getSchool();
+        School school = managedUser.getSchool();
         if (school == null) {
             throw new AccessDeniedException("Tài khoản không thuộc trường học nào.");
         }
 
         verifySchoolSubscriptionActive(school);
 
-        int effectiveAvailableToday = refreshDailyAllowance(user);
+        int effectiveAvailableToday = refreshDailyAllowance(managedUser);
+        mirrorAllowanceFields(managedUser, user);
 
         if (effectiveAvailableToday <= 0) {
-            if (user.getRole() == UserRole.TEACHER) {
+            if (managedUser.getRole() == UserRole.TEACHER) {
                 throw new AccessDeniedException(
                         "AI_QUOTA_EXCEEDED: Bạn đã sử dụng hết hạn mức Token trong ngày của Giáo viên (đã bao gồm phần cấp cho học sinh). " +
                         "Bạn có thể tạo Ticket gửi Quản trị viên Trường (School Admin) để được cấp thêm hạn mức.");
@@ -89,8 +92,10 @@ public class DailyTokenAllowanceServiceImpl implements DailyTokenAllowanceServic
         int schoolPool = school.getUnallocatedTokenQuota() != null ? Math.max(0, school.getUnallocatedTokenQuota()) : 0;
         int effectiveAvailableToday = Math.min(remainingDailyLimit, schoolPool);
 
-        // Sync user.token with effectiveAvailableToday for UI display convenience (no tokens removed from schoolPool upfront)
-        user.setToken(effectiveAvailableToday);
+        // Sync user.token with effectiveAvailableToday for UI display convenience without dirty-flushing unchanged reads
+        if (needsDailyReset || !Objects.equals(user.getToken(), effectiveAvailableToday)) {
+            user.setToken(effectiveAvailableToday);
+        }
         if (needsDailyReset) {
             userRepository.save(user);
         }
@@ -100,35 +105,64 @@ public class DailyTokenAllowanceServiceImpl implements DailyTokenAllowanceServic
     @Override
     @Transactional
     public int recordStudentTokenUsage(User user, int tokensUsed) {
-        if (tokensUsed <= 0 || user == null || user.getSchool() == null) {
+        if (tokensUsed <= 0 || user == null) {
             return user != null && user.getToken() != null ? user.getToken() : 0;
         }
 
-        School school = user.getSchool();
-        int currentPool = school.getUnallocatedTokenQuota() != null ? Math.max(0, school.getUnallocatedTokenQuota()) : 0;
-        int updatedPool = Math.max(0, currentPool - tokensUsed);
-        school.setUnallocatedTokenQuota(updatedPool);
-
-        int usedToday = user.getDailyTokensUsed() != null ? Math.max(0, user.getDailyTokensUsed()) : 0;
-        int updatedUsedToday = usedToday + tokensUsed;
-        user.setDailyTokensUsed(updatedUsedToday);
-
-        int baseDailyLimit = resolveUserDailyLimit(user, school);
-        int bonusToday = user.getDailyBonusTokens() != null ? Math.max(0, user.getDailyBonusTokens()) : 0;
-        int remainingDailyLimit = Math.max(0, (baseDailyLimit + bonusToday) - updatedUsedToday);
-        int effectiveRemaining = Math.min(remainingDailyLimit, updatedPool);
-
-        user.setToken(effectiveRemaining);
-        if (user.getLastTokenResetAt() == null) {
-            user.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        // Strict lock order: User -> School prevents deadlocks across concurrent charges and allocations
+        User managedUser = user.getUid() != null
+                ? userRepository.findByIdForUpdate(user.getUid()).orElse(user)
+                : user;
+        UUID schoolId = managedUser.getUid() != null
+                ? userRepository.findSchoolIdByUid(managedUser.getUid()).orElse(null)
+                : null;
+        if (schoolId == null && managedUser.getSchool() != null) {
+            schoolId = managedUser.getSchool().getId();
+        }
+        School managedSchool = schoolId != null
+                ? schoolRepository.findByIdForUpdate(schoolId).orElse(managedUser.getSchool())
+                : managedUser.getSchool();
+        if (managedSchool == null) {
+            return managedUser.getToken() != null ? managedUser.getToken() : 0;
         }
 
-        schoolRepository.save(school);
-        userRepository.save(user);
+        if (TokenDay.isNewDay(managedUser.getLastTokenResetAt())) {
+            managedUser.setDailyTokensUsed(0);
+            managedUser.setDailyBonusTokens(0);
+            managedUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        }
+
+        int currentPool = managedSchool.getUnallocatedTokenQuota() != null ? Math.max(0, managedSchool.getUnallocatedTokenQuota()) : 0;
+        int updatedPool = Math.max(0, currentPool - tokensUsed);
+        managedSchool.setUnallocatedTokenQuota(updatedPool);
+
+        int baseDailyLimit = resolveUserDailyLimit(managedUser, managedSchool);
+        int bonusToday = managedUser.getDailyBonusTokens() != null ? Math.max(0, managedUser.getDailyBonusTokens()) : 0;
+        int effectiveDailyLimit = baseDailyLimit + bonusToday;
+
+        int usedToday = managedUser.getDailyTokensUsed() != null ? Math.max(0, managedUser.getDailyTokensUsed()) : 0;
+        int updatedUsedToday = Math.min(effectiveDailyLimit, usedToday + tokensUsed);
+        managedUser.setDailyTokensUsed(updatedUsedToday);
+
+        int remainingDailyLimit = Math.max(0, effectiveDailyLimit - updatedUsedToday);
+        int effectiveRemaining = Math.min(remainingDailyLimit, updatedPool);
+
+        managedUser.setToken(effectiveRemaining);
+        if (managedUser.getLastTokenResetAt() == null) {
+            managedUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+        }
+
+        schoolRepository.save(managedSchool);
+        userRepository.save(managedUser);
+
+        mirrorAllowanceFields(managedUser, user);
+        if (user.getSchool() != null && user.getSchool() != managedSchool) {
+            user.getSchool().setUnallocatedTokenQuota(updatedPool);
+        }
 
         log.info("Recorded {} tokens used by {} ({}) directly from school {} pool. UsedToday={}/{}, RemainingPool={}",
-                tokensUsed, user.getUserName(), user.getRole(), school.getSchoolCode(),
-                updatedUsedToday, (baseDailyLimit + bonusToday), updatedPool);
+                tokensUsed, managedUser.getUserName(), managedUser.getRole(), managedSchool.getSchoolCode(),
+                updatedUsedToday, effectiveDailyLimit, updatedPool);
 
         return effectiveRemaining;
     }
@@ -170,22 +204,23 @@ public class DailyTokenAllowanceServiceImpl implements DailyTokenAllowanceServic
         }
     }
 
+    private void mirrorAllowanceFields(User source, User target) {
+        if (source == null || target == null || source == target) {
+            return;
+        }
+        target.setDailyTokensUsed(source.getDailyTokensUsed());
+        target.setDailyBonusTokens(source.getDailyBonusTokens());
+        target.setToken(source.getToken());
+        target.setLastTokenResetAt(source.getLastTokenResetAt());
+    }
+
     private int resolveUserDailyLimit(User user, School school) {
         if (user.getRole() == UserRole.TEACHER) {
-            if (school.getDefaultDailyTeacherQuota() != null && school.getDefaultDailyTeacherQuota() > 0) {
-                return school.getDefaultDailyTeacherQuota();
-            }
-            return DEFAULT_DAILY_TEACHER_QUOTA;
+            return DailyTokenPolicy.resolveTeacherBaseDailyLimit(school);
         }
-        List<Classroom> activeClassrooms = classStudentRepository.findActiveClassroomsByStudentUid(user.getUid());
-        for (Classroom c : activeClassrooms) {
-            if (c.getDailyTokenQuota() != null && c.getDailyTokenQuota() > 0) {
-                return c.getDailyTokenQuota();
-            }
-        }
-        if (school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0) {
-            return school.getDefaultDailyStudentQuota();
-        }
-        return DEFAULT_DAILY_STUDENT_QUOTA;
+        List<Classroom> activeClassrooms = user.getUid() != null
+                ? classStudentRepository.findActiveClassroomsByStudentUid(user.getUid())
+                : List.of();
+        return DailyTokenPolicy.resolveStudentBaseDailyLimit(school, activeClassrooms);
     }
 }

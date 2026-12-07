@@ -198,7 +198,7 @@ public class PdfExtractionController {
     }
 
     @PostMapping(value = "/save-content")
-    @PreAuthorize("hasAnyRole('CONTENT_ADMIN', 'TEACHER')")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
     @SecurityRequirement(name = "bearerAuth")
     @Operation(summary = "Save or update document content and status (Phase 1 stateless PDF upload -> edit -> save)")
     public ResponseEntity<ApiResponse<DocumentFileResponse>> saveDocumentContent(

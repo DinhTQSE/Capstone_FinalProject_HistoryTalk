@@ -38,6 +38,7 @@ public class SchoolResponse {
     private Integer maxStudents;
     private Integer maxTeachers;
     private Boolean localHistoryPolicyAccepted;
+    private LocalDateTime localHistoryPolicyAcceptedAt;
     private SchoolStatus status;
     private LocalDateTime createdAt;
 }

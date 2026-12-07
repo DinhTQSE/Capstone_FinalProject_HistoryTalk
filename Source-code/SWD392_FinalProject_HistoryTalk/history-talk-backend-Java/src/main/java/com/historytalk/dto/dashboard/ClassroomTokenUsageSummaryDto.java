@@ -24,4 +24,9 @@ public class ClassroomTokenUsageSummaryDto {
     private long tokensUsedTotal;
     private long tokensUsedToday;
     private double percentageOfSchoolUsage;
+    private long totalAssignments;
+    private long totalSubmissions;
+    private long completedSubmissions;
+    private double assignmentCompletionRate;
+    private Double avgAssignmentScore;
 }

@@ -12,8 +12,6 @@ import com.historytalk.entity.chat.Message;
 
 import com.historytalk.entity.enums.ChatSessionMode;
 import com.historytalk.service.character.CharacterPronouns;
-import com.historytalk.entity.enums.ContentScope;
-import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.EventEra;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.historicalContext.HistoricalContext;
@@ -21,13 +19,12 @@ import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
-import com.historytalk.repository.ClassLocalContentRepository;
 import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.UserRepository;
-import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.repository.payment.UserTierRepository;
+import com.historytalk.security.ContentAccessPolicy;
 import com.historytalk.service.chat.AiServiceClient.AiChatResult;
 import com.historytalk.service.chat.AiServiceClient.CharacterPayload;
 import com.historytalk.service.chat.AiServiceClient.ContextPayload;
@@ -62,8 +59,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
     private final MessageRepository messageRepository;
     private final AiServiceClient aiServiceClient;
     private final ObjectMapper objectMapper;
-    private final ClassLocalContentRepository classLocalContentRepository;
-    private final ClassStudentRepository classStudentRepository;
+    private final ContentAccessPolicy contentAccessPolicy;
     private final ExamSessionService examSessionService;
     private final TransactionTemplate transactionTemplate;
     private final UserTierRepository userTierRepository;
@@ -213,36 +209,17 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy nhân vật với ID: " + request.getCharacterId()));
 
-        if (!isStaffOrAdmin(userRole) && !isPubliclyVisible(character.getIsPublished(), character.getDeletedAt())) {
+        if (character.getDeletedAt() != null || !contentAccessPolicy.canView(character, user, userRole)) {
             throw new ResourceNotFoundException("Không tìm thấy nhân vật với ID: " + request.getCharacterId());
-        }
-
-        // School Isolation: Local school character is only accessible to users of the same school
-        if (character.getSchool() != null && !"SYSTEM_ADMIN".equalsIgnoreCase(userRole)) {
-            if (user.getSchool() == null || !user.getSchool().getId().equals(character.getSchool().getId())) {
-                throw new ResourceNotFoundException("Không tìm thấy nhân vật với ID: " + request.getCharacterId());
-            }
-            if (!canAccessClassOnly(user, userRole, character.getContentScope(), character.getCreatedBy(),
-                    character.getCharacterId(), EntityType.CHARACTER)) {
-                throw new ResourceNotFoundException("Không tìm thấy nhân vật với ID: " + request.getCharacterId());
-            }
         }
 
         HistoricalContext context = null;
         if (request.getContextId() != null && !request.getContextId().isBlank()) {
             context = contextRepository.findById(UUID.fromString(request.getContextId()))
                     .orElse(null);
-            if (context != null && !isStaffOrAdmin(userRole)
-                    && !isPubliclyVisible(context.getIsPublished(), context.getDeletedAt())) {
+            if (context != null && (context.getDeletedAt() != null
+                    || !contentAccessPolicy.canView(context, user, userRole))) {
                 context = null; // Ignore if not visible
-            }
-            if (context != null && context.getSchool() != null && !"SYSTEM_ADMIN".equalsIgnoreCase(userRole)) {
-                if (user.getSchool() == null || !user.getSchool().getId().equals(context.getSchool().getId())) {
-                    context = null; // Not visible across schools
-                } else if (!canAccessClassOnly(user, userRole, context.getContentScope(), context.getCreatedBy(),
-                        context.getContextId(), EntityType.CONTEXT)) {
-                    context = null; // CLASS_ONLY context of a class the user does not belong to
-                }
             }
             if (context != null) {
                 final UUID targetContextId = context.getContextId();
@@ -277,7 +254,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                 CharacterPronouns.selfOf(character),
                 CharacterPronouns.addressOf(character),
                 context != null ? context.getContextId().toString() : "00000000-0000-0000-0000-000000000000",
-                AiServiceClient.buildCharacterPayload(character),
+                AiServiceClient.buildCharacterPayload(character, contentAccessPolicy.contextFilter(user)),
                 context != null ? AiServiceClient.buildContextPayload(context) : null);
     }
 
@@ -286,7 +263,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         log.info("Deleting chat session={} for user={}", sessionId, userId);
 
         ChatSession session;
-        if (isStaffOrAdmin(userRole)) {
+        if (ContentAccessPolicy.isStaff(userRole)) {
             session = chatSessionRepository.findById(UUID.fromString(sessionId))
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiên trò chuyện với ID: " + sessionId));
         } else {
@@ -304,7 +281,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         log.info("Soft deleting chat session={} for user={}", sessionId, userId);
 
         ChatSession session;
-        if (isStaffOrAdmin(userRole)) {
+        if (ContentAccessPolicy.isStaff(userRole)) {
             session = chatSessionRepository.findById(UUID.fromString(sessionId))
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiên trò chuyện với ID: " + sessionId));
         } else {
@@ -395,39 +372,6 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    private boolean isStaffOrAdmin(String role) {
-        return role != null && ("CONTENT_ADMIN".equalsIgnoreCase(role)
-                || "SYSTEM_ADMIN".equalsIgnoreCase(role)
-                || "STAFF".equalsIgnoreCase(role)
-                || "ADMIN".equalsIgnoreCase(role));
-    }
-
-    /**
-     * CLASS_ONLY local content: SCHOOL_ADMIN and platform roles always pass, a TEACHER only for
-     * content they authored, anyone else (students) only when enrolled in an assigned class.
-     */
-    private boolean canAccessClassOnly(User user, String userRole, ContentScope scope, User createdBy,
-                                       UUID entityId, EntityType entityType) {
-        if (scope != ContentScope.CLASS_ONLY || isStaffOrAdmin(userRole)
-                || "SYSTEM_ADMIN".equalsIgnoreCase(userRole) || user.getRole() == UserRole.SCHOOL_ADMIN) {
-            return true;
-        }
-        if (user.getRole() == UserRole.TEACHER) {
-            return createdBy != null && user.getUid().equals(createdBy.getUid());
-        }
-        List<UUID> assignedClassIds = classLocalContentRepository.findClassIdsByEntityIdAndEntityType(entityId, entityType);
-        if (assignedClassIds.isEmpty()) {
-            return false;
-        }
-        return classStudentRepository.findActiveClassroomsByStudentUid(user.getUid()).stream()
-                .anyMatch(classroom -> assignedClassIds.contains(classroom.getId()));
-    }
-
-    private boolean isPubliclyVisible(Boolean isPublished, LocalDateTime deletedAt) {
-        return Boolean.TRUE.equals(isPublished)
-                && deletedAt == null;
     }
 
     @Override

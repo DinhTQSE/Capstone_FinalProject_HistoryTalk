@@ -296,7 +296,7 @@ class AnalyticsDashboardServiceImplTest {
         when(sproj.getStudentCode()).thenReturn("HS001");
         when(sproj.getFullName()).thenReturn("Nguyễn Văn An");
         when(sproj.getTokensUsedTotal()).thenReturn(5000L);
-        when(sproj.getTokensUsedToday()).thenReturn(300L);
+        when(sproj.getDailyTokensUsed()).thenReturn(300);
         when(sproj.getDailyBonusTokens()).thenReturn(200);
         when(sproj.getMessageCount()).thenReturn(12L);
 
@@ -456,7 +456,6 @@ class AnalyticsDashboardServiceImplTest {
     void getStudentDashboard_Success() {
         UUID studentUid = studentUser.getUid();
         when(userRepository.findById(studentUid)).thenReturn(Optional.of(studentUser));
-        when(messageRepository.sumTokensUsedByUserSince(eq(studentUid), any())).thenReturn(300L);
         when(quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(studentUid)).thenReturn(8L);
         when(quizSessionRepository.averageScorePercentageByUser(studentUid)).thenReturn(90.0);
 
@@ -760,5 +759,332 @@ class AnalyticsDashboardServiceImplTest {
                 response.getTrend().stream().map(DashboardTokenUsageResponse.TokenTrendPoint::getDate).toList());
         assertThrows(InvalidRequestException.class, () -> dashboardService.getSchoolAdminTokenAnalytics(
                 schoolId, java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2026, 11, 15), "quarter"));
+    }
+
+    @Test
+    @DisplayName("getStudentDashboard clamps dailyTokensUsed to effective quota and ignores drifted message sums")
+    void getStudentDashboard_ClampsUsedTodayToQuotaAndIgnoresDriftedMessageSum() {
+        UUID studentUid = studentUser.getUid();
+        school.setDefaultDailyStudentQuota(5000);
+        studentUser.setDailyTokensUsed(8619);
+        studentUser.setDailyBonusTokens(1000);
+        studentUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+
+        when(userRepository.findById(studentUid)).thenReturn(Optional.of(studentUser));
+        when(classStudentRepository.findClassroomsByStudentUid(studentUid)).thenReturn(Collections.emptyList());
+        when(quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(studentUid)).thenReturn(0L);
+        when(quizSessionRepository.averageScorePercentageByUser(studentUid)).thenReturn(0.0);
+        when(quizSessionRepository.findRecentCompletedByUser(eq(studentUid), any(Pageable.class)))
+                .thenReturn(Collections.emptyList());
+
+        StudentPersonalDashboardResponse response = dashboardService.getStudentDashboard(studentPrincipal);
+
+        assertEquals(5000, response.getDailyTokenLimit());
+        assertEquals(1000, response.getDailyBonusTokens());
+        assertEquals(6000L, response.getTokensUsedToday());
+        assertEquals(0, response.getCurrentTokens());
+        verify(messageRepository, never()).sumTokensUsedByUserSince(any(), any());
+    }
+
+    @Test
+    @DisplayName("getTeacherClassroomDashboard clamps student dailyTokensUsed to effective daily limit")
+    void getTeacherClassroomDashboard_ClampsStudentDailyTokensUsedToEffectiveLimit() {
+        UUID classId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classId)
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .classCode("CVA-10A1-2026")
+                .status("ACTIVE")
+                .dailyTokenQuota(1500)
+                .build();
+        studentUser.setDailyTokensUsed(2800);
+        studentUser.setDailyBonusTokens(500);
+        studentUser.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(tokenBoostRequestRepository.countByClassroom_IdAndStatus(
+                classId, com.historytalk.entity.enums.TokenBoostRequestStatus.PENDING)).thenReturn(0L);
+        when(classStudentRepository.findEnrolledStudentUids(classId))
+                .thenReturn(List.of(studentUser.getUid()));
+        when(userRepository.findAllById(List.of(studentUser.getUid())))
+                .thenReturn(List.of(studentUser));
+        when(quizSessionRepository.findQuizSummariesByStudentUids(List.of(studentUser.getUid())))
+                .thenReturn(Collections.emptyList());
+        when(messageRepository.countMessagesGroupByStudentUids(List.of(studentUser.getUid())))
+                .thenReturn(Collections.emptyList());
+
+        TeacherClassroomDashboardResponse response = dashboardService.getTeacherClassroomDashboard(classId, teacherPrincipal);
+
+        TeacherClassroomDashboardResponse.StudentAnalyticsItem item = response.getStudents().get(0);
+        assertEquals(1500, item.getDailyTokenLimit());
+        assertEquals(500, item.getDailyBonusTokens());
+        assertEquals(2000, item.getDailyTokensUsed());
+        assertEquals(0, item.getCurrentTokens());
+    }
+
+    @Test
+    @DisplayName("getClassroomStudentsTokenUsage prefers dailyTokensUsed and clamps to effective daily limit")
+    void getClassroomStudentsTokenUsage_PrefersDailyTokensUsedAndClampsToEffectiveLimit() {
+        Classroom classroom = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .teacher(teacherUser)
+                .dailyTokenQuota(2000)
+                .build();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroom.getId(), schoolId))
+                .thenReturn(Optional.of(classroom));
+
+        com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection sproj =
+                mock(com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection.class);
+        when(sproj.getStudentId()).thenReturn(UUID.randomUUID());
+        when(sproj.getStudentCode()).thenReturn("HS002");
+        when(sproj.getFullName()).thenReturn("Lê Văn B");
+        when(sproj.getTokensUsedTotal()).thenReturn(9000L);
+        when(sproj.getDailyTokensUsed()).thenReturn(2700);
+        when(sproj.getDailyBonusTokens()).thenReturn(500);
+        when(sproj.getMessageCount()).thenReturn(15L);
+
+        org.springframework.data.domain.Page<com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(sproj), org.springframework.data.domain.PageRequest.of(0, 20), 1);
+        when(classStudentRepository.findStudentTokenUsageInClassroom(
+                eq(classroom.getId()), any(LocalDateTime.class), any(), any()))
+                .thenReturn(page);
+
+        com.historytalk.dto.PaginatedResponse<StudentTokenUsageDetailDto> response =
+                dashboardService.getClassroomStudentsTokenUsage(classroom.getId(), null,
+                        org.springframework.data.domain.PageRequest.of(0, 20), teacherPrincipal);
+
+        StudentTokenUsageDetailDto dto = response.getContent().get(0);
+        assertEquals(2500L, dto.getTokensUsedToday());
+        assertEquals(0L, dto.getEffectiveRemainingToday());
+    }
+
+    @Test
+    @DisplayName("getTeacherClassroomDashboard populates per-student assignment progress and rounded 10-point average score")
+    void getTeacherClassroomDashboard_PopulatesPerStudentAssignmentStats() {
+        UUID classId = UUID.randomUUID();
+        UUID secondStudentId = UUID.randomUUID();
+        User secondStudent = User.builder()
+                .uid(secondStudentId)
+                .studentCode("HS1002")
+                .fullName("Nguyễn Thị Bình")
+                .school(school)
+                .role(UserRole.SCHOOL_STUDENT)
+                .build();
+
+        Classroom classroom = Classroom.builder()
+                .id(classId)
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .classCode("CVA-10A1-2026")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .dailyTokenQuota(1500)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(classStudentRepository.findEnrolledStudentUids(classId))
+                .thenReturn(List.of(studentUser.getUid(), secondStudentId));
+        when(userRepository.findAllById(List.of(studentUser.getUid(), secondStudentId)))
+                .thenReturn(List.of(studentUser, secondStudent));
+
+        com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection assignStat =
+                mock(com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection.class);
+        when(assignStat.getStudentUid()).thenReturn(studentUser.getUid());
+        when(assignStat.getTotalAssigned()).thenReturn(4L);
+        when(assignStat.getSubmittedCount()).thenReturn(2L);
+        when(assignStat.getLateSubmittedCount()).thenReturn(1L);
+        when(assignStat.getPendingCount()).thenReturn(1L);
+        when(assignStat.getOverduePendingCount()).thenReturn(1L);
+        when(assignStat.getScoredCount()).thenReturn(2L);
+        when(assignStat.getAvgAssignmentScore()).thenReturn(7.756);
+
+        when(assignmentSubmissionRepository.getStudentAssignmentStatsByClassroomId(
+                eq(classId), eq(List.of(studentUser.getUid(), secondStudentId)), any(LocalDateTime.class)))
+                .thenReturn(List.of(assignStat));
+
+        TeacherClassroomDashboardResponse response = dashboardService.getTeacherClassroomDashboard(classId, teacherPrincipal);
+
+        assertEquals(2, response.getStudents().size());
+        TeacherClassroomDashboardResponse.StudentAnalyticsItem first = response.getStudents().stream()
+                .filter(s -> s.getStudentId().equals(studentUser.getUid()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(4L, first.getAssignmentsAssigned());
+        assertEquals(2L, first.getAssignmentsSubmitted());
+        assertEquals(1L, first.getAssignmentsLate());
+        assertEquals(1L, first.getAssignmentsPending());
+        assertEquals(1L, first.getAssignmentsOverduePending());
+        assertEquals(2L, first.getScoredAssignmentsCount());
+        assertEquals(7.76, first.getAvgAssignmentScore());
+
+        TeacherClassroomDashboardResponse.StudentAnalyticsItem second = response.getStudents().stream()
+                .filter(s -> s.getStudentId().equals(secondStudentId))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(0L, second.getAssignmentsAssigned());
+        assertEquals(0L, second.getAssignmentsPending());
+        assertNull(second.getAvgAssignmentScore());
+    }
+
+    @Test
+    @DisplayName("getTeacherClassroomDashboard populates topWrongQuestions with wrongRate scaled 0-100")
+    void getTeacherClassroomDashboard_PopulatesTopWrongQuestions() {
+        UUID classId = UUID.randomUUID();
+        Classroom classroom = Classroom.builder()
+                .id(classId)
+                .school(school)
+                .teacher(teacherUser)
+                .className("10A1")
+                .classCode("BV2HCM-10A1-2026")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ACTIVE")
+                .dailyTokenQuota(5000)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId))
+                .thenReturn(Optional.of(classroom));
+        when(classStudentRepository.findEnrolledStudentUids(classId))
+                .thenReturn(List.of(studentUser.getUid()));
+        when(userRepository.findAllById(List.of(studentUser.getUid())))
+                .thenReturn(List.of(studentUser));
+
+        com.historytalk.repository.dashboard.DashboardTopWrongQuestionProjection wrongProj =
+                mock(com.historytalk.repository.dashboard.DashboardTopWrongQuestionProjection.class);
+        when(wrongProj.getQuestionId()).thenReturn("q-1");
+        when(wrongProj.getQuestionContent()).thenReturn("Chiến thắng Bạch Đằng diễn ra năm nào?");
+        when(wrongProj.getQuizId()).thenReturn("quiz-1");
+        when(wrongProj.getQuizTitle()).thenReturn("Demo123");
+        when(wrongProj.getWrongAnswers()).thenReturn(3L);
+        when(wrongProj.getTotalAnswers()).thenReturn(5L);
+        when(wrongProj.getWrongRate()).thenReturn(0.6);
+
+        when(quizAnswerDetailRepository.findTopWrongQuestionsByStudentUids(List.of(studentUser.getUid()), 5))
+                .thenReturn(List.of(wrongProj));
+
+        TeacherClassroomDashboardResponse response = dashboardService.getTeacherClassroomDashboard(classId, teacherPrincipal);
+
+        assertNotNull(response.getTopWrongQuestions());
+        assertEquals(1, response.getTopWrongQuestions().size());
+        TeacherClassroomDashboardResponse.WrongQuestionItem item = response.getTopWrongQuestions().get(0);
+        assertEquals("q-1", item.getQuestionId());
+        assertEquals("Demo123", item.getQuizTitle());
+        assertEquals(3L, item.getWrongAnswers());
+        assertEquals(5L, item.getTotalAnswers());
+        assertEquals(60.0, item.getWrongRate());
+    }
+
+    @Test
+    @DisplayName("getClassroomsTokenUsage enriches classroom learning competition metrics")
+    void getClassroomsTokenUsage_EnrichesLearningCompetitionStats() {
+        UUID classId = UUID.randomUUID();
+        com.historytalk.repository.dashboard.ClassroomTokenUsageProjection classProj =
+                mock(com.historytalk.repository.dashboard.ClassroomTokenUsageProjection.class);
+        when(classProj.getClassroomId()).thenReturn(classId);
+        when(classProj.getClassName()).thenReturn("10A1");
+        when(classProj.getClassCode()).thenReturn("BV2HCM-10A1-2026");
+        when(classProj.getGradeLevel()).thenReturn(10);
+        when(classProj.getAcademicYear()).thenReturn(2026);
+        when(classProj.getStatus()).thenReturn("ACTIVE");
+        when(classProj.getTeacherName()).thenReturn("GV Nguyễn Thị Lan");
+        when(classProj.getStudentCount()).thenReturn(30L);
+        when(classProj.getTokensUsedTotal()).thenReturn(2004L);
+        when(classProj.getTokensUsedToday()).thenReturn(150L);
+
+        when(schoolRepository.existsById(schoolId)).thenReturn(true);
+        when(messageRepository.sumTokensUsedBySchoolStudents(schoolId)).thenReturn(2004L);
+        when(messageRepository.sumTokensUsedBySchoolTeachers(schoolId)).thenReturn(312L);
+        org.springframework.data.domain.Page<com.historytalk.repository.dashboard.ClassroomTokenUsageProjection> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(classProj));
+        when(classroomRepository.findClassroomTokenUsageList(
+                eq(schoolId), any(LocalDateTime.class), isNull(), isNull(), isNull(), isNull(), any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(page);
+
+        com.historytalk.repository.dashboard.ClassroomLearningStatsProjection learnProj =
+                mock(com.historytalk.repository.dashboard.ClassroomLearningStatsProjection.class);
+        when(learnProj.getClassroomId()).thenReturn(classId);
+        when(learnProj.getTotalAssignments()).thenReturn(3L);
+        when(learnProj.getTotalSubmissions()).thenReturn(30L);
+        when(learnProj.getCompletedSubmissions()).thenReturn(21L);
+        when(learnProj.getAvgAssignmentScore()).thenReturn(8.126);
+        when(assignmentSubmissionRepository.getClassroomLearningStatsByClassroomIds(List.of(classId)))
+                .thenReturn(List.of(learnProj));
+
+        com.historytalk.dto.PaginatedResponse<com.historytalk.dto.dashboard.ClassroomTokenUsageSummaryDto> result =
+                dashboardService.getClassroomsTokenUsage(schoolId, null, null, null, null, org.springframework.data.domain.PageRequest.of(0, 50));
+
+        assertEquals(1, result.getContent().size());
+        com.historytalk.dto.dashboard.ClassroomTokenUsageSummaryDto dto = result.getContent().get(0);
+        assertEquals(3L, dto.getTotalAssignments());
+        assertEquals(30L, dto.getTotalSubmissions());
+        assertEquals(21L, dto.getCompletedSubmissions());
+        assertEquals(70.0, dto.getAssignmentCompletionRate());
+        assertEquals(8.13, dto.getAvgAssignmentScore());
+    }
+
+    @Test
+    @DisplayName("getSchoolAdminDashboard populates topDiligentStudents and studentsNeedingAttention in ranked order")
+    void getSchoolAdminDashboard_PopulatesDiligentAndAttentionStudents() {
+        when(schoolRepository.findById(schoolId)).thenReturn(Optional.of(school));
+
+        UUID diligentTopId = UUID.randomUUID();
+        UUID attentionTopId = UUID.randomUUID();
+        UUID classId = UUID.randomUUID();
+
+        com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection diligentTop =
+                mock(com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection.class);
+        when(diligentTop.getStudentId()).thenReturn(diligentTopId);
+        when(diligentTop.getStudentCode()).thenReturn("BV001");
+        when(diligentTop.getFullName()).thenReturn("Nguyễn Văn An");
+        when(diligentTop.getEmail()).thenReturn("bv001@baove26.edu.vn");
+        when(diligentTop.getUserName()).thenReturn("bv2-hcm_hs_bv001");
+        when(diligentTop.getClassroomId()).thenReturn(classId);
+        when(diligentTop.getClassName()).thenReturn("10A1");
+        when(diligentTop.getTotalAssigned()).thenReturn(4L);
+        when(diligentTop.getCompletedAssignments()).thenReturn(4L);
+        when(diligentTop.getOnTimeAssignments()).thenReturn(4L);
+        when(diligentTop.getLateAssignments()).thenReturn(0L);
+        when(diligentTop.getOverduePendingAssignments()).thenReturn(0L);
+        when(diligentTop.getAvgAssignmentScore()).thenReturn(9.25);
+        when(diligentTop.getAiMessagesCount()).thenReturn(20L);
+        when(diligentTop.getTokensUsedTotal()).thenReturn(800L);
+
+        com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection attentionTop =
+                mock(com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection.class);
+        when(attentionTop.getStudentId()).thenReturn(attentionTopId);
+        when(attentionTop.getStudentCode()).thenReturn("BV009");
+        when(attentionTop.getFullName()).thenReturn("Đỗ Văn Bình");
+        when(attentionTop.getClassName()).thenReturn("10A1");
+        when(attentionTop.getTotalAssigned()).thenReturn(4L);
+        when(attentionTop.getCompletedAssignments()).thenReturn(1L);
+        when(attentionTop.getOnTimeAssignments()).thenReturn(0L);
+        when(attentionTop.getLateAssignments()).thenReturn(1L);
+        when(attentionTop.getOverduePendingAssignments()).thenReturn(3L);
+        when(attentionTop.getAvgAssignmentScore()).thenReturn(3.5);
+        when(attentionTop.getAiMessagesCount()).thenReturn(2L);
+        when(attentionTop.getTokensUsedTotal()).thenReturn(50L);
+
+        when(assignmentSubmissionRepository.getSchoolStudentCompetitionStats(eq(schoolId), any(LocalDateTime.class)))
+                .thenReturn(List.of(attentionTop, diligentTop));
+
+        SchoolAdminDashboardResponse response = dashboardService.getSchoolAdminDashboard(schoolId);
+
+        assertEquals(2, response.getTopDiligentStudents().size());
+        assertEquals("BV001", response.getTopDiligentStudents().get(0).getStudentCode());
+        assertEquals("bv001@baove26.edu.vn", response.getTopDiligentStudents().get(0).getEmail());
+        assertEquals(classId, response.getTopDiligentStudents().get(0).getClassroomId());
+        assertEquals(9.25, response.getTopDiligentStudents().get(0).getAvgAssignmentScore());
+
+        assertEquals(1, response.getStudentsNeedingAttention().size());
+        assertEquals("BV009", response.getStudentsNeedingAttention().get(0).getStudentCode());
+        assertEquals(1L, response.getStudentsNeedingAttention().get(0).getLateAssignments());
+        assertEquals(3L, response.getStudentsNeedingAttention().get(0).getOverduePendingAssignments());
     }
 }

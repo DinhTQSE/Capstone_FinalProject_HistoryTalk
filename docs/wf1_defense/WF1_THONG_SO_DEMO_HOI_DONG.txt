@@ -1,6 +1,33 @@
-[ BO CHINH - csv_demo ] (CHI DUNG TRUOC HOI DONG)
+[ KICH BAN 7 PHUT - DANH GIA HOC TAP + TOKEN + PAYOS ]
 Field              | Value
--------------------+----------------------------------------
+-------------------+--------------------------------------------------
+Grades URL (HS)    | https://historytalk.online/grades
+Request Token URL  | https://historytalk.online/profile?tab=billing
+Teacher Assign URL | https://historytalk.online/teaching/assignments
+Teacher Token URL  | https://historytalk.online/teaching/token-requests
+School Dash URL    | https://historytalk.online/school
+School Tokens URL  | https://historytalk.online/school/tokens
+SysAdmin Dash URL  | https://historytalk.online/staff/admin
+Payment Hist URL   | https://historytalk.online/staff/admin/payment/history
+Student 1 Email    | bv001@baove26.edu.vn
+Student 1 Pass     | 123456789
+Student 2 Fallback | bv002@baove26.edu.vn
+Teacher 1 Email    | gv.lan.tap1@tapdemo01.edu.vn
+Teacher 1 Pass     | 123456789
+School Admin Email | admin.bv26@baove26.edu.vn
+School Admin Pass  | 12345678
+SysAdmin Email     | systemadmin@historytalk.com
+SysAdmin Pass      | 123456789
+Req Token Amount   | 500
+Req Token Reason   | Cần thêm token để ôn tập lịch sử
+Teacher Req Token  | 2000
+Teacher Req Reason | Cần thêm token hỗ trợ lớp 10A1 ôn tập AI
+Test Over Approve  | 600
+PayOS Topup Token  | 100000
+
+[ BO CHINH - csv_demo ] (SETUP & PHU LUC Q&A)
+Field              | Value
+-------------------+--------------------------------------------------
 Start URL          | https://historytalk.online/for-schools
 Login URL          | https://historytalk.online/login
 RBAC URL           | https://historytalk.online/school
@@ -16,22 +43,24 @@ Admin Name         | Quản Trị Hội Đồng
 Admin Email        | admin.bv26@baove26.edu.vn
 Admin Phone        | 0950000101
 Admin Temp Pass    | 
-New Pass (All)     | Demo@2026
+Admin Pass (Prod)  | 12345678
 Teacher Name       | GV Nguyễn Thị Lan
-Teacher Email      | gv.lan.bv26@baove26.edu.vn
+Teacher Email      | gv.lan.tap1@tapdemo01.edu.vn
+Teacher Pass       | 123456789
 Teacher Phone      | 0950000201
 Grade Mismatch     | 10A3
-Classes            | 10A1 / 10A2 / 12A1
+Classes            | 10A1 (ACTIVE) / 10A2 (ARCHIVED) / 12A1 (ARCHIVED) / 11A1 (2027)
 Inline Fix (BVB02) | Trần Minh Tuấn
 Manual Add (10A2)  | BVB04
 Conflict (12A1)    | BV001
 Transfer (10A1->2) | BV030
 Student Email      | bv001@baove26.edu.vn
+Student Pass       | 123456789
 Student Init Pass  | HistoryTalk@2026
 
 [ BO DU PHONG - csv_demo_backup ]
 Field              | Value
--------------------+----------------------------------------
+-------------------+--------------------------------------------------
 Start URL          | https://historytalk.online/for-schools
 Login URL          | https://historytalk.online/login
 RBAC URL           | https://historytalk.online/school

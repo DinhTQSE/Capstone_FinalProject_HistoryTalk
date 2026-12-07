@@ -23,6 +23,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("SELECT u FROM User u WHERE u.uid = :uid")
     Optional<User> findByIdForUpdate(@Param("uid") UUID uid);
 
+    @Query("SELECT u.school.id FROM User u WHERE u.uid = :uid")
+    Optional<UUID> findSchoolIdByUid(@Param("uid") UUID uid);
+
     @Query("SELECT u FROM User u LEFT JOIN FETCH u.school WHERE u.uid = :uid")
     Optional<User> findByIdWithSchool(@Param("uid") UUID uid);
 
@@ -255,12 +258,62 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     DashboardTokenBalanceSummaryProjection getTokenBalanceSummary();
 
     @Query(value = """
-            SELECT COALESCE(SUM(COALESCE(u.token, 0)), 0) AS "remainingTokens",
-                   COALESCE(AVG(COALESCE(u.token, 0)), 0) AS "averageRemainingTokens",
-                   COALESCE(SUM(CASE WHEN COALESCE(u.token, 0) <= 0 THEN 1 ELSE 0 END), 0) AS "usersOutOfTokens"
-            FROM "user" u
-            WHERE u.deleted_at IS NULL
-              AND u.role IN (:roles)
+            SELECT COALESCE(SUM(calc.remaining_today), 0) AS "remainingTokens",
+                   COALESCE(AVG(calc.remaining_today), 0.0) AS "averageRemainingTokens",
+                   COALESCE(SUM(CASE WHEN calc.remaining_today <= 0 THEN 1 ELSE 0 END), 0) AS "usersOutOfTokens"
+            FROM (
+                SELECT CASE
+                    WHEN u.role IN ('SCHOOL_STUDENT', 'TEACHER') THEN
+                        LEAST(
+                            GREATEST(
+                                (CASE
+                                    WHEN u.role = 'TEACHER' THEN
+                                        CASE WHEN s.default_daily_teacher_quota IS NOT NULL AND s.default_daily_teacher_quota > 0
+                                             THEN s.default_daily_teacher_quota ELSE 5000 END
+                                    ELSE COALESCE(
+                                        (SELECT c.daily_token_quota
+                                         FROM class_student cs
+                                         JOIN classroom c ON c.id = cs.classroom_id
+                                         WHERE cs.student_id = u.uid
+                                           AND cs.status = 'ACTIVE'
+                                           AND c.deleted_at IS NULL
+                                           AND UPPER(COALESCE(c.status, 'ACTIVE')) = 'ACTIVE'
+                                           AND c.daily_token_quota IS NOT NULL
+                                           AND c.daily_token_quota > 0
+                                         ORDER BY c.created_at ASC
+                                         LIMIT 1),
+                                        CASE WHEN s.default_daily_student_quota IS NOT NULL AND s.default_daily_student_quota > 0
+                                             THEN s.default_daily_student_quota ELSE 5000 END
+                                    )
+                                END)
+                                + CASE
+                                    WHEN u.last_token_reset_at IS NOT NULL
+                                     AND u.last_token_reset_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+                                    THEN GREATEST(COALESCE(u.daily_bonus_tokens, 0), 0)
+                                    ELSE 0
+                                  END
+                                - CASE
+                                    WHEN u.last_token_reset_at IS NOT NULL
+                                     AND u.last_token_reset_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+                                    THEN GREATEST(COALESCE(u.daily_tokens_used, 0), 0)
+                                    ELSE 0
+                                  END,
+                                0
+                            ),
+                            CASE
+                                WHEN s.id IS NOT NULL THEN GREATEST(COALESCE(s.unallocated_token_quota, 0), 0)
+                                ELSE 2147483647
+                            END
+                        )
+                    ELSE GREATEST(COALESCE(u.token, 0), 0)
+                END AS remaining_today
+                FROM "user" u
+                LEFT JOIN school s ON s.id = u.school_id
+                WHERE u.deleted_at IS NULL
+                  AND u.role IN (:roles)
+                  AND u.role <> 'SCHOOL_ADMIN'
+                  AND (u.account_status IS NULL OR u.account_status <> 'DEACTIVATED')
+            ) calc
             """, nativeQuery = true)
     DashboardTokenBalanceSummaryProjection getTokenBalanceSummaryByRoles(@Param("roles") java.util.Collection<String> roles);
 
@@ -340,12 +393,55 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             @Param("schoolId") UUID schoolId);
 
     @Query(value = """
-            SELECT COALESCE(SUM(COALESCE(u.token, 0)), 0) AS "remainingTokens",
-                   COALESCE(AVG(COALESCE(u.token, 0)), 0) AS "averageRemainingTokens",
-                   COALESCE(SUM(CASE WHEN COALESCE(u.token, 0) <= 0 THEN 1 ELSE 0 END), 0) AS "usersOutOfTokens"
-            FROM "user" u
-            WHERE u.deleted_at IS NULL
-              AND u.school_id = :schoolId
+            SELECT COALESCE(SUM(calc.remaining_today), 0) AS "remainingTokens",
+                   COALESCE(AVG(calc.remaining_today), 0.0) AS "averageRemainingTokens",
+                   COALESCE(SUM(CASE WHEN calc.remaining_today <= 0 THEN 1 ELSE 0 END), 0) AS "usersOutOfTokens"
+            FROM (
+                SELECT LEAST(
+                    GREATEST(
+                        (CASE
+                            WHEN u.role = 'TEACHER' THEN
+                                CASE WHEN s.default_daily_teacher_quota IS NOT NULL AND s.default_daily_teacher_quota > 0
+                                     THEN s.default_daily_teacher_quota ELSE 5000 END
+                            ELSE COALESCE(
+                                (SELECT c.daily_token_quota
+                                 FROM class_student cs
+                                 JOIN classroom c ON c.id = cs.classroom_id
+                                 WHERE cs.student_id = u.uid
+                                   AND cs.status = 'ACTIVE'
+                                   AND c.deleted_at IS NULL
+                                   AND UPPER(COALESCE(c.status, 'ACTIVE')) = 'ACTIVE'
+                                   AND c.daily_token_quota IS NOT NULL
+                                   AND c.daily_token_quota > 0
+                                 ORDER BY c.created_at ASC
+                                 LIMIT 1),
+                                CASE WHEN s.default_daily_student_quota IS NOT NULL AND s.default_daily_student_quota > 0
+                                     THEN s.default_daily_student_quota ELSE 5000 END
+                            )
+                        END)
+                        + CASE
+                            WHEN u.last_token_reset_at IS NOT NULL
+                             AND u.last_token_reset_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+                            THEN GREATEST(COALESCE(u.daily_bonus_tokens, 0), 0)
+                            ELSE 0
+                          END
+                        - CASE
+                            WHEN u.last_token_reset_at IS NOT NULL
+                             AND u.last_token_reset_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+                            THEN GREATEST(COALESCE(u.daily_tokens_used, 0), 0)
+                            ELSE 0
+                          END,
+                        0
+                    ),
+                    GREATEST(COALESCE(s.unallocated_token_quota, 0), 0)
+                ) AS remaining_today
+                FROM "user" u
+                JOIN school s ON s.id = u.school_id
+                WHERE u.deleted_at IS NULL
+                  AND u.school_id = :schoolId
+                  AND u.role IN ('SCHOOL_STUDENT', 'TEACHER')
+                  AND (u.account_status IS NULL OR u.account_status <> 'DEACTIVATED')
+            ) calc
             """, nativeQuery = true)
     DashboardTokenBalanceSummaryProjection getTokenBalanceSummaryBySchoolId(@Param("schoolId") UUID schoolId);
 

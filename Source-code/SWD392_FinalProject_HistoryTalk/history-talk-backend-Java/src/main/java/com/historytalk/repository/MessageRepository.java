@@ -44,6 +44,26 @@ public interface MessageRepository extends JpaRepository<Message, UUID> {
             """)
     long countAiMessagesInSession(@Param("sessionId") UUID sessionId);
 
+    /**
+     * Count AI replies in a chat session that occurred AFTER the student's first question
+     * and AT OR BEFORE {@code beforeTime} (used to verify Step 1 Chat completed before Step 2 Exam started).
+     */
+    @Query("""
+            SELECT COUNT(m) FROM Message m
+            WHERE m.chatSession.sessionId = :sessionId
+              AND m.isFromAi = true
+              AND m.deletedAt IS NULL
+              AND m.createdAt <= :beforeTime
+              AND m.createdAt > (
+                  SELECT MIN(u.createdAt) FROM Message u
+                  WHERE u.chatSession.sessionId = :sessionId
+                    AND u.isFromAi = false
+                    AND u.deletedAt IS NULL
+              )
+            """)
+    long countAiMessagesInSessionBefore(@Param("sessionId") UUID sessionId,
+                                        @Param("beforeTime") LocalDateTime beforeTime);
+
     @Query("""
             SELECT m.chatSession.sessionId, COUNT(m)
             FROM Message m

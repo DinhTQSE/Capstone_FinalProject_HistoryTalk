@@ -1,11 +1,16 @@
 package com.historytalk.service.classroom;
 
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.classroom.BatchEnrollResultResponse;
 import com.historytalk.dto.classroom.ClassroomResponse;
 import com.historytalk.dto.classroom.CreateClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomResponse;
 import com.historytalk.dto.classroom.TeacherSummaryDto;
 import com.historytalk.dto.classroom.UpdateClassroomRequest;
+import com.historytalk.entity.classroom.ClassStudent;
 import com.historytalk.entity.classroom.Classroom;
+import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -30,9 +35,15 @@ import org.springframework.transaction.annotation.Transactional;
 import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -62,55 +73,195 @@ public class ClassroomServiceImpl implements ClassroomService {
             throw new AccessDeniedException("Người dùng không thuộc trường học nào");
         }
 
-        String trimmedClassName = request.getClassName() != null ? request.getClassName().trim() : "";
+        Classroom saved = createAndSaveClassroom(
+                schoolId,
+                userPrincipal,
+                request.getClassName(),
+                request.getGradeLevel(),
+                request.getAcademicYear(),
+                request.getTeacherId(),
+                request.getDescription(),
+                request.getDailyTokenQuota());
+
+        return mapToResponse(saved, 0L);
+    }
+
+    @Override
+    @Transactional
+    public PromoteClassroomResponse promoteClassroom(
+            UUID sourceClassroomId, PromoteClassroomRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID schoolId = userPrincipal.getSchoolId();
+        if (schoolId == null) {
+            throw new AccessDeniedException("Người dùng không thuộc trường học nào");
+        }
+        if (userPrincipal.getRole() != UserRole.SCHOOL_ADMIN) {
+            throw new AccessDeniedException("Chỉ School Admin mới có quyền lên lớp / tạo lớp mới từ lớp cũ!");
+        }
+
+        Classroom sourceClass = findClassroomInTenant(sourceClassroomId, schoolId);
+        if (!"ARCHIVED".equals(sourceClass.getStatus())) {
+            throw new InvalidRequestException("Chỉ có thể lên lớp từ lớp đã lưu trữ (ARCHIVED)");
+        }
+
+        Classroom saved = createAndSaveClassroom(
+                schoolId,
+                userPrincipal,
+                request.getClassName(),
+                request.getGradeLevel(),
+                request.getAcademicYear(),
+                request.getTeacherId(),
+                request.getDescription(),
+                request.getDailyTokenQuota());
+
+        BatchEnrollResultResponse enrollmentResult = enrollPromotedStudents(
+                sourceClass, saved, schoolId, request.getStudentIds());
+
+        log.info("Promoted classroom {} ({}) -> {} ({}): requested={}, enrolled={}, skipped={}",
+                sourceClass.getClassCode(), sourceClass.getId(), saved.getClassCode(), saved.getId(),
+                enrollmentResult.getTotalRequested(), enrollmentResult.getSuccessCount(),
+                enrollmentResult.getAlreadyEnrolledCount());
+
+        return PromoteClassroomResponse.builder()
+                .sourceClassroomId(sourceClass.getId())
+                .sourceClassName(sourceClass.getClassName())
+                .classroom(mapToResponse(saved, enrollmentResult.getCurrentStudentCount()))
+                .enrollmentResult(enrollmentResult)
+                .build();
+    }
+
+    private Classroom createAndSaveClassroom(
+            UUID schoolId,
+            UserPrincipal userPrincipal,
+            String rawClassName,
+            Integer gradeLevel,
+            Integer academicYear,
+            UUID requestedTeacherId,
+            String description,
+            Integer dailyTokenQuota) {
+        String trimmedClassName = rawClassName != null ? rawClassName.trim() : "";
         if (trimmedClassName.isEmpty()) {
             throw new InvalidRequestException("Tên lớp không được để trống");
         }
-        validateClassNameAndGradeLevel(trimmedClassName, request.getGradeLevel());
+        validateClassNameAndGradeLevel(trimmedClassName, gradeLevel);
 
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
 
-        // 1. Kiểm tra chống trùng tên lớp trong cùng trường và năm học
         if (classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndDeletedAtIsNull(
-                schoolId, trimmedClassName, request.getAcademicYear())) {
+                schoolId, trimmedClassName, academicYear)) {
             throw new DataConflictException(String.format(
                     "Lớp học \"%s\" đã tồn tại trong năm học %d của trường",
-                    trimmedClassName, request.getAcademicYear()));
+                    trimmedClassName, academicYear));
         }
 
-        // 2. Xác định Giáo viên phụ trách
         User teacher = null;
         if (userPrincipal.getRole() == UserRole.TEACHER) {
-            // Nếu Teacher tự tạo lớp thì mặc định gán cho chính mình
             teacher = userRepository.findById(UUID.fromString(userPrincipal.getUid()))
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giáo viên"));
-        } else if (userPrincipal.getRole() == UserRole.SCHOOL_ADMIN) {
-            if (request.getTeacherId() != null) {
-                teacher = validateAndGetTeacher(request.getTeacherId(), schoolId);
-            }
+        } else if (userPrincipal.getRole() == UserRole.SCHOOL_ADMIN && requestedTeacherId != null) {
+            teacher = validateAndGetTeacher(requestedTeacherId, schoolId);
         }
 
-        // 3. Sinh mã lớp học thông minh (kèm mã trường và năm học)
         String classCode = smartClassCodeGenerator.generateClassCode(
-                school.getSchoolCode(), trimmedClassName, request.getAcademicYear());
+                school.getSchoolCode(), trimmedClassName, academicYear);
 
         Classroom classroom = Classroom.builder()
                 .school(school)
                 .teacher(teacher)
                 .className(trimmedClassName)
                 .classCode(classCode)
-                .gradeLevel(request.getGradeLevel())
-                .academicYear(request.getAcademicYear())
-                .description(request.getDescription() != null ? request.getDescription().trim() : null)
-                .dailyTokenQuota(request.getDailyTokenQuota())
+                .gradeLevel(gradeLevel)
+                .academicYear(academicYear)
+                .description(description != null ? description.trim() : null)
+                .dailyTokenQuota(dailyTokenQuota)
                 .status("ACTIVE")
                 .build();
 
         Classroom saved = classroomRepository.save(classroom);
         log.info("Created classroom: {} with code: {} in school: {}", saved.getClassName(), saved.getClassCode(), school.getSchoolCode());
+        return saved;
+    }
 
-        return mapToResponse(saved, 0L);
+    private BatchEnrollResultResponse enrollPromotedStudents(
+            Classroom sourceClass, Classroom targetClass, UUID schoolId, List<UUID> studentIds) {
+        Set<UUID> requestedIds = studentIds == null
+                ? Set.of()
+                : studentIds.stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        int successCount = 0;
+        int alreadyEnrolledCount = 0;
+        List<String> notes = new ArrayList<>();
+
+        if (!requestedIds.isEmpty()) {
+            Map<UUID, User> sourceStudentMap = classStudentRepository
+                    .findActiveRosterWithStudents(sourceClass.getId(), schoolId)
+                    .stream()
+                    .map(ClassStudent::getStudent)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toMap(User::getUid, Function.identity(), (a, b) -> a));
+
+            Map<UUID, Classroom> activeClassMap = classStudentRepository
+                    .findActiveEnrollmentsByStudentUids(requestedIds)
+                    .stream()
+                    .filter(cs -> cs.getStudent() != null && cs.getClassroom() != null
+                            && !targetClass.getId().equals(cs.getClassroom().getId()))
+                    .collect(Collectors.toMap(
+                            cs -> cs.getStudent().getUid(),
+                            ClassStudent::getClassroom,
+                            (a, b) -> a));
+
+            List<ClassStudent> toSave = new ArrayList<>();
+            for (UUID studentId : requestedIds) {
+                User student = sourceStudentMap.get(studentId);
+                if (student == null) {
+                    notes.add(String.format("Học sinh ID %s không thuộc danh sách lớp cũ %s", studentId, sourceClass.getClassName()));
+                    continue;
+                }
+                if (student.getDeletedAt() != null || student.getAccountStatus() == AccountStatus.DEACTIVATED) {
+                    notes.add(String.format("Học sinh %s (%s) đã bị khóa hoặc ngừng hoạt động",
+                            student.getFullName(), student.getStudentCode()));
+                    continue;
+                }
+                if (student.getSchool() == null || !schoolId.equals(student.getSchool().getId())
+                        || student.getRole() != UserRole.SCHOOL_STUDENT) {
+                    notes.add(String.format("Học sinh %s không hợp lệ cho trường của lớp học này", student.getFullName()));
+                    continue;
+                }
+
+                Classroom activeOther = activeClassMap.get(studentId);
+                if (activeOther != null) {
+                    alreadyEnrolledCount++;
+                    notes.add(String.format(
+                            "Học sinh %s (%s) đang học ở lớp %s (mỗi học sinh chỉ được ở 1 lớp đang hoạt động)",
+                            student.getFullName(), student.getStudentCode(), activeOther.getClassName()));
+                    continue;
+                }
+
+                toSave.add(ClassStudent.builder()
+                        .classroom(targetClass)
+                        .student(student)
+                        .status("ACTIVE")
+                        .build());
+                successCount++;
+            }
+
+            if (!toSave.isEmpty()) {
+                classStudentRepository.saveAll(toSave);
+            }
+        }
+
+        return BatchEnrollResultResponse.builder()
+                .classroomId(targetClass.getId())
+                .className(targetClass.getClassName())
+                .totalRequested(requestedIds.size())
+                .successCount(successCount)
+                .alreadyEnrolledCount(alreadyEnrolledCount)
+                .currentStudentCount((long) successCount)
+                .notes(notes)
+                .build();
     }
 
     @Override
@@ -170,7 +321,11 @@ public class ClassroomServiceImpl implements ClassroomService {
         }
 
         if (request.getStatus() != null) {
-            classroom.setStatus(request.getStatus().trim());
+            String requestedStatus = request.getStatus().trim().toUpperCase(Locale.ROOT);
+            if ("ACTIVE".equals(requestedStatus) && !"ACTIVE".equalsIgnoreCase(classroom.getStatus())) {
+                validateNoActiveEnrollmentConflictsOnReactivate(id, schoolId);
+            }
+            classroom.setStatus(requestedStatus);
         }
 
         // Cập nhật giáo viên (chỉ School Admin mới được đổi)
@@ -183,6 +338,48 @@ public class ClassroomServiceImpl implements ClassroomService {
         long studentCount = classStudentRepository.countByClassroomIdAndStatus(id, "ACTIVE");
 
         return mapToResponse(updated, studentCount);
+    }
+
+    /**
+     * Ngăn mở lại lớp ARCHIVED nếu học sinh cũ của lớp đã chuyển sang một lớp ACTIVE khác,
+     * bảo toàn quy tắc mỗi học sinh chỉ thuộc tối đa một lớp đang hoạt động tại một thời điểm.
+     */
+    private void validateNoActiveEnrollmentConflictsOnReactivate(UUID classroomId, UUID schoolId) {
+        List<ClassStudent> roster = classStudentRepository.findActiveRosterWithStudents(classroomId, schoolId);
+        if (roster == null || roster.isEmpty()) {
+            return;
+        }
+        Set<UUID> studentUids = roster.stream()
+                .map(ClassStudent::getStudent)
+                .filter(Objects::nonNull)
+                .map(User::getUid)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (studentUids.isEmpty()) {
+            return;
+        }
+        List<ClassStudent> conflicts = classStudentRepository.findActiveEnrollmentsByStudentUids(studentUids)
+                .stream()
+                .filter(cs -> cs.getStudent() != null
+                        && cs.getClassroom() != null
+                        && !classroomId.equals(cs.getClassroom().getId()))
+                .toList();
+        if (conflicts.isEmpty()) {
+            return;
+        }
+        String sample = conflicts.stream()
+                .limit(3)
+                .map(cs -> {
+                    User st = cs.getStudent();
+                    String code = st.getStudentCode() != null && !st.getStudentCode().isBlank()
+                            ? " (" + st.getStudentCode() + ")"
+                            : "";
+                    return st.getFullName() + code + " đang ở lớp " + cs.getClassroom().getClassName();
+                })
+                .collect(Collectors.joining(", "));
+        String extra = conflicts.size() > 3 ? " và " + (conflicts.size() - 3) + " học sinh khác" : "";
+        throw new DataConflictException(
+                "Không thể kích hoạt lại lớp vì " + conflicts.size()
+                        + " học sinh đã chuyển sang lớp đang hoạt động khác: " + sample + extra + ".");
     }
 
     @Override
@@ -215,30 +412,17 @@ public class ClassroomServiceImpl implements ClassroomService {
     @Override
     @Transactional(readOnly = true)
     public PaginatedResponse<ClassroomResponse> getSchoolClassrooms(
-            String search, Integer gradeLevel, Integer academicYear, Pageable pageable, UserPrincipal principal) {
+            String search, Integer gradeLevel, Integer academicYear, String status, Pageable pageable, UserPrincipal principal) {
         UserPrincipal userPrincipal = resolvePrincipal(principal);
         UUID schoolId = userPrincipal.getSchoolId();
         if (schoolId == null) {
             throw new AccessDeniedException("Người dùng không thuộc trường học nào");
         }
         String trimmedSearch = (search != null && !search.trim().isEmpty()) ? search.trim() : null;
+        String normalizedStatus = normalizeClassroomStatusFilter(status);
 
-        Page<Classroom> page;
-        if (trimmedSearch != null) {
-            page = classroomRepository.findBySchoolIdAndDeletedAtIsNullAndClassNameContainingIgnoreCaseOrSchoolIdAndDeletedAtIsNullAndClassCodeContainingIgnoreCase(
-                    schoolId, trimmedSearch, schoolId, trimmedSearch, pageable);
-        } else if (gradeLevel != null && academicYear != null) {
-            page = classroomRepository.findBySchoolIdAndGradeLevelAndAcademicYearAndDeletedAtIsNull(
-                    schoolId, gradeLevel, academicYear, pageable);
-        } else if (gradeLevel != null) {
-            page = classroomRepository.findBySchoolIdAndGradeLevelAndDeletedAtIsNull(
-                    schoolId, gradeLevel, pageable);
-        } else if (academicYear != null) {
-            page = classroomRepository.findBySchoolIdAndAcademicYearAndDeletedAtIsNull(
-                    schoolId, academicYear, pageable);
-        } else {
-            page = classroomRepository.findBySchoolIdAndDeletedAtIsNull(schoolId, pageable);
-        }
+        Page<Classroom> page = classroomRepository.searchSchoolClassrooms(
+                schoolId, trimmedSearch, gradeLevel, academicYear, normalizedStatus, pageable);
 
         List<ClassroomResponse> content = mapClassroomsBatch(page.getContent());
 
@@ -256,22 +440,17 @@ public class ClassroomServiceImpl implements ClassroomService {
     @Override
     @Transactional(readOnly = true)
     public PaginatedResponse<ClassroomResponse> getTeacherClassrooms(
-            Integer academicYear, Pageable pageable, UserPrincipal principal) {
+            Integer academicYear, String status, Pageable pageable, UserPrincipal principal) {
         UserPrincipal userPrincipal = resolvePrincipal(principal);
         UUID schoolId = userPrincipal.getSchoolId();
         if (schoolId == null) {
             throw new AccessDeniedException("Người dùng không thuộc trường học nào");
         }
         UUID teacherUid = UUID.fromString(userPrincipal.getUid());
+        String normalizedStatus = normalizeClassroomStatusFilter(status);
 
-        Page<Classroom> page;
-        if (academicYear != null) {
-            page = classroomRepository.findBySchoolIdAndTeacher_UidAndAcademicYearAndDeletedAtIsNull(
-                    schoolId, teacherUid, academicYear, pageable);
-        } else {
-            page = classroomRepository.findBySchoolIdAndTeacher_UidAndDeletedAtIsNull(
-                    schoolId, teacherUid, pageable);
-        }
+        Page<Classroom> page = classroomRepository.searchTeacherClassrooms(
+                schoolId, teacherUid, academicYear, normalizedStatus, pageable);
 
         List<ClassroomResponse> content = mapClassroomsBatch(page.getContent());
 
@@ -436,5 +615,16 @@ public class ClassroomServiceImpl implements ClassroomService {
             return Integer.parseInt(matcher.group(1));
         }
         return null;
+    }
+
+    private String normalizeClassroomStatusFilter(String status) {
+        if (status == null || status.trim().isEmpty()) {
+            return null;
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("ACTIVE", "INACTIVE", "ARCHIVED").contains(normalized)) {
+            throw new InvalidRequestException("Trạng thái lớp học không hợp lệ: " + status);
+        }
+        return normalized;
     }
 }

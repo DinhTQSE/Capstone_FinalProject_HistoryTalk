@@ -51,6 +51,11 @@ class CharacterServiceImplTest {
     @Mock
     private ContentAccessPolicy contentAccessPolicy;
 
+    @org.junit.jupiter.api.BeforeEach
+    void showLinkedContexts() {
+        org.mockito.Mockito.lenient().when(contentAccessPolicy.contextFilter((String) any())).thenReturn(ctx -> true);
+    }
+
     @InjectMocks
     private CharacterServiceImpl characterService;
 

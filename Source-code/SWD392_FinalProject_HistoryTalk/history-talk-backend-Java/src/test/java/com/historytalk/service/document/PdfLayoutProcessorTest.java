@@ -98,6 +98,32 @@ class PdfLayoutProcessorTest {
         assertThat(markdown).contains("Hình 1: Cờ chiến thắng trên nóc hầm Đờ Cát.");
     }
 
+    @Test
+    void reconstructMarkdown_deduplicatesAdjacentCaptionMatchingImageAlt() {
+        List<ExtractedLine> input = List.of(
+                line(1, 54f, 520f, 120f, 134f, "Trước vận nước lâm nguy, Ngô Quyền chuẩn bị kế hoạch đánh giặc."),
+                line(1, 180f, 410f, 360f, 372f, "Hình 5. Tượng đài Ngô Quyền (Hải Phòng)"),
+                line(1, 54f, 200f, 400f, 414f, "Em có biết?")
+        );
+
+        List<PageImagePlacement> images = List.of(
+                new PageImagePlacement(
+                        1,
+                        160f,
+                        350f,
+                        "![Hình 5. Tượng đài Ngô Quyền (Hải Phòng)](/historical-images/staging/img.jpg)"
+                )
+        );
+
+        String markdown = PdfLayoutProcessor.reconstructMarkdown(input, images);
+
+        assertThat(markdown).isEqualTo(
+                "Trước vận nước lâm nguy, Ngô Quyền chuẩn bị kế hoạch đánh giặc.\n\n"
+                        + "![Hình 5. Tượng đài Ngô Quyền (Hải Phòng)](/historical-images/staging/img.jpg)\n\n"
+                        + "Em có biết?"
+        );
+    }
+
     private static ExtractedLine ocrLine(int page, float leftX, float rightX, float topY, float bottomY, String text) {
         return new ExtractedLine(page, 1275f, 1650f, leftX, rightX, topY, bottomY, 0f, text);
     }

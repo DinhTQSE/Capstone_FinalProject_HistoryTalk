@@ -62,6 +62,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private final ObjectMapper objectMapper;
     private final GamificationService gamificationService;
     private final TransactionTemplate transactionTemplate;
+    private final com.historytalk.security.ContentAccessPolicy contentAccessPolicy;
 
     private record ExamContext(
             String characterId,
@@ -76,6 +77,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     }
 
     private record PreparedAnswer(
+            UUID userUid,
             ExamContext context,
             List<Message> existingMessages,
             Message currentQuestion,
@@ -264,7 +266,11 @@ public class ExamSessionServiceImpl implements ExamSessionService {
         String[] userId = new String[1];
         int remainingTokens = transactionTemplate.execute(status -> {
             ChatSession session = loadSession(sessionId);
-            userId[0] = session.getUser().getUid().toString();
+            int remaining = chatTokenCharger.chargeForUser(prepared.userUid(), session::getUser, totalTokens);
+            UUID resolvedUid = prepared.userUid() != null
+                    ? prepared.userUid()
+                    : (session.getUser() != null ? session.getUser().getUid() : null);
+            userId[0] = resolvedUid != null ? resolvedUid.toString() : null;
 
             prepared.userMessage().setToken(finalPromptTokens);
             messageRepository.save(prepared.userMessage());
@@ -273,10 +279,12 @@ public class ExamSessionServiceImpl implements ExamSessionService {
             messageRepository.save(assistantMessage);
 
             session.setLastMessageAt(LocalDateTime.now(ZoneOffset.UTC));
-            return chatTokenCharger.charge(session.getUser(), totalTokens);
+            return remaining;
         });
 
-        recordQuest(userId[0]);
+        if (userId[0] != null) {
+            recordQuest(userId[0]);
+        }
 
         return new ExamTurnResult(prepared.userMessage(), assistantMessage, progress, remainingTokens,
                 promptTokens, completionTokens);
@@ -310,7 +318,8 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                 .messageType(messageType)
                 .build());
 
-        return new PreparedAnswer(buildContext(session), existingMessages, current, userMessage, messageType);
+        UUID userUid = session.getUser() != null ? session.getUser().getUid() : null;
+        return new PreparedAnswer(userUid, buildContext(session), existingMessages, current, userMessage, messageType);
     }
 
     private ExamContext buildContext(ChatSession session) {
@@ -320,7 +329,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                 session.getHistoricalContext() != null
                         ? session.getHistoricalContext().getContextId().toString()
                         : NO_CONTEXT_ID,
-                AiServiceClient.buildCharacterPayload(session.getCharacter()),
+                AiServiceClient.buildCharacterPayload(session.getCharacter(), contentAccessPolicy.contextFilter(session.getUser())),
                 session.getHistoricalContext() != null
                         ? AiServiceClient.buildContextPayload(session.getHistoricalContext())
                         : null,

@@ -1,6 +1,7 @@
 package com.historytalk.repository;
 
 import com.historytalk.entity.chat.ChatSession;
+import com.historytalk.entity.enums.ChatSessionMode;
 import com.historytalk.repository.dashboard.DashboardPeriodCountProjection;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -27,6 +28,21 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, UUID> 
     List<ChatSession> findByUserAndCharacter(
             @Param("userId") UUID userId,
             @Param("characterId") UUID characterId);
+
+    @Query("""
+                                                SELECT cs FROM ChatSession cs
+                                                JOIN FETCH cs.character c
+                                                LEFT JOIN FETCH cs.historicalContext hc
+                                                WHERE cs.user.uid = :userId
+                                                        AND c.characterId = :characterId
+                                                        AND cs.mode = :mode
+                                                        AND cs.deletedAt IS NULL
+                                                ORDER BY cs.lastMessageAt DESC NULLS LAST, cs.createdAt DESC
+            """)
+    List<ChatSession> findByUserAndCharacterAndMode(
+            @Param("userId") UUID userId,
+            @Param("characterId") UUID characterId,
+            @Param("mode") ChatSessionMode mode);
 
     Optional<ChatSession> findBySessionIdAndUserUid(UUID sessionId, UUID userId);
 

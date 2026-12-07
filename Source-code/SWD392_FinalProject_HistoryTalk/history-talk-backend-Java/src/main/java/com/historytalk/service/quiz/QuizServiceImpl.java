@@ -14,11 +14,14 @@ import com.historytalk.dto.quiz.quizdata.MultipleChoiceAnswerData;
 import com.historytalk.dto.quiz.quizdata.MultipleChoiceQuestionData;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
+import com.historytalk.entity.enums.ContentScope;
 import com.historytalk.entity.enums.ContentStatus;
+import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.EventEra;
 import com.historytalk.entity.enums.QuestType;
 import com.historytalk.entity.enums.QuestionType;
 import com.historytalk.entity.enums.QuestionDifficulty;
+import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.quiz.Question;
 import com.historytalk.entity.quiz.Quiz;
@@ -85,6 +88,10 @@ public class QuizServiceImpl implements QuizService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssignmentRepository assignmentRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.ClassLocalContentRepository classLocalContentRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.classroom.ClassStudentRepository classStudentRepository;
     private final QuizCsvFileReader quizCsvFileReader;
     private final QuizCsvRowParser quizCsvRowParser;
 
@@ -102,8 +109,12 @@ public class QuizServiceImpl implements QuizService {
                 log.warn("Invalid contextId format: {}", contextId);
             }
         }
-        UUID schoolId = resolveUserSchoolId(userId);
-        List<Quiz> quizzes = quizRepository.findAllActiveForCustomer(normalize(search), contextUuid, schoolId);
+        User viewer = userId != null ? userRepository.findById(userId).orElse(null) : null;
+        UUID schoolId = (viewer != null && viewer.getSchool() != null) ? viewer.getSchool().getId() : null;
+        List<Quiz> quizzes = quizRepository.findAllActiveForCustomer(normalize(search), contextUuid, schoolId)
+                .stream()
+                .filter(q -> canLearnerViewQuizScope(q, viewer))
+                .toList();
         if (quizzes.isEmpty()) {
             return List.of();
         }
@@ -126,7 +137,9 @@ public class QuizServiceImpl implements QuizService {
         UUID uuid = parseUuid(quizId, "quizId");
         Quiz quiz = quizRepository.findActiveById(uuid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz: " + quizId));
-        assertCanReadQuizForCustomer(quiz, resolveUserSchoolId(userId), quizId);
+        User viewer = userId != null ? userRepository.findById(userId).orElse(null) : null;
+        UUID userSchoolId = (viewer != null && viewer.getSchool() != null) ? viewer.getSchool().getId() : null;
+        assertCanReadQuizForCustomer(quiz, userSchoolId, viewer, quizId);
         long playCount = userId != null
                 ? quizSessionRepository.countCompletedByQuizAndUser(uuid, userId)
                 : 0L;
@@ -143,7 +156,7 @@ public class QuizServiceImpl implements QuizService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng: " + userId));
         UUID userSchoolId = user.getSchool() != null ? user.getSchool().getId() : null;
-        assertCanReadQuizForCustomer(quiz, userSchoolId, quizId);
+        assertCanReadQuizForCustomer(quiz, userSchoolId, user, quizId);
 
         QuizSession session = QuizSession.builder()
                 .quiz(quiz)
@@ -422,11 +435,13 @@ public class QuizServiceImpl implements QuizService {
                 .build();
         quiz = quizRepository.save(quiz);
 
-        // Save each question and link it in request order
+        // Save each question scoped to the quiz's school (NULL for global, school for local) and link in order
         if (request.getQuestions() != null) {
             int orderIndex = 0;
             for (QuestionRequest qr : request.getQuestions()) {
-                linkQuestion(quiz, questionRepository.save(buildQuestion(qr)), orderIndex++);
+                Question q = buildQuestion(qr);
+                q.setSchool(context.getSchool());
+                linkQuestion(quiz, questionRepository.save(q), orderIndex++);
             }
         }
 
@@ -1211,11 +1226,43 @@ public class QuizServiceImpl implements QuizService {
         return schoolId;
     }
 
-    private void assertCanReadQuizForCustomer(Quiz quiz, UUID userSchoolId, String quizId) {
+    private void assertCanReadQuizForCustomer(Quiz quiz, UUID userSchoolId, User viewer, String quizId) {
         UUID quizSchoolId = resolveQuizSchoolId(quiz);
         if (quizSchoolId != null && !quizSchoolId.equals(userSchoolId)) {
             throw new ResourceNotFoundException("Không tìm thấy quiz: " + quizId);
         }
+        if (!canLearnerViewQuizScope(quiz, viewer)) {
+            throw new ResourceNotFoundException("Không tìm thấy quiz: " + quizId);
+        }
+    }
+
+    /** Enforces CLASS_ONLY visibility on quizzes attached to local school contexts. */
+    private boolean canLearnerViewQuizScope(Quiz quiz, User viewer) {
+        HistoricalContext ctx = quiz != null ? quiz.getHistoricalContext() : null;
+        if (ctx == null || ctx.getSchool() == null || ctx.getContentScope() != ContentScope.CLASS_ONLY) {
+            return true;
+        }
+        if (viewer == null) {
+            return false;
+        }
+        if (viewer.getRole() == UserRole.CONTENT_ADMIN
+                || viewer.getRole() == UserRole.SYSTEM_ADMIN
+                || viewer.getRole() == UserRole.SCHOOL_ADMIN) {
+            return true;
+        }
+        if (viewer.getRole() == UserRole.TEACHER) {
+            return ctx.getCreatedBy() != null && viewer.getUid().equals(ctx.getCreatedBy().getUid());
+        }
+        if (classLocalContentRepository == null || classStudentRepository == null) {
+            return true;
+        }
+        List<UUID> assignedClassIds = classLocalContentRepository
+                .findClassIdsByEntityIdAndEntityType(ctx.getContextId(), EntityType.CONTEXT);
+        if (assignedClassIds.isEmpty()) {
+            return false;
+        }
+        return classStudentRepository.findActiveClassroomsByStudentUid(viewer.getUid()).stream()
+                .anyMatch(c -> assignedClassIds.contains(c.getId()));
     }
 
     private void assertCanReadQuizForStaff(Quiz quiz, String quizId) {

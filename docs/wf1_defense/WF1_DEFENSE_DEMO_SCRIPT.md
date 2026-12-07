@@ -1,198 +1,157 @@
-# Kịch Bản Demo WF-01 Trước Hội Đồng — Trần Quốc Dinh (SE196495)
+# Kịch Bản Demo Hội Đồng (7 Phút) — Trần Quốc Dinh (SE196495)
 
-> **Chủ đề Workflow 1:** *B2B School Onboarding, Classroom Setup & Bulk Student Enrollment* (`F-01`, `F-02`, `F-03` | Demo Scenarios `DS-01a`, `DS-01b`, `ATC-018`)  
-> **Thời lượng mục tiêu:** `9–10 phút` (trôi chảy, giới thiệu đủ từng màn hình, demo cả luồng chuẩn lẫn ngoại lệ & xung đột)  
-> **Bộ CSV sạch dành riêng cho Hội đồng:** [`docs/wf1_defense/csv_demo/`](./csv_demo/) (đuôi `@baove26.edu.vn`, chưa từng xuất hiện trên production)  
-> **Bộ CSV dự phòng độc lập (nếu cần chạy lại lần 2 / gặp sự cố):** [`docs/wf1_defense/csv_demo_backup/`](./csv_demo_backup/) (đuôi `@baove26b.edu.vn`)
+> **Vai trò trong kịch bản mới của nhóm (Chặng 5 — Chốt hạ):** **Đánh giá học tập (3 vai trò), Điều phối Token học tập 3 cấp & Thanh toán PayOS**  
+> **Bám sát góp ý GV Nguyễn Thế Hoàng:** *Coi như Account & Gói đã setup sẵn — vào thẳng Giao bài, Học và **Đánh giá học tập**.*  
+> **Thời lượng mục tiêu:** **`7 phút`** (gọn, đậm tính năng học tập & số liệu thật nối tiếp ngay sau phần của Khải, Trí, Bảo)  
+> **Bộ dữ liệu giữ nguyên:** [`WF1_DATA_DEMO_HOI_DONG_THONG_NHAT.csv`](./WF1_DATA_DEMO_HOI_DONG_THONG_NHAT.csv) · Trường **`THPT Chuyên Bảo Vệ 2026`** (`@baove26.edu.vn`) · Dự phòng [`csv_demo_backup/`](./csv_demo_backup/) (`@baove26b.edu.vn`)
 
 > [!IMPORTANT]
-> **Nguyên tắc vàng khi trình bày ("Luật 2–3 giây cho mọi màn hình mới"):**
-> 1. **Không để bất kỳ màn hình mới nào xuất hiện mà không giới thiệu:** Ngay khi chuyển sang route mới, dành **2–3 giây** nói sơ màn hình đó có những khối/chức năng gì trước khi bấm thao tác.
-> 2. **Tại các màn Dashboard (`/staff/admin`, `/school`):** Điểm nhanh 2–3 chỉ số ở vùng giữa màn hình (quỹ token, người dùng hoạt động, biểu đồ xu hướng, hạn mức), rồi nói câu chốt: *"Phần Report & Analytics chi tiết của các biểu đồ này em sẽ trình bày kỹ hơn ở cuối buổi nếu còn thời gian."*
+> **Nguyên tắc trình bày ("Luật 2–3 giây cho mọi màn hình mới"):**
+> 1. **Mỗi khi chuyển sang một màn hình mới**, dành **2–3 giây** nói rõ màn hình đó đang phục vụ ai và gồm những khối thông tin gì trước khi bấm thao tác.
+> 2. **Tại màn Dashboard (`/school`, `/staff/admin`):** Điểm nhanh các chỉ số học tập chính ở vùng giữa (`Quiz`, `Câu hỏi hay sai`, `Token học tập`, `Quỹ trường`) — đi đúng trọng tâm đánh giá kết quả học tập chứ không sa đà kể CRUD.
 
 ---
 
-## 0. Checklist Chuẩn Bị 15 Phút Trước Giờ G (Bắt buộc)
+## 0. Checklist Chuẩn Bị 15 Phút Trước Giờ G (Đã Setup Sẵn Data)
 
-- [ ] **1. Xóa / kiểm tra sạch dữ liệu cũ (Chống lỗi 5:21 trùng 30 email):**
-  - Vào `/staff/admin/schools` kiểm tra **không tồn tại** trường `THPT Chuyên Bảo Vệ 2026` (`CBV-HCM`) hay email đuôi `@baove26.edu.vn` từ lần chạy nháp trước (nếu còn data test cũ ở DB thì xóa/dọn sạch trước giờ G).
-  - **Phương án thoát hiểm tức thì:** Nếu sát giờ demo phát hiện bộ `csv_demo/` đã lỡ bị import vào DB chưa kịp xóa, **chuyển ngay sang thư mục [`csv_demo_backup/`](./csv_demo_backup/)** (đuôi `@baove26b.edu.vn`, trường `THPT Thực Hành Bảo Vệ 26`) — tuyệt đối không import file đã trùng email trước Hội đồng.
-- [ ] **2. Kiểm tra bản deploy BE & FE mới nhất:**
-  - Chắc chắn BE mới trên EC2 đã chạy các fix (`granularity=year`, chặn lớp lệch khối `10A3`–Khối `12`, `ACCOUNT_DEACTIVATED`, `PaymentService`, UTF-8 BOM CSV, giờ `UTC+7`).
-  - Nắm rõ các thao tác phòng tránh UI ở [Mục 6](#6-vùng-cần-tránh-khi-trình-chiếu-và-lưu-ý-thao-tác) (đóng modal kết quả CSV bằng dấu `X`, bấm `F5` reload nhẹ khi sĩ số sau import/chuyển lớp chưa cập nhật ngay).
-- [ ] **3. Chuẩn bị trình duyệt sạch:**
-  - Mở **1 cửa sổ Chrome ẩn danh mới** (`100% zoom`, độ phân giải `1440×900` hoặc `1920×1080`), ẩn thanh bookmark (`Ctrl + Shift + B`), bật **Do Not Disturb** của Windows.
-- [ ] **4. Mở sẵn File CSV & Folder trước giờ G:**
-  - Mở sẵn file [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv) trong **VS Code / Notepad / Excel** (phóng chữ to, dễ đọc) để tới bước import chỉ cần `Alt + Tab` trình chiếu cấu trúc file trong 5 giây.
-  - Mở sẵn File Explorer trỏ tới [`docs/wf1_defense/csv_demo/`](./csv_demo/) gồm đủ **6 file**:
-    1. [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv) — *30 HS hợp lệ (`BV001..BV030`)*
-    2. [`DS01b_Demo_LoiDong_Va_TrungMa.csv`](./csv_demo/DS01b_Demo_LoiDong_Va_TrungMa.csv) — *7 dòng: 2 thiếu tên (`BVB02`, `BVB04`), 1 trùng mã (`BVB01`)*
-    3. [`DS01b_Demo_ThieuCot_MSG27.csv`](./csv_demo/DS01b_Demo_ThieuCot_MSG27.csv) — *Thiếu cột bắt buộc (`MSG27`)*
-    4. [`DS01_Demo_Khoi12_Rollover.csv`](./csv_demo/DS01_Demo_Khoi12_Rollover.csv) — *2 HS khối 12 (`BV1201`, `BV1202`) cho lớp `12A1` & Rollover*
-    5. [`DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv`](./csv_demo/DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv) — *1 HS (`BV001` đang học `10A1`) để demo chặn xung đột khi import vào `12A1`*
-    6. [`DS01d_Demo_1_HocSinh_CapTruong.csv`](./csv_demo/DS01d_Demo_1_HocSinh_CapTruong.csv) — *1 HS (`BVB04`, `Lê Minh Anh` từng lỗi ở `DS-01b`) để demo tạo cấp trường rồi thêm bằng tay vào `10A2`*
-- [ ] **5. Mở sẵn Notepad chứa Bảng Copy-Paste bên dưới** để dán mật khẩu tạm cấp 1 lần (`Ht@...`) trong 1 giây.
+- [ ] **1. Trạng thái dữ liệu thật đã kiểm chứng trên Production (`THPT Chuyên Bảo Vệ 2026` · mã `BV2-HCM`):**
+  - Đã tạo sẵn trường `THPT Chuyên Bảo Vệ 2026` (`BV2-HCM`, gói `Enterprise Medium`, quỹ `1.016.750.000`, còn `1.016.747.684` token, hạn mức `5.000`/ngày), lớp active `10A1` (`30` HS, `BV001..BV030`), nội dung local `Trận Bạch Đằng (938)`, `Ngô Quyền` (`15` tin nhắn) và quiz `Demo123`.
+  - **Tài khoản & mật khẩu thật đã verify trên Production:**
+    - Học sinh `BV001`: `bv001@baove26.edu.vn` / **`123456789`** *(đã có sẵn 3 bài nộp: `Kiểm tra: Demo123` `4`, `Trò chuyện với Võ Nguyên Giáp` `3,33`, `Đọc: Trận Bạch Đằng` `3,17` → TB `3,5/10`; Quiz TB `40.0%`)*.
+    - Giáo viên (`GVCN 10A1`): `gv.lan.tap1@tapdemo01.edu.vn` / **`123456789`**.
+    - School Admin: `admin.bv26@baove26.edu.vn` / **`12345678`**.
+    - System Admin: `systemadmin@historytalk.com` / **`123456789`**.
+  - **Quan trọng:** Trong ngày hôm đó (tính theo ngày UTC), `bv001@baove26.edu.vn` **CHƯA được bấm gửi yêu cầu xin token** trước lúc demo (nếu lỡ test trước đó trong ngày thì nút `Xin thêm token hôm nay` sẽ bị khóa `MSG38` — khi đó dùng `bv002@baove26.edu.vn` đã đổi MK hoặc dùng bộ dự phòng `@baove26b.edu.vn`).
+- [ ] **2. Mở sẵn 2–3 Chrome Profile / Cửa sổ (Chuyển vai 1 giây, không tốn thời gian gõ lại login):**
+  - **Profile 1 (Học sinh):** Đăng nhập sẵn `bv001@baove26.edu.vn` / `123456789` tại `/grades` *(giúp cuối bài chỉ cần bấm quay lại Profile này + `F5` để khoe `+500` token cộng ngay lập tức)*.
+  - **Profile 2 (Giáo viên):** Đăng nhập sẵn `gv.lan.tap1@tapdemo01.edu.vn` / `123456789` tại `/teaching/assignments`.
+  - **Profile 3 (School Admin → System Admin):** Hoặc dùng cửa sổ ẩn danh đăng nhập `admin.bv26@baove26.edu.vn` / `12345678` rồi chuyển sang `systemadmin@historytalk.com` / `123456789`.
+- [ ] **3. Chuẩn bị dự phòng QR PayOS / Notepad:** Mở sẵn [`WF1_THONG_SO_DEMO_HOI_DONG.txt`](./WF1_THONG_SO_DEMO_HOI_DONG.txt) và 1 tab File Explorer trỏ sẵn tới [`csv_demo/`](./csv_demo/) phòng khi Hội đồng hỏi thêm về Onboarding/Import CSV (`Phụ lục A`).
 
-### Bảng thông số nhập nhanh khi Demo (Copy sẵn)
+### Bảng thông số nhập nhanh khi Demo (Khớp dữ liệu thật `BV2-HCM`)
 
-| Đối tượng | Giá trị nhập khi Demo (Bộ chính `@baove26.edu.vn`) | Giá trị dự phòng (`@baove26b.edu.vn`) |
+| Vai trò / Thao tác | Giá trị thật đang chạy trên Production (`BV2-HCM`) | Dự phòng (`@baove26b.edu.vn`) |
 |---|---|---|
+| **Học sinh (`BV001`)** | `bv001@baove26.edu.vn` / `123456789` | `bp001@baove26b.edu.vn` / `Demo@2026` |
+| **Giáo viên 1 (`GVCN 10A1`)** | `gv.lan.tap1@tapdemo01.edu.vn` / `123456789` | `gv.lan.bp26@baove26b.edu.vn` / `Demo@2026` |
+| **School Admin** | `admin.bv26@baove26.edu.vn` / `12345678` | `admin.bp26@baove26b.edu.vn` / `Demo@2026` |
 | **System Admin** | `systemadmin@historytalk.com` / `123456789` | *(như bên trái)* |
-| **Tên trường tạo live** | `THPT Chuyên Bảo Vệ 2026` | `THPT Thực Hành Bảo Vệ 26` |
-| **Email trường / Liên hệ** | `contact.bv26@baove26.edu.vn` / SĐT `0950000100` | `contact.bp26@baove26b.edu.vn` / `0960000100` |
-| **Địa chỉ trường** | `280 An Dương Vương, TP. Hồ Chí Minh` | `280 An Dương Vương, TP. Hồ Chí Minh` |
-| **Gói B2B chọn** | `Enterprise Medium` (`1.016.750.000` token · `5.000`/ngày) | `Enterprise Medium` |
-| **School Admin tạo live** | `Quản Trị Hội Đồng` · `admin.bv26@baove26.edu.vn` · `0950000101` | `admin.bp26@baove26b.edu.vn` / `0960000101` |
-| **Mật khẩu mới thống nhất** | `Demo@2026` *(dùng chung cho School Admin, Student)* | `Demo@2026` |
-| **Giáo viên 1** | `GV Nguyễn Thị Lan` · `gv.lan.bv26@baove26.edu.vn` · `0950000201` | `gv.lan.bp26@baove26b.edu.vn` / `0960000201` |
-| **3 Lớp học tạo live** | `10A1` (`Khối 10`, GVCN Lan) · `10A2` (`Khối 10`) · `12A1` (`Khối 12`, GVCN Lan) | *(tương tự)* |
-| **Học sinh login cuối bài** | `bv001@baove26.edu.vn` / `HistoryTalk@2026` → `Demo@2026` | `bp001@baove26b.edu.vn` / `HistoryTalk@2026` |
+| **Số token HS xin thêm** | `500` *(thử duyệt vượt `600` nếu muốn show validate)* | `500` |
+| **Lý do HS xin thêm token** | `Cần thêm token để ôn tập lịch sử` | `Cần thêm token để ôn tập lịch sử` |
+| **Số token GV tự xin thêm** | `2000` *(GV xin thêm hạn mức ngày của mình)* | `2000` |
+| **Lý do GV xin thêm token** | `Cần thêm token hỗ trợ lớp 10A1 ôn tập AI` | `Cần thêm token hỗ trợ lớp 10A1 ôn tập AI` |
+| **Số token trường mua PayOS** | `100000` *(hiển thị `15.000đ`)* | `100000` |
 
 ---
 
-## 1. Phần Mở Đầu & Trang Gói B2B `/for-schools` (0:00 – 0:50)
+## 1. Màn 1 — Đánh Giá Học Tập (Góc Nhìn Học Sinh) & Gửi Request Token (0:00 – 1:45)
 
-- **Thao tác màn hình:** Đứng tại `https://historytalk.online/for-schools`.
-  - `[Giới thiệu màn hình — 2–3s]` Nói sơ màn `/for-schools` gồm **3 gói B2B cố định** (`Small`, `Medium`, `Large`) và **bộ máy tính báo giá linh hoạt theo quy mô trường**.
-  - Kéo xuống gõ nhanh `800` học sinh / `20` giáo viên → dừng chuột 2 giây ở `581.000.000 token`, chiết khấu `10%`, `84.240.000đ/năm học`.
-  - Bấm **Đăng nhập** sang `/login` → `[Giới thiệu màn hình — 2s]` nói nhanh màn đăng nhập dùng chung cho các vai trò, có phân luồng điều hướng theo role và liên kết `/terms`, `/privacy`.
+- **Màn hình (Profile 1 — `bv001@baove26.edu.vn` / `123456789`):**
+  1. Đứng tại **`/grades`** (**Bảng điểm & tiến độ học tập**).
+     - `[Giới thiệu màn hình — 2–3s]` Nói rõ đây là góc nhìn cá nhân của học sinh **Nguyễn Văn An (`BV001`, lớp `10A1`)** để tự theo dõi kết quả học tập, nối tiếp ngay bài tập & quiz vừa làm ở phần trước.
+     - Lia chuột qua khối **`Điểm bài tập`**: chỉ 3 thẻ KPI (`Điểm trung bình: 3,5`, `Đã nộp: 3/3`, `Nộp đúng hạn: 2/3`) và bảng điểm thang `10` do hệ thống tự chấm ngay khi nộp bài (`Kiểm tra: Demo123` `4`, `Trò chuyện với Võ Nguyên Giáp` `3,33`, `Đọc: Trận Bạch Đằng` `3,17`).
+     - Kéo nhẹ xuống khối **`Tổng quan học tập`**: chỉ **`Điểm TB quiz` (`4 / 10` · `40.0%`)**, **`Quiz đã làm` (`1`)**, **`Token còn dùng hôm nay` (`5.000`)**, **`Quiz gần đây` (`Demo123`)** và **`Bài tập sắp đến hạn`**.
+  2. Chuyển sang **`/profile?tab=billing`** (tab **`Hạn mức token`** — *hoặc bấm trực tiếp trong màn chat AI `/chat/[id]`*).
+     - `[Giới thiệu màn hình — 2s]` Nói nhanh bối cảnh: khi học sinh ôn tập với AI (chat/vấn đáp như phần của Trí) và gần chạm trần hạn mức `5.000` token/ngày, hệ thống không để học sinh gián đoạn việc học mà cho phép xin cấp bổ sung ngay ở tab Hạn mức token hoặc trong phòng chat.
+     - Bấm **`Xin thêm token hôm nay`** → nhập **`500`**, lý do **`Cần thêm token để ôn tập lịch sử`** → bấm gửi.
+     - Chỉ nút chuyển trạng thái chờ duyệt và khóa gửi trùng trong ngày (`MSG38` — chống spam).
 - **Lời thoại gợi ý:**
-  > *"Kính thưa Hội đồng, em là **Trần Quốc Dinh**, phụ trách **Workflow 1 — Khởi tạo trường học B2B, thiết lập lớp học và import hàng loạt học sinh**. Trên màn hình `/for-schools` là trang giới thiệu gói trường học gồm 3 gói chuẩn và công cụ tính báo giá tự động theo số học sinh, giáo viên. Mỗi trường là một tenant độc lập hoạt động theo năm học `01/09 – 31/05`, áp dụng kiến trúc **Pure Shared Pool Pay-As-You-Go**: không trừ trước token khi tạo tài khoản mà chỉ trừ theo tiêu thụ thực tế trong hạn mức ngày."*
+  > *"Kính thưa Hội đồng, tiếp nối phần học tập và làm bài vừa rồi, em là **Trần Quốc Dinh**, phụ trách phần **Đánh giá học tập, điều phối tài nguyên AI và vận hành thương mại**. Đầu tiên ở góc nhìn học sinh tại trang Bảng điểm `/grades`, em Nguyễn Văn An xem ngay được điểm trung bình bài tập thang 10 tự chấm, kết quả các bài quiz vừa làm và tiến độ hoàn thành bài tập. Tiếp theo, khi học sinh ôn tập sâu với AI và cần thêm hạn mức trong ngày, các em có thể mở tab Hạn mức token (hoặc bấm trực tiếp trong khung chat AI) gửi yêu cầu xin thêm `500` token để giáo viên và nhà trường hỗ trợ kịp thời."*
 
 ---
 
-## 2. Màn 1 — System Admin Khởi Tạo Trường & Cấp Quyền School Admin (0:50 – 2:30)
+## 2. Màn 2 — Đánh Giá Học Tập (Góc Nhìn Giáo Viên), Chuyển Tiếp Ticket HS & GV Xin Thêm Token (1:45 – 3:25)
 
-- **Thao tác màn hình (`F-02`, `DS-01a`):**
-  1. Đăng nhập tại `/login` bằng `systemadmin@historytalk.com` / `123456789` → vào `/staff/admin`.
-  2. `[Giới thiệu màn hình — 2–3s]` Tại **Tổng quan hệ thống (`/staff/admin`)**: chỉ nhanh bộ lọc **`Tất cả / B2C · Khách lẻ / B2B · Trường học`**, các thẻ trung tâm (`Doanh thu hệ thống`, `Tổng người dùng`, `Quỹ token B2B`, `Sức khỏe máy chủ`) và biểu đồ xu hướng (bấm thử tab `Năm` cho thấy tải mượt), rồi nói: *"Phần Report & Analytics chi tiết trên dashboard này em sẽ nói kỹ hơn nếu còn thời gian."*
-  3. Vào **Trường học** (`/staff/admin/schools`) → `[Giới thiệu màn hình — 2s]` nói nhanh đây là danh sách các tenant trường đang vận hành, có tìm kiếm nhanh và trạng thái gói → bấm **Thêm trường** (`/staff/admin/schools/new`).
-  4. `[Giới thiệu màn hình — 2s]` Nói nhanh quy trình tạo trường gồm 2 bước: thông tin trường & cam kết chính sách trước, sau đó cấp tài khoản Quản trị trường:
-     - **Bước 1:** Điền `THPT Chuyên Bảo Vệ 2026`, gói `Enterprise Medium`, email `contact.bv26@baove26.edu.vn`, SĐT `0950000100`, địa chỉ `280 An Dương Vương, TP. Hồ Chí Minh`, **tick cam kết chính sách nội dung lịch sử địa phương** → Bấm Lưu.
-     - Dừng chuột 2 giây chỉ **mã trường tự sinh** (`CBV-HCM` hoặc tương ứng) và quỹ **`1.016.750.000` token**.
-     - **Bước 2:** Nhập `Quản Trị Hội Đồng` / `admin.bv26@baove26.edu.vn` / `0950000101` → Tạo.
-     - Hộp thoại hiện **username** và **mật khẩu tạm cấp 1 lần** (`Ht@...`) → bấm **Sao chép** dán ngay vào Notepad.
-  5. **Đăng xuất** khỏi System Admin.
+- **Màn hình (Profile 2 — `gv.lan.tap1@tapdemo01.edu.vn` / `123456789`):**
+  1. Đứng tại **`/teaching/assignments`** → mở chi tiết bài tập đã giao cho lớp **`10A1`** (ví dụ **`Kiểm tra: Demo123`** tại **`/teaching/assignments/[id]`**), hoặc lướt nhanh **`/teaching`** (`Câu hỏi lớp hay sai nhất`).
+     - `[Giới thiệu màn hình — 2–3s]` Giới thiệu đây là **Sổ điểm bài tập của Giáo viên**, giúp giáo viên theo dõi tiến độ nộp bài và kết quả tự chấm của cả `30` học sinh lớp `10A1`.
+     - Chỉ 4 thẻ KPI trên đầu: **`Được giao` (`30`)**, **`Đã nộp` (`1/30`)**, **`Chưa nộp` (`29`)**, **`Điểm TB (tự chấm)` (`4.00`)**.
+     - Lướt nhanh bảng **`Bài nộp của học sinh`**: chỉ rõ dòng bài nộp + điểm số của `Nguyễn Văn An`, đồng thời chỉ 3 nút điều hành phía trên (**`Sửa / gia hạn`**, **`Đóng bài`**, **`Hủy bài`**).
+  2. Chuyển sang **`/teaching/token-requests`** (**Yêu cầu token**).
+     - `[Giới thiệu màn hình — 2s]` Giải thích cơ chế phân cấp: giáo viên có hạn mức riêng mỗi ngày (`5.000` token) dùng chung cho AI và cấp cho học sinh; tại đây vừa xử lý yêu cầu học sinh, vừa xin thêm hạn mức cho chính mình khi hết hạn mức.
+     - **Thao tác 1 — Đẩy request của Học sinh lên School Admin:** Tìm yêu cầu `500` token của `Nguyễn Văn An` → bấm **`Chuyển lên`** (`PENDING_ADMIN`).
+     - **Thao tác 2 — Giáo viên tự xin thêm token:** Ngay ở khối **`Hạn mức token của bạn hôm nay`** phía trên, bấm **`Xin quản trị trường cấp thêm`** → trong hộp thoại **`Xin thêm hạn mức`**, nhập **`2000`**, lý do **`Cần thêm token hỗ trợ lớp 10A1 ôn tập AI`** → bấm **`Gửi yêu cầu`** (`PENDING_ADMIN`).
 - **Lời thoại gợi ý:**
-  > *"Đây là màn hình Tổng quan hệ thống của System Admin, tách biệt dữ liệu B2C và B2B; các biểu đồ phân tích sâu hơn em xin phép quay lại ở phần Report & Analytics nếu còn thời gian. Ở mục Trường học, System Admin khởi tạo tenant mới trong hai bước: chuẩn hóa mã trường, cấp quỹ 1,016 tỷ token, ràng buộc xác nhận chính sách lịch sử địa phương và sinh mật khẩu ngẫu nhiên cấp một lần cho School Admin."*
+  > *"Chuyển sang cổng Giáo viên, cô Nguyễn Thị Lan mở Sổ điểm bài tập để đánh giá tức thì tỷ lệ hoàn thành và điểm trung bình tự chấm của cả lớp 10A1, có thể đóng bài hoặc gia hạn cho các em nộp muộn. Ngay sau đó ở mục Yêu cầu token, cô tiếp nhận yêu cầu 500 token của học sinh An và đẩy lên Quản trị trường xét duyệt từ quỹ chung; đồng thời giáo viên cũng gửi luôn một yêu cầu xin cấp thêm 2.000 token hạn mức ngày của mình để phục vụ hướng dẫn lớp ôn tập với AI."*
 
 ---
 
-## 3. Màn 2 — School Admin: Dashboard, Đổi MK Lần Đầu, Giáo Viên & Lớp Học (2:30 – 4:15)
+## 3. Màn 3 — Đánh Giá Cấp Trường, Duyệt 2 Ticket Token & Thanh Toán PayOS (3:25 – 5:25)
 
-- **Thao tác màn hình (`F-01`, `F-03`):**
-  1. Đăng nhập bằng `admin.bv26@baove26.edu.vn` + mật khẩu tạm vừa copy.
-  2. **Điểm nhấn bảo mật:** Modal **`Đổi mật khẩu lần đầu`** chặn toàn bộ giao diện (bấm thử `Esc` / click ra ngoài không đóng được). Nhập mật khẩu mới `Demo@2026` → Xác nhận → hệ thống tự vào `/school`.
-  3. `[Giới thiệu màn hình — 3s]` Tại **Tổng quan trường (`/school`)**: lia chuột qua các khối thống kê ở giữa màn hình (`Tài khoản của trường`, `Đang hoạt động`, `Token dùng trong kỳ`, `Phiên chat đang mở`, `Quỹ token & nạp thêm 1.016.750.000`, `Hạn mức HS/GV 5.000 / 5.000`, 2 biểu đồ xu hướng người dùng và token/tin nhắn) và chốt: *"Phần Report & Analytics chuyên sâu của trường em sẽ trình bày kỹ hơn ở phần sau nếu còn thời gian."*
-  4. Vào **Giáo viên** (`/school/teachers`) → `[Giới thiệu màn hình — 2s]` nói nhanh đây là trang quản lý danh sách giáo viên, cấp lại mật khẩu và khóa/mở khóa tài khoản → bấm **Thêm giáo viên**:
-     - Tạo `GV Nguyễn Thị Lan` / `gv.lan.bv26@baove26.edu.vn` / `0950000201` → Tạo → đóng modal.
-  5. Vào **Lớp học** (`/school/classes`) → `[Giới thiệu màn hình — 2s]` nói nhanh màn hình quản lý lớp theo năm học, phân công GVCN và chức năng Kết thúc năm học ở góc trên.
-     - Bấm **Tạo lớp**:
-       - *(Demo nhanh validation lệch khối — 5 giây)*: Nhập **`10A3`** nhưng chọn **`Khối 12`**, bấm Tạo lớp → dừng 2 giây ở thông báo chặn đỏ từ BE (`Tên lớp "10A3" thuộc khối 10, không khớp với khối 12 đã chọn`).
-       - Đổi lại tạo **`10A1`** (`Khối 10`, năm học `2026–2027`, GVCN `GV Nguyễn Thị Lan`).
-       - Tạo **`10A2`** (`Khối 10`).
-       - Tạo **`12A1`** (`Khối 12`, GVCN `GV Nguyễn Thị Lan`) *(dùng ngay bước sau cho case xung đột lớp 10→12 & Rollover)*.
+- **Màn hình (Profile 3 — `admin.bv26@baove26.edu.vn` / `12345678`):**
+  1. Đứng tại **`/school`** (**Tổng quan trường**).
+     - `[Giới thiệu màn hình — 3s]` Điểm nhanh quỹ trường ở đầu trang (`1.016.747.684 / 1.016.750.000`, hạn mức `5.000`), sau đó đi đúng trọng tâm quản trị toàn trường:
+       - **`Tình hình nộp bài`** toàn trường & **`Thi đua học tập & sử dụng AI giữa các lớp`** *(so sánh tỷ lệ hoàn thành bài tập, điểm trung bình, token AI giữa các lớp đang hoạt động — có thể đổi tiêu chí xếp hạng và click từng lớp xem chi tiết)*.
+       - **`Học sinh chăm chỉ nhất (Khen thưởng)`** & **`Học sinh cần nhắc nhở (Hỗ trợ / Phê bình)`** *(tổng hợp học sinh tích cực nhất và các em đang quá hạn / điểm dưới 5,0 toàn trường)*.
+       - **`Mức độ sử dụng toàn trường`**: 4 thẻ KPI (`Tỷ lệ hoạt động (7 ngày)`, `Token dùng trong kỳ`, `Tin nhắn AI trong kỳ`, `Phiên hội thoại trong kỳ`), biểu đồ xu hướng, **`Nhân vật được trò chuyện nhiều nhất`**, và **`Token theo vai trò`**.
+  2. Chuyển sang **`/school/tokens`** (**Hạn mức token**).
+     - `[Giới thiệu màn hình — 2s]` Nói nhanh màn hình này đặt **`Yêu cầu chờ duyệt`** ngay đầu trang để School Admin xử lý nhanh cả ticket của học sinh lẫn giáo viên, phía dưới là **`Mua thêm token`** qua PayOS và khối **`Hạn mức token mỗi ngày`** (cho phép chỉnh hạn mức mặc định theo ngày cho cả **`Mỗi học sinh`** lẫn **`Mỗi giáo viên`**).
+     - **Duyệt cả 2 ticket trong `Yêu cầu chờ duyệt (2)`:**
+       - **Ticket 1 — Học sinh `Nguyễn Văn An` (`500` token):** Bấm **`Duyệt`** → *(tùy chọn 3s: thử gõ `600` cho thấy hệ thống chặn `"Không được vượt quá số token đã xin (500)"`)* → duyệt đúng **`500`** (`APPROVED`).
+       - **Ticket 2 — Giáo viên `GV Nguyễn Thị Lan` (`2.000` token):** Bấm **`Duyệt`** → duyệt **`2000`** (`APPROVED`).
+     - **Kéo tới khối `Mua thêm token`:** Nhập **`100000`** (`15.000đ`) → bấm **`Thanh toán qua PayOS`**.
+     - Khi chuyển sang cổng **`pay.payos.vn`** (`15,000 VND`):
+       - *Nếu muốn chốt giao dịch thật (10s):* Quét QR thanh toán 15k → tự redirect về `/school/tokens` với trạng thái `Đã thanh toán` và quỹ trường cộng `+100.000` token.
+       - *Nếu không quét QR thật:* Dừng 2 giây chỉ mã QR & số tiền `15,000 VND` trên PayOS rồi bấm quay lại `/school/tokens` → chỉ đơn vừa tạo nằm ngay ở **`Lịch sử mua token`** (`Chờ thanh toán`, hiển thị đúng giờ Việt Nam `UTC+7`).
 - **Lời thoại gợi ý:**
-  > *"Khi School Admin đăng nhập lần đầu, hệ thống cưỡng chế đổi mật khẩu trước khi truy cập API nghiệp vụ. Vào trang Tổng quan trường, ở giữa hiển thị tổng số tài khoản, token đã tiêu thụ, quỹ chung 1,016 tỷ, hạn mức ngày 5.000 và biểu đồ xu hướng; phần phân tích sâu hơn em xin nói thêm nếu còn thời gian. Tiếp theo em vào mục Giáo viên tạo GV chủ nhiệm, rồi sang mục Lớp học tạo các lớp `10A1`, `10A2` và `12A1` — tại đây backend cũng chặn ngay trường hợp đặt tên lớp 10 nhưng chọn nhầm khối 12 để đảm bảo tính đúng đắn khi xét tốt nghiệp cuối năm."*
+  > *"Ở góc nhìn Nhà trường `/school`, Ban giám hiệu nắm toàn cảnh tình hình nộp bài, bảng thi đua học tập & sử dụng AI giữa các lớp, danh sách học sinh chăm chỉ nhất để khen thưởng cùng nhóm học sinh cần nhắc nhở, hỗ trợ, bên cạnh quỹ token 1,016 tỷ và xu hướng sử dụng toàn trường. Tại trang Hạn mức token, School Admin xử lý ngay 2 yêu cầu ở đầu trang: duyệt 500 token cho học sinh An (hệ thống cũng ràng buộc không cho duyệt vượt số đã xin) và duyệt 2.000 token bổ sung hạn mức ngày cho giáo viên Lan. Bên dưới nhà trường còn cấu hình được hạn mức ngày cho cả học sinh lẫn giáo viên, và nạp thêm quỹ trực tuyến qua cổng PayOS."*
 
 ---
 
-## 4. Màn 3 — Import CSV, Thêm Tay & Xử Lý Ngoại Lệ / Xung Đột (4:15 – 7:45)
+## 4. Màn 4 — Đánh Giá Toàn Hệ Thống, Đối Soát Thanh Toán & Chốt Vòng Khép Kín (5:25 – 7:00)
 
-### 4.1. `DS-01a` — Giải thích cấu trúc CSV, cấp tài khoản lần đầu & Import 30 HS vào `10A1`
-1. Mở chi tiết lớp **`10A1`**.
-2. `[Giới thiệu màn hình — 2–3s]` Giới thiệu màn chi tiết lớp: bên trên có 2 nút **`Nhập CSV`** (import hàng loạt) và **`Thêm học sinh`** (thêm từng học sinh có sẵn của trường bằng tay), bên dưới là bảng danh sách học sinh, trạng thái học và thao tác `Chuyển lớp` / `Xóa khỏi lớp`.
-3. **Mở file CSV trước khi upload (5 giây):** Nhấn `Alt + Tab` sang cửa sổ đang mở sẵn [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv), chỉ nhanh **8 cột** (`student_code`, `full_name`, `email`, `dob`, `gender`, `phone_number`, `password`, `additional_token` — trong đó `full_name` và `dob` bắt buộc, `student_code` hệ thống có thể tự sinh nếu để trống, `additional_token` = `0` vì dùng quỹ chung). `Alt + Tab` quay lại trình duyệt.
-4. Bấm **Nhập CSV** → chọn `DS01a_Demo_30_HocSinh_10A1.csv` → xem **Preview Grid (`Hợp lệ: 30 / Có lỗi: 0`)** → bấm **Nhập 30 học sinh vào lớp**.
-5. **Chốt 2 điểm nghiệp vụ quan trọng ngay tại kết quả:**
-   - **Cấp tài khoản tự động lần đầu:** Khi thêm học sinh mới vào lớp lần đầu, hệ thống **tự động tạo luôn tài khoản đăng nhập** (`{school_code}_hs_bv001` .. `bv030`) kèm nút **`Phiếu tài khoản mới`** để xuất cho giáo viên/học sinh.
-   - Đóng modal bằng **dấu `X` góc trên phải**, bấm sang **Tổng quan trường (`/school`)** 2 giây chứng minh **Quỹ token chung vẫn giữ nguyên `1.016.750.000`** (`0` trừ trước).
-
-- **Lời thoại gợi ý:**
-  > *"Trong màn chi tiết lớp, hệ thống cho phép School Admin thêm từng học sinh bằng tay hoặc nhập hàng loạt từ CSV. Em xin mở nhanh cấu trúc file CSV mẫu gồm 8 cột, trong đó họ tên và ngày sinh là bắt buộc. Khi import 30 học sinh chưa có tài khoản vào lớp 10A1 lần đầu, hệ thống tự động cấp luôn tài khoản đăng nhập cho cả 30 em trong một bước mà vẫn giữ nguyên 100% quỹ token chung của trường."*
-
-### 4.2. `DS-01b` — Phát hiện lỗi từng dòng, sửa tay inline & bỏ qua dòng lỗi ở `10A2`
-1. Quay lại **Lớp học** → mở chi tiết lớp **`10A2`** → bấm **Nhập CSV** → chọn [`DS01b_Demo_LoiDong_Va_TrungMa.csv`](./csv_demo/DS01b_Demo_LoiDong_Va_TrungMa.csv).
-2. Chỉ ngay trên **Preview Grid (`Hợp lệ: 4 / Có lỗi: 3`)**:
-   - Dòng `3` (`BVB02`) & dòng `5` (`BVB04`) báo đỏ **thiếu họ và tên**.
-   - Dòng `7` (`BVB01`) báo đỏ **trùng mã với dòng 2**.
-3. **Demo Inline Edit:** Bấm icon bút chì sửa tên dòng `3` (`BVB02`) thành `Trần Minh Tuấn` → hợp lệ nhảy từ `4` lên **`5`**, lỗi còn **`2`**. *(Cố ý giữ dòng 5 `BVB04` bị lỗi để lát minh họa bước 4.3).*
-4. Bấm **Nhập 5 học sinh vào lớp** → lớp `10A2` nhận đúng 5 HS hợp lệ, 2 dòng lỗi (`BVB04` và dòng trùng `BVB01`) bị bỏ qua → đóng modal bằng dấu **`X`**.
-
-### 4.3. `/school/students` — `MSG27`, Cách tạo tài khoản KHÔNG qua lớp & Thêm tay `BVB04`
-1. Vào menu **Học sinh (`/school/students`)** → `[Giới thiệu màn hình — 2–3s]` nói nhanh đây là danh bạ toàn bộ học sinh của trường (tìm kiếm, lọc trạng thái, khóa/mở khóa, đặt lại mật khẩu, vô hiệu hóa và **tạo tài khoản học sinh cấp trường không cần gắn lớp trước**).
-2. **Demo chặn sai định dạng cột (`MSG27`):** Bấm **Nhập danh sách học sinh** → chọn [`DS01b_Demo_ThieuCot_MSG27.csv`](./csv_demo/DS01b_Demo_ThieuCot_MSG27.csv) → dừng 2 giây ở banner đỏ *"File không đúng định dạng danh sách học sinh — Thiếu cột bắt buộc: Họ và tên, Ngày sinh"* → bấm chọn file khác / đóng modal.
-3. **Demo tạo tài khoản học sinh KHÔNG qua class + bù lại em `BVB04` bị lỗi lúc nãy:**
-   - Bấm **Nhập danh sách học sinh** → chọn [`DS01d_Demo_1_HocSinh_CapTruong.csv`](./csv_demo/DS01d_Demo_1_HocSinh_CapTruong.csv) (`BVB04 — Lê Minh Anh`) → bấm Nhập.
-   - Đóng modal, chỉ rõ trên bảng `/school/students`: em `BVB04` đã có tài khoản trong trường (cột Lớp đang trống `—`).
-4. **Demo thêm 1 học sinh bằng tay vào lớp `10A2`:**
-   - Quay lại **Lớp học** → mở **`10A2`** → bấm nút **`Thêm học sinh`** (thủ công) → gõ tìm `BVB04` → tick **`Lê Minh Anh`** → bấm **`Thêm 1 học sinh`** → đóng modal → bấm **`F5` reload nhẹ** nếu sĩ số chưa nhảy từ `5` lên **`6`**.
-
-- **Lời thoại gợi ý:**
-  > *"Sang lớp 10A2 với file DS-01b có lỗi, bảng xem trước bắt được cả thiếu họ tên lẫn trùng mã và cho sửa tay trực tiếp một dòng để import 5 em hợp lệ, còn em BVB04 bị thiếu tên được bỏ qua. Sau đó sang danh bạ Học sinh toàn trường: trước hết nếu chọn nhầm file thiếu cột sẽ bị chặn bằng thông báo MSG27. Tại đây cũng chính là cách thứ hai để tạo tài khoản học sinh ở cấp trường mà không cần gắn vào lớp ngay — em dùng chính luồng này để tạo bổ sung em BVB04 vừa lỗi lúc nãy, rồi quay về lớp 10A2 bấm Thêm học sinh để xếp lớp thủ công bằng tay."*
-
-### 4.4. `12A1` — Import 2 HS Khối 12 (nhắc `F5` reload) & Demo Xung Đột HS Lớp 10 vào Lớp 12
-1. Vào **Lớp học** → mở chi tiết lớp **`12A1`** → bấm **Nhập CSV** → chọn [`DS01_Demo_Khoi12_Rollover.csv`](./csv_demo/DS01_Demo_Khoi12_Rollover.csv) (`BV1201`, `BV1202`) → bấm **Nhập 2 học sinh vào lớp** → đóng modal bằng dấu **`X`**.
-2. **Bấm `F5` (reload nhẹ)** ngay tại trang lớp `12A1` (hoặc `/school/classes`) → chỉ cho Hội đồng thấy sĩ số cập nhật rõ từ `0` lên **`2` học sinh** (`BV1201`, `BV1202`).
-3. **Demo trường hợp xung đột import HS đang ở lớp 10 vào lớp 12:**
-   - Ngay tại màn **`12A1`**, bấm **Nhập CSV** → chọn [`DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv`](./csv_demo/DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv) (chứa `BV001`, học sinh đang học ở `10A1`).
-   - Bấm **Nhập 1 học sinh vào lớp** → dừng chuột 3 giây ở dòng báo lỗi trả về từ backend: **`"Học sinh đã thuộc lớp đang hoạt động 10A1 (mỗi học sinh chỉ được ở 1 lớp)"`** → nhấn mạnh `12A1` vẫn giữ nguyên `2` HS, không bị trùng lớp. Đóng modal bằng dấu **`X`**.
-
-- **Lời thoại gợi ý:**
-  > *"Ở lớp 12A1, sau khi import 2 học sinh khối 12 và tải lại trang để cập nhật sĩ số, em thử thêm một trường hợp kiểm tra toàn vẹn dữ liệu: import ngược học sinh BV001 đang học ở lớp 10A1 vào lớp 12A1. Hệ thống lập tức từ chối và báo rõ học sinh đang thuộc lớp hoạt động 10A1, bắt buộc phải thao tác chuyển lớp thay vì tồn tại song song ở hai lớp."*
+- **Màn hình (System Admin + Quay lại Profile 1 Học sinh):**
+  1. Đăng nhập **`systemadmin@historytalk.com` / `123456789`** → vào **`/staff/admin`** (**Tổng quan hệ thống**).
+     - `[Giới thiệu màn hình — 2–3s]` Bật nhanh chuyển đổi bộ lọc **`Tất cả / B2C · Khách lẻ / B2B · Trường học`** (thử chuyển `Tháng` / `Ngày`), chỉ rõ 3 điểm đắt giá phục vụ đánh giá:
+       - **`Quiz Đang Hot` & `Câu hỏi hay sai nhất`** *(phân tích câu hỏi học viên hay sai nhất toàn hệ thống)*.
+       - **`Nhân vật Hot nhất`** (tách biệt **Global** vs **Local** của trường).
+       - **`Doanh thu hệ thống` & `Quỹ token B2B`**.
+  2. Chuyển sang **`/staff/admin/payment/history`** (**Lịch sử thanh toán**).
+     - `[Giới thiệu màn hình — 2s]` Chỉ ngay dòng **`Nạp quỹ token trường — THPT Chuyên Bảo Vệ 2026`** (`15.000 ₫`) vừa tạo ở bước trước, chứng minh luồng đối soát tài chính B2B & B2C hoạt động thông suốt.
+  3. **Chốt vòng khép kín (20s cuối — Quay lại Profile 1 Học sinh `bv001@baove26.edu.vn` ở `/grades`):**
+     - Bấm **`F5`** tải lại `/grades` → lia chuột vào thẻ **`Token còn dùng hôm nay`**: tăng lên **`5.500`** kèm phụ đề rõ ràng **`Hạn mức 5.500/ngày · gồm +500 thầy cô duyệt thêm`**.
+     - Chốt bài: *"Như vậy toàn bộ chu trình khép kín từ Đánh giá kết quả học tập, hỗ trợ tài nguyên AI theo nhu cầu thực tế đến đối soát thanh toán trên nền tảng đã hoàn tất. Em xin cảm ơn quý thầy cô!"*
 
 ---
 
-## 5. Màn 4 — Chuyển Lớp, Kết Thúc Năm Học & Góc Nhìn Học Sinh + RBAC (7:45 – 9:45)
+## 5. Lưu Ý Thao Tác Trên Production Để Tránh Vấp
 
-1. **Chuyển lớp (`10A1 → 10A2`):** Vào lại `10A1`, tick `BV030` → bấm **Chuyển lớp** sang `10A2` (`ACTIVE -> TRANSFERRED`). *(Bấm `F5` nhẹ nếu muốn show sĩ số mới).*
-2. **Kết thúc năm học (`Academic Year Rollover` — nói rõ logic khối 10/11/12):**
-   - Ra `/school/classes` → bấm **`Kết thúc năm học…`**.
-   - `[Giới thiệu modal — 2–3s]` Chọn **`Năm học 2026–2027`**, giữ tick `"Khóa tài khoản học sinh khối 12 (đã tốt nghiệp)"` → bấm Xác nhận.
-   - Chốt kết quả: toàn bộ **3 lớp** chuyển sang **`Đã lưu trữ` (`ARCHIVED`)**, **2 HS khối 12 (`BV1201`, `BV1202`) bị khóa tài khoản**, còn toàn bộ **HS khối 10 (`10A1`, `10A2`) vẫn giữ tài khoản `ACTIVE`** để đầu năm sau School Admin xếp lên lớp 11 mà không phải tạo lại tài khoản.
-   - *(Nếu thời gian gấp sát 9:30, có thể chạy Rollover hoặc mở modal giới thiệu cơ chế rồi đóng tùy tiến độ — nếu đã chạy Rollover, HS `bv001` vẫn đăng nhập xem được lớp `10A1` ở trạng thái `Đã lưu trữ`).*
-3. **Đăng xuất** khỏi School Admin.
-4. **Đăng nhập Học sinh `bv001@baove26.edu.vn` / `HistoryTalk@2026`:**
-   - Bị ép đổi mật khẩu lần đầu → đổi sang **`Demo@2026`**.
-   - Vào **`/classes`** → `[Giới thiệu màn hình — 2–3s]` nói nhanh màn hình của học sinh hiển thị lớp học (`10A1`), giáo viên chủ nhiệm (`GV Nguyễn Thị Lan`), danh sách bạn cùng lớp, hạn mức token ngày (`0 / 5.000 token`) và nút gửi yêu cầu xin thêm token.
-   - Gõ thử **`https://historytalk.online/school`** trên thanh địa chỉ → bị RBAC chặn và đẩy ngược về `/classes`.
-   - Dừng 2 giây chốt bài: *"Em xin kết thúc phần demo Workflow 1 tại đây, rất mong nhận được câu hỏi và góp ý của quý thầy cô trong Hội đồng."*
-
----
-
-## 6. Vùng Cần Tránh Khi Trình Chiếu và Lưu Ý Thao Tác
-
-*(Đã cập nhật theo trạng thái thực tế sau khi BE mới và các bản vá FE đã lên production)*
-
-| Lưu ý thao tác trên Production | Cách làm chuẩn để video/demo không bị khựng |
+| Điểm dễ vấp khi demo | Cách xử lý chuẩn |
 |---|---|
-| Bấm nút **`Xong`** ở modal kết quả CSV trong chi tiết lớp | Đóng modal kết quả bằng dấu **`X`** ở góc trên phải để reset sạch modal. |
-| Sĩ số trên card lớp / cột Lớp sau khi import hoặc chuyển lớp chưa nhảy số ngay (lỗi cache ~8:34) | Luôn chủ động **bấm `F5` (reload nhẹ)** ngay sau bước import/chuyển lớp để UI đọc số mới nhất từ DB. |
-| Re-upload cùng 1 file CSV vào cùng 1 lớp đã import | Chỉ upload mỗi file CSV 1 lần vào mỗi lớp trong buổi demo. |
-| Demo file thiếu cột `MSG27` (`DS01b_Demo_ThieuCot_MSG27.csv`) | Demo tại màn **`/school/students`** (`Nhập danh sách học sinh`) để hiện banner đỏ `MSG27` rõ ràng nhất. |
-| Dữ liệu test cũ còn nằm trong DB trước buổi demo (lỗi ~5:21) | Kiểm tra/xóa trước giờ G hoặc chuyển sang bộ dự phòng [`csv_demo_backup/`](./csv_demo_backup/) (`@baove26b.edu.vn`). |
+| Học sinh `BV001` đã lỡ bấm xin token trước đó trong ngày (bị `MSG38`) | Trước buổi bảo vệ kiểm tra cả `BV001` (nút tại `/profile?tab=billing`) và GV `gv.lan.tap1` (không còn ticket trùng chờ duyệt trong ngày UTC); nếu `BV001` lỡ bấm thì đổi dùng `bv002@baove26.edu.vn` (`HistoryTalk@2026` nếu chưa đổi lần đầu, hoặc `123456789` nếu đã đổi). |
+| Thấy `/school` hiện `Lớp năm học 2026–2027: 3` nhưng khi đổi bộ lọc sang `Tất cả trạng thái` ở `Thi đua giữa các lớp` thấy 4 lớp | Dữ liệu thực tế của `BV2-HCM` trên production đang có `10A1` (`30` HS, `ACTIVE`), `10A2` (`6` HS, `ARCHIVED`), `12A1` (`0` HS, `ARCHIVED`) thuộc năm `2026` và `11A1` (`0` HS) thuộc năm `2027` (mặc định bảng thi đua lọc `Lớp đang hoạt động`). Nếu hội đồng hỏi thì giải thích lớp `2027` là lớp chuẩn bị cho năm kế tiếp. |
+| Chuyển qua lại 4 tài khoản mất 30–40 giây gõ mật khẩu | Dùng sẵn **3 Chrome Profile** (HS ở Profile 1, GV ở Profile 2, Admin ở Profile 3) — chỉ `Alt + Tab` hoặc click icon cửa sổ là qua ngay màn tiếp theo. |
+| Muốn PayOS nhảy `Đã thanh toán` ngay lúc demo | Chuẩn bị sẵn app ngân hàng mở QR quét nhanh `15.000đ` (chỉ tốn 5–10s), còn nếu không muốn chuyển khoản thật thì dừng ở trang `pay.payos.vn` rồi back về show đơn `Chờ thanh toán` (hệ thống vẫn ghi nhận đúng đơn trên `/staff/admin/payment/history`). |
+| Hội đồng hỏi *"Sao không thấy bước tạo trường, tạo lớp và import hàng loạt học sinh?"* | Nhắc *"Thưa thầy, theo cấu trúc trình bày bọn em ưu tiên tập trung phần học tập và đánh giá; toàn bộ quy trình B2B Onboarding và Bulk CSV Import 30 học sinh bọn em đã xây dựng hoàn chỉnh và sẵn sàng mở demo ngay ở phần Q&A ạ"* → chuyển sang **Phụ lục A** bên dưới. |
 
 ---
 
-## 7. Bộ Câu Hỏi Phản Biện Hội Đồng Hay Hỏi Về WF-01 & Cách Trả Lời
+## 6. Bộ Câu Hỏi Phản Biện Hội Đồng (Q&A)
 
-1. **"Tại sao import 30–500 học sinh xong quỹ token của trường vẫn không bị trừ?"**
-   - *Trả lời:* Hệ thống áp dụng kiến trúc **Pure Shared Pool Pay-As-You-Go**. Khi onboarding học sinh, trường không phải chia cứng token trước (tránh tình trạng học sinh ít chat làm kẹt/lãng phí token). Quỹ `unallocatedTokenQuota` của trường chỉ trừ khi học sinh thực sự gửi prompt chat AI (và bị chặn trần theo hạn mức ngày `dailyTokenQuota` của lớp hoặc trường).
+1. **"Hệ thống chấm điểm bài tập như thế nào? Có những tiêu chí gì để đánh giá học tập?"**
+   - *Trả lời:* Bài tập trắc nghiệm (`Quiz`) được hệ thống tự động chấm theo thang điểm `10` dựa trên đáp án đúng/sai ngay khi nộp; bài đọc tài liệu/visual story hoặc hội thoại nhập vai AI (`AI_CHAT_ROLEPLAY`) đánh giá hoàn thành dựa trên ngưỡng thời gian đọc tối thiểu hoặc số lượt tin nhắn tối thiểu giáo viên cấu hình. Toàn bộ kết quả được phân tầng rõ theo 4 vai trò: **Học sinh** (`/grades` xem điểm và tiến độ cá nhân), **Giáo viên** (`/teaching` & `/teaching/assignments/[id]` xem sổ điểm lớp và `Câu hỏi lớp hay sai nhất`), **School Admin** (`/school` xem tình hình nộp bài toàn trường, bảng thi đua giữa các lớp và danh sách khen thưởng/nhắc nhở học sinh), và **System Admin** (`/staff/admin` giám sát xu hướng học tập toàn nền tảng).
+2. **"Tại sao phải thiết kế cơ chế xin token 3 cấp (HS → GV → School Admin) thay vì cho học sinh dùng không giới hạn hoặc nạp trực tiếp?"**
+   - *Trả lời:* Hệ thống áp dụng kiến trúc **Pure Shared Pool Pay-As-You-Go**: toàn trường dùng chung một quỹ token lớn (`unallocatedTokenQuota`), mỗi học sinh bị giới hạn bởi trần ngày (`defaultDailyStudentQuota`, vd `5.000` token/ngày) để tránh một vài học sinh spam prompt làm cạn quỹ cả trường. Khi học sinh có nhu cầu ôn tập thật vượt trần ngày, luồng xin thêm token giúp giáo viên kiểm tra đúng đối tượng trước khi duyệt (từ hạn mức của GV hoặc chuyển lên School Admin trích từ quỹ chung), đồng thời BE chặn duyệt vượt quá số lượng học sinh đã xin và chặn spam trùng trong ngày (`MSG38`).
+3. **"Thanh toán PayOS xong làm sao đảm bảo tiền và token cộng đúng, không bị cộng trùng?"**
+   - *Trả lời:* Backend xác thực chữ ký PayOS webhook (`PaymentService`), kiểm tra trạng thái đơn idempotent trước khi cộng `unallocatedTokenQuota` vào quỹ trường (hoặc nâng gói B2C), lưu đầy đủ mã giao dịch trên `/school/tokens` và `/staff/admin/payment/history` theo chuẩn giờ `UTC+7`.
+4. **"Làm sao trường đưa hàng trăm học sinh vào hệ thống nhanh chóng ở đầu năm học?" *(Nối sang Phụ lục A)***
+   - *Trả lời:* School Admin có thể tạo trường/nhập hàng loạt danh sách học sinh bằng CSV (`DS-01a`) kèm bộ xem trước kiểm tra từng ô & sửa inline tại chỗ (`DS-01b`), tự động sinh username cô lập theo mã trường `{school_code}_hs_{student_code}`, bắt buộc đổi mật khẩu lần đầu (`mustChangePassword`) và chỉ cho phép mỗi học sinh thuộc một lớp `ACTIVE` tại một thời điểm.
 
-2. **"Có những cách nào để tạo tài khoản học sinh mà không cần import trực tiếp vào lớp không? Có thêm từng học sinh lẻ bằng tay được không?"**
-   - *Trả lời:* Hiện hệ thống tách rõ **2 phạm vi tạo & xếp lớp**:
-     1. **Tạo tài khoản học sinh ở cấp trường (chưa cần gắn lớp):** Thực hiện qua màn **Học sinh (`/school/students`) → `Nhập danh sách học sinh`** (`POST /api/v1/school-admin/students/import-excel`), tạo sẵn tài khoản trong trường để sau đó mới phân lớp.
-     2. **Tạo kèm xếp lớp trong 1 bước hoặc xếp lớp thủ công bằng tay:** Khi vào chi tiết lớp, dùng **`Nhập CSV`** (`POST /api/v1/school-admin/classrooms/{id}/students/import-csv`) để vừa tạo tài khoản mới vừa xếp lớp, hoặc dùng nút **`Thêm học sinh`** (`POST /api/v1/school-admin/classrooms/{id}/students/batch`) để chọn từng học sinh đã có trong trường đưa vào lớp bằng tay.
-     - *(Hướng mở rộng nếu Hội đồng hỏi thêm form tạo lẻ 1 HS không cần CSV)*: Vì B2B onboarding của trường phổ thông chủ yếu nhập theo danh sách đầu năm từ hệ thống quản lý điểm nên team ưu tiên luồng CSV + sửa inline; việc bổ sung modal *"Thêm 1 học sinh mới"* tái sử dụng cùng validator/processor là rất gọn ở giai đoạn mở rộng.
+---
 
-3. **"Khi kết thúc năm học (Rollover) ở khối 10 và khối 11, hệ thống có tự gợi ý đẩy học sinh lên +1 lớp (10→11, 11→12) để năm sau chỉ cần import thêm học sinh lớp 10 mới không?"**
-   - *Trả lời:*
-     - **Cách hệ thống đang làm hiện tại:** Khi School Admin chạy **Kết thúc năm học (`Rollover`)**, hệ thống chỉ lưu trữ toàn bộ lớp niên khóa cũ (`ARCHIVED`), khóa tài khoản học sinh khối 12 đã tốt nghiệp (`DEACTIVATED`), reset bộ đếm token ngày và **giữ nguyên trạng thái `ACTIVE` cho toàn bộ tài khoản học sinh khối 10 và 11** (chưa gắn lớp mới). Nhờ vậy đầu năm sau trường nhập lớp 10 mới bình thường, còn học sinh khối 11–12 cũ khi xếp vào lớp mới chỉ cần matching theo mã HS/email hoặc dùng nút `Thêm học sinh` mà **không bị tạo trùng tài khoản**.
-     - **Lý do chưa auto-promote cứng +1 lớp:** Trong thực tế trường THPT Việt Nam, khi lên lớp 10→11 hoặc 11→12 học sinh thường thay đổi lớp do phân ban/tổ hợp môn, có học sinh ở lại lớp (lưu ban) hoặc chuyển trường.
-     - **Hướng nâng cấp đề xuất (Future Work rất giá trị):** Bổ sung bước **Gợi ý lên lớp (`Bulk Promotion Wizard`)** ngay sau khi bấm Kết thúc năm học: tự động đề xuất ghép lớp `10A1 → 11A1`, `11A1 → 12A1` kèm danh sách học sinh để School Admin bỏ tick các em chuyển trường/lưu ban rồi bấm tạo lớp hàng loạt, sau đó chỉ việc import thêm khối 10 mới.
+## Phụ Lục A — Kịch Bản Dự Phòng Khi Hội Đồng Hỏi Về B2B Onboarding, Bulk CSV & Rollover
 
-4. **"Làm sao đảm bảo một học sinh không đứng tên ở nhiều lớp cùng lúc hoặc trùng dữ liệu giữa các trường?"**
-   - *Trả lời:* Trong cùng một trường, `ClassroomImportProcessor` và `ClassroomStudentServiceImpl` kiểm tra `ClassStudent` trạng thái `ACTIVE`; nếu học sinh đang học lớp khác thì chặn cứng với thông báo cụ thể lớp đang học (như case `BV001` thử import vào `12A1`) và hướng dẫn dùng chức năng **Chuyển lớp** (`ACTIVE -> TRANSFERRED`). Username sinh theo chuẩn `{school_code}_hs_{student_code}` để tách biệt tenant giữa các trường, và mật khẩu khởi tạo gắn cờ `mustChangePassword = true` được chặn bởi `JwtAuthenticationFilter` trên toàn bộ API nghiệp vụ cho tới khi người dùng tự đổi mật khẩu.
+*(Chỉ mở ra trình bày khi Hội đồng hỏi sâu về cách tạo trường, import danh sách 30–500 học sinh, xử lý lỗi CSV hoặc kết thúc năm học. File CSV sạch chưa dùng nằm tại [`docs/wf1_defense/csv_demo/`](./csv_demo/) và bản dự phòng tại [`docs/wf1_defense/csv_demo_backup/`](./csv_demo_backup/) — chi tiết xem [`WF1_DATA_DEMO_HOI_DONG_THONG_NHAT.csv`](./WF1_DATA_DEMO_HOI_DONG_THONG_NHAT.csv)).*
 
-5. **"File CSV tải từ Excel Việt Nam hay bị lỗi font UTF-8 BOM hoặc thiếu cột thì xử lý sao?"**
-   - *Trả lời:* Phía FE đọc và chuẩn hóa bảng dữ liệu kèm xem trước cho phép sửa từng ô inline trước khi gửi, hỗ trợ template chuẩn UTF-8 có BOM; phía BE cũng đã xử lý strip UTF-8 BOM ở đầu stream khi đọc bằng Apache Commons CSV để đảm bảo cột đầu tiên `student_code` luôn được nhận diện đúng kể cả khi gọi trực tiếp API.
+1. **Báo giá & Khởi tạo trường (`/for-schools`, `/staff/admin/schools/new`):**
+   - `/for-schools`: `800` HS / `20` GV → `581.000.000` token, giảm `10%`, `84.240.000đ/năm học`.
+   - System Admin tạo trường 2 bước: nhập thông tin trường + tick cam kết lịch sử địa phương → tự sinh mã trường + quỹ `1.016.750.000` token → cấp mật khẩu tạm một lần cho School Admin (`mustChangePassword = true`).
+2. **Tạo lớp & Chặn lệch khối (`/school/classes`):**
+   - Nhập `10A3` chọn `Khối 12` → BE chặn HTTP `400` (*"Tên lớp 10A3 thuộc khối 10, không khớp với khối 12 đã chọn"*).
+3. **Import CSV & Thêm tay học sinh:**
+   - **Lớp `10A1` (`DS-01a`):** Upload [`DS01a_Demo_30_HocSinh_10A1.csv`](./csv_demo/DS01a_Demo_30_HocSinh_10A1.csv) → cấp 30 tài khoản ngay trong 1 bước (`Phiếu tài khoản mới`), quỹ token chung vẫn giữ nguyên `0` trừ trước (`Pure Shared Pool`). Đóng modal kết quả bằng dấu **`X`**.
+   - **Lớp `10A2` (`DS-01b`):** Upload [`DS01b_Demo_LoiDong_Va_TrungMa.csv`](./csv_demo/DS01b_Demo_LoiDong_Va_TrungMa.csv) → phát hiện `BVB02`, `BVB04` thiếu tên và dòng 7 trùng mã `BVB01` → **sửa inline** `BVB02` thành `Trần Minh Tuấn` → nhập 5 HS.
+   - **Tạo cấp trường & Thêm tay (`/school/students`):** Thử [`DS01b_Demo_ThieuCot_MSG27.csv`](./csv_demo/DS01b_Demo_ThieuCot_MSG27.csv) show banner đỏ `MSG27` → nhập [`DS01d_Demo_1_HocSinh_CapTruong.csv`](./csv_demo/DS01d_Demo_1_HocSinh_CapTruong.csv) tạo tài khoản cho `BVB04` (`Lê Minh Anh`) rồi về `10A2` bấm **`Thêm học sinh`** gán tay vào lớp.
+   - **Xung đột lớp 10 → 12 (`12A1`):** Upload [`DS01_Demo_Khoi12_Rollover.csv`](./csv_demo/DS01_Demo_Khoi12_Rollover.csv) (bấm `F5` để hiện sĩ số `2`), sau đó thử upload [`DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv`](./csv_demo/DS01c_Demo_XungDot_Lop10_Vao_Lop12.csv) (`BV001` đang ở `10A1`) → BE chặn `"Học sinh đã thuộc lớp đang hoạt động 10A1"`.
+4. **Chuyển lớp & Kết thúc năm học (`Rollover 2026–2027`):**
+   - Chuyển `BV030` (`10A1 → 10A2`). Chạy Rollover tại `/school/classes`: lưu trữ toàn bộ lớp cũ (`ARCHIVED`), khóa học sinh khối 12 (`BV1201`, `BV1202` -> `DEACTIVATED`), giữ nguyên tài khoản khối 10 (`BV001..BV029`, `BVB01..BVB06`) để sang năm học mới xếp lớp tiếp không bị trùng tài khoản.

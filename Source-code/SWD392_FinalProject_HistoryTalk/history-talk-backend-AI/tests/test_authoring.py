@@ -271,8 +271,55 @@ def test_ancient_battle_cannot_use_tanks_or_planes():
 def test_points_on_the_0_1000_scale_and_in_pixels_become_percent():
     assert battle_map.to_percent([615, 482], 1280, 960) == (61.5, 48.2)
     assert battle_map.to_percent([1100, 480], 1280, 960) == (85.9, 50.0)
+    assert battle_map.to_percent([0.5, 0.25], 1280, 960) == (50.0, 25.0)
     assert battle_map.to_percent([1500, 480], 1280, 960) is None
     assert battle_map.to_percent(None, 1280, 960) is None
+
+
+def test_locate_uses_consistent_pixel_scale_for_whole_batch(monkeypatch):
+    import base64
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (1280, 720), "white").save(buffer, format="PNG")
+
+    async def fake_post(url, json, auth, timeout):
+        # First point > 1000 proves the response is in pixels; second point (640, 360) must also use pixels (50%, 50%)
+        content = '{"anchors": [' \
+                  '{"id": "dong", "found": true, "point": [1152, 360], "confidence": 0.9},' \
+                  '{"id": "trung-tam", "found": true, "point": [640, 360], "confidence": 0.8}' \
+                  ']}'
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"message": {"content": content}})
+
+    monkeypatch.setattr(llm_service.ollama_client, "post", fake_post)
+
+    result = asyncio.run(battle_map.locate_anchors(None, base64.b64encode(buffer.getvalue()).decode(), [
+        {"id": "dong", "name": "Phía đông"},
+        {"id": "trung-tam", "name": "Trung tâm"},
+    ]))
+
+    assert result["anchors"] == [
+        {"id": "dong", "found": True, "x": 90.0, "y": 50.0, "confidence": 0.9},
+        {"id": "trung-tam", "found": True, "x": 50.0, "y": 50.0, "confidence": 0.8},
+    ]
+
+
+def test_prepare_image_applies_exif_orientation():
+    import io
+
+    from PIL import Image
+
+    raw = Image.new("RGB", (400, 200), "white")
+    exif = raw.getexif()
+    exif[274] = 6  # Rotate 90 degrees CW -> displayed as 200x400
+    buf = io.BytesIO()
+    raw.save(buf, format="JPEG", exif=exif)
+
+    _, width, height = battle_map._prepare_image(buf.getvalue())
+
+    assert (width, height) == (200, 400)
 
 
 def test_locate_uses_the_vision_model_and_reports_unsure_landmarks(monkeypatch):
@@ -289,7 +336,9 @@ def test_locate_uses_the_vision_model_and_reports_unsure_landmarks(monkeypatch):
         captured.update(json)
         content = '{"anchors": [{"id": "cua-song", "found": true, "point": [615, 482], "confidence": 0.7},' \
                   ' {"id": "bien", "found": false}]}'
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"message": {"content": content}})
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+            "message": {"content": content}, "prompt_eval_count": 1500, "eval_count": 80,
+        })
 
     monkeypatch.setattr(llm_service.ollama_client, "post", fake_post)
 
@@ -303,6 +352,7 @@ def test_locate_uses_the_vision_model_and_reports_unsure_landmarks(monkeypatch):
     ]
     assert captured["model"] == llm_service.settings.LOCATE_MODEL
     assert captured["think"] is False
+    assert result["tokenUsage"] == {"promptTokens": 150, "completionTokens": 80, "totalTokens": 230}
 
 
 # ── API ───────────────────────────────────────────────────────────────────────

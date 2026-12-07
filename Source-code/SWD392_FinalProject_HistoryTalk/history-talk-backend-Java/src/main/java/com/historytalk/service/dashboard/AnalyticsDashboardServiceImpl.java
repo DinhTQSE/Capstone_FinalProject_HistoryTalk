@@ -2,9 +2,12 @@ package com.historytalk.service.dashboard;
 
 import com.historytalk.dto.dashboard.*;
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.repository.dashboard.ClassroomLearningStatsProjection;
 import com.historytalk.repository.dashboard.ClassroomTokenUsageProjection;
+import com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection;
 import com.historytalk.repository.dashboard.StudentTokenUsageDetailProjection;
 import com.historytalk.repository.dashboard.AssignmentSubmissionStatsProjection;
+import com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection;
 import com.historytalk.repository.dashboard.StudentQuizSummaryProjection;
 import com.historytalk.repository.dashboard.StudentMessageCountProjection;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
@@ -40,6 +43,7 @@ import com.historytalk.repository.payment.UserTierRepository;
 import com.historytalk.repository.school.SchoolRepository;
 import com.historytalk.security.UserPrincipal;
 import com.historytalk.utils.SecurityUtils;
+import com.historytalk.service.school.token.DailyTokenPolicy;
 import com.historytalk.service.school.token.TokenDay;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -133,9 +137,10 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                                 : 0.0)
                         .build())
                 .toList() : new ArrayList<>();
+        enrichClassroomLearningStats(topClassrooms);
 
-        int defaultDailyQuota = school.getDefaultDailyStudentQuota() != null ? school.getDefaultDailyStudentQuota() : 1000;
-        int defaultDailyTeacherQuota = school.getDefaultDailyTeacherQuota() != null ? school.getDefaultDailyTeacherQuota() : 5000;
+        int defaultDailyQuota = DailyTokenPolicy.resolveStudentDefaultDailyLimit(school);
+        int defaultDailyTeacherQuota = DailyTokenPolicy.resolveTeacherBaseDailyLimit(school);
         long pendingBoostRequests = countPendingBoostRequests(finalSchoolId);
 
         long topupPaidOrders = paymentOrderRepository != null
@@ -167,6 +172,33 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         List<DashboardOverviewResponse.TopCharacterOverview> topLocalCharacters = buildSchoolTopLocalCharacters(finalSchoolId);
         DashboardQuizAnalyticsResponse.QuizSummary quizSummary = buildSchoolQuizSummary(finalSchoolId);
 
+        List<SchoolAdminDashboardResponse.StudentRecognitionItem> allStudents = loadSchoolStudentCompetition(finalSchoolId);
+        List<SchoolAdminDashboardResponse.StudentRecognitionItem> topDiligentStudents = allStudents.stream()
+                .filter(s -> s.getCompletedAssignments() > 0 || s.getAiMessagesCount() > 0)
+                .sorted(Comparator
+                        .comparing(SchoolAdminDashboardResponse.StudentRecognitionItem::getAvgAssignmentScore,
+                                Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparingDouble((SchoolAdminDashboardResponse.StudentRecognitionItem s) ->
+                                -(s.getTotalAssigned() > 0
+                                        ? (double) s.getCompletedAssignments() / s.getTotalAssigned()
+                                        : 0.0))
+                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getCompletedAssignments).reversed())
+                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getOnTimeAssignments).reversed())
+                        .thenComparing(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getAiMessagesCount).reversed()))
+                .toList();
+        List<SchoolAdminDashboardResponse.StudentRecognitionItem> studentsNeedingAttention = allStudents.stream()
+                .filter(s -> s.getOverduePendingAssignments() > 0
+                        || (s.getTotalAssigned() > 0 && s.getCompletedAssignments() == 0)
+                        || (s.getAvgAssignmentScore() != null && s.getAvgAssignmentScore() < 5.0))
+                .sorted(Comparator.comparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getOverduePendingAssignments).reversed()
+                        .thenComparing(Comparator.comparingLong(
+                                (SchoolAdminDashboardResponse.StudentRecognitionItem s) ->
+                                        Math.max(0L, s.getTotalAssigned() - s.getCompletedAssignments())).reversed())
+                        .thenComparingDouble((SchoolAdminDashboardResponse.StudentRecognitionItem s) ->
+                                s.getAvgAssignmentScore() != null ? s.getAvgAssignmentScore() : Double.MAX_VALUE)
+                        .thenComparingLong(SchoolAdminDashboardResponse.StudentRecognitionItem::getAiMessagesCount))
+                .toList();
+
         return SchoolAdminDashboardResponse.builder()
                 .schoolId(school.getId())
                 .schoolName(school.getName())
@@ -191,6 +223,8 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                 .studentTokenUsagePercentage(studentPercent)
                 .teacherTokenUsagePercentage(teacherPercent)
                 .topClassroomsByTokenUsage(topClassrooms)
+                .topDiligentStudents(topDiligentStudents)
+                .studentsNeedingAttention(studentsNeedingAttention)
                 .defaultDailyStudentQuota(defaultDailyQuota)
                 .defaultDailyTeacherQuota(defaultDailyTeacherQuota)
                 .pendingTokenBoostRequests(pendingBoostRequests)
@@ -705,12 +739,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         }
 
         School school = classroom.getSchool();
-        int schoolDefaultDaily = (school != null && school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                ? school.getDefaultDailyStudentQuota()
-                : 1000;
-        int classDailyLimit = (classroom.getDailyTokenQuota() != null && classroom.getDailyTokenQuota() > 0)
-                ? classroom.getDailyTokenQuota()
-                : schoolDefaultDaily;
+        int classDailyLimit = DailyTokenPolicy.resolveClassroomDailyLimit(school, classroom);
         int schoolPool = (school != null && school.getUnallocatedTokenQuota() != null)
                 ? Math.max(0, school.getUnallocatedTokenQuota())
                 : Integer.MAX_VALUE;
@@ -734,6 +763,16 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
             Map<UUID, Long> messageCountMap = messageRepository
                     .countMessagesGroupByStudentUids(studentUids).stream()
                     .collect(Collectors.toMap(StudentMessageCountProjection::getStudentUid, StudentMessageCountProjection::getMessageCount, (k1, k2) -> k1));
+
+            List<StudentClassroomAssignmentStatsProjection> rawAssignStats =
+                    assignmentSubmissionRepository.getStudentAssignmentStatsByClassroomId(
+                            classId, studentUids, LocalDateTime.now(ZoneOffset.UTC));
+            Map<UUID, StudentClassroomAssignmentStatsProjection> assignmentStatsMap = rawAssignStats == null
+                    ? Map.of()
+                    : rawAssignStats.stream()
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toMap(StudentClassroomAssignmentStatsProjection::getStudentUid, Function.identity(), (k1, k2) -> k1));
+
             for (User student : students) {
                 StudentQuizSummaryProjection quizStat = quizStatsMap.get(student.getUid());
                 long quizzes = quizStat != null && quizStat.getQuizzesAttempted() != null ? quizStat.getQuizzesAttempted() : 0L;
@@ -741,14 +780,26 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                 long aiMessages = messageCountMap.getOrDefault(student.getUid(), 0L);
                 totalAiMessages += aiMessages;
 
+                StudentClassroomAssignmentStatsProjection assignStat = assignmentStatsMap.get(student.getUid());
+                long assigned = assignStat != null && assignStat.getTotalAssigned() != null ? assignStat.getTotalAssigned() : 0L;
+                long submitted = assignStat != null && assignStat.getSubmittedCount() != null ? assignStat.getSubmittedCount() : 0L;
+                long late = assignStat != null && assignStat.getLateSubmittedCount() != null ? assignStat.getLateSubmittedCount() : 0L;
+                long pending = assignStat != null && assignStat.getPendingCount() != null ? assignStat.getPendingCount() : 0L;
+                long overduePending = assignStat != null && assignStat.getOverduePendingCount() != null ? assignStat.getOverduePendingCount() : 0L;
+                long scoredCount = assignStat != null && assignStat.getScoredCount() != null ? assignStat.getScoredCount() : 0L;
+                Double avgAssignScore = (assignStat != null && assignStat.getAvgAssignmentScore() != null)
+                        ? Math.round(assignStat.getAvgAssignmentScore() * 100.0) / 100.0
+                        : null;
+
                 boolean isSameDay = !TokenDay.isNewDay(student.getLastTokenResetAt());
-                int usedToday = isSameDay && student.getDailyTokensUsed() != null
+                int rawUsedToday = isSameDay && student.getDailyTokensUsed() != null
                         ? Math.max(0, student.getDailyTokensUsed())
                         : 0;
                 int bonusToday = isSameDay && student.getDailyBonusTokens() != null
                         ? Math.max(0, student.getDailyBonusTokens())
                         : 0;
                 int effectiveDailyLimit = classDailyLimit + bonusToday;
+                int usedToday = Math.min(rawUsedToday, effectiveDailyLimit);
                 int remainingToday = Math.min(Math.max(0, effectiveDailyLimit - usedToday), schoolPool);
 
                 studentItems.add(TeacherClassroomDashboardResponse.StudentAnalyticsItem.builder()
@@ -762,6 +813,13 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                         .quizzesAttempted(quizzes)
                         .averageScorePercentage(avgScore != null ? Math.round(avgScore * 10.0) / 10.0 : 0.0)
                         .aiMessagesCount(aiMessages)
+                        .assignmentsAssigned(assigned)
+                        .assignmentsSubmitted(submitted)
+                        .assignmentsLate(late)
+                        .assignmentsPending(pending)
+                        .assignmentsOverduePending(overduePending)
+                        .scoredAssignmentsCount(scoredCount)
+                        .avgAssignmentScore(avgAssignScore)
                         .build());
             }
         }
@@ -783,6 +841,26 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         double lateRate = classTotal > 0 ? Math.round((classLate * 100.0 / classTotal) * 10.0) / 10.0 : 0.0;
         double pendingRate = classTotal > 0 ? Math.round((classPending * 100.0 / classTotal) * 10.0) / 10.0 : 0.0;
 
+        List<TeacherClassroomDashboardResponse.WrongQuestionItem> topWrongQuestions = List.of();
+        if (!studentUids.isEmpty() && quizAnswerDetailRepository != null) {
+            List<DashboardTopWrongQuestionProjection> rawWrong =
+                    quizAnswerDetailRepository.findTopWrongQuestionsByStudentUids(studentUids, 5);
+            if (rawWrong != null) {
+                topWrongQuestions = rawWrong.stream()
+                        .filter(Objects::nonNull)
+                        .map(p -> TeacherClassroomDashboardResponse.WrongQuestionItem.builder()
+                                .questionId(p.getQuestionId())
+                                .questionContent(p.getQuestionContent())
+                                .quizId(p.getQuizId())
+                                .quizTitle(p.getQuizTitle())
+                                .wrongAnswers(p.getWrongAnswers() != null ? p.getWrongAnswers() : 0L)
+                                .totalAnswers(p.getTotalAnswers() != null ? p.getTotalAnswers() : 0L)
+                                .wrongRate(Math.round((p.getWrongRate() != null ? p.getWrongRate() : 0.0) * 1000.0) / 10.0)
+                                .build())
+                        .toList();
+            }
+        }
+
         return TeacherClassroomDashboardResponse.builder()
                 .classId(classroom.getId())
                 .className(classroom.getClassName())
@@ -801,6 +879,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                         .pendingRate(pendingRate)
                         .build())
                 .students(studentItems)
+                .topWrongQuestions(topWrongQuestions)
                 .build();
     }
 
@@ -818,30 +897,31 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         String schoolName = school != null ? school.getName() : "";
 
         List<Classroom> enrolledClassrooms = classStudentRepository.findClassroomsByStudentUid(studentUid);
-        int baseDailyLimit = (school != null && school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                ? school.getDefaultDailyStudentQuota()
-                : 1000;
-        for (Classroom c : enrolledClassrooms) {
-            if ("ACTIVE".equalsIgnoreCase(c.getStatus()) && c.getDailyTokenQuota() != null && c.getDailyTokenQuota() > 0) {
-                baseDailyLimit = c.getDailyTokenQuota();
-                break;
-            }
-        }
+        List<Classroom> activeClassrooms = enrolledClassrooms.stream()
+                .filter(c -> c != null && "ACTIVE".equalsIgnoreCase(c.getStatus()))
+                .toList();
+        int baseDailyLimit = DailyTokenPolicy.resolveStudentBaseDailyLimit(school, activeClassrooms);
 
         boolean isSameDay = !TokenDay.isNewDay(student.getLastTokenResetAt());
         int bonusToday = isSameDay && student.getDailyBonusTokens() != null
                 ? Math.max(0, student.getDailyBonusTokens())
                 : 0;
-        long queriedTokensUsedToday = messageRepository.sumTokensUsedByUserSince(studentUid, TokenDay.startOfToday());
         int trackedUsedToday = isSameDay && student.getDailyTokensUsed() != null
                 ? Math.max(0, student.getDailyTokensUsed())
                 : 0;
-        long tokensUsedToday = Math.max(queriedTokensUsedToday, trackedUsedToday);
+        long rawUsedToday = trackedUsedToday;
+        if (student.getLastTokenResetAt() == null) {
+            rawUsedToday = Math.max(
+                    messageRepository.sumTokensUsedByUserSince(studentUid, TokenDay.startOfToday()),
+                    trackedUsedToday);
+        }
+        int effectiveDailyLimit = baseDailyLimit + bonusToday;
+        long tokensUsedToday = Math.min(rawUsedToday, effectiveDailyLimit);
 
         int schoolPool = (school != null && school.getUnallocatedTokenQuota() != null)
                 ? Math.max(0, school.getUnallocatedTokenQuota())
                 : Integer.MAX_VALUE;
-        int remainingDaily = (int) Math.max(0L, (baseDailyLimit + bonusToday) - tokensUsedToday);
+        int remainingDaily = (int) Math.max(0L, effectiveDailyLimit - tokensUsedToday);
         int currentTokens = Math.min(remainingDaily, schoolPool);
 
         long totalQuizzes = quizSessionRepository.countByUser_UidAndEndTimeIsNotNullAndDeletedAtIsNull(studentUid);
@@ -1164,6 +1244,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                                 : 0.0)
                         .build())
                 .toList();
+        enrichClassroomLearningStats(content);
 
         return PaginatedResponse.<ClassroomTokenUsageSummaryDto>builder()
                 .content(content)
@@ -1174,6 +1255,109 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
                 .hasNext(page.hasNext())
                 .hasPrevious(page.hasPrevious())
                 .build();
+    }
+
+    private void enrichClassroomLearningStats(List<ClassroomTokenUsageSummaryDto> list) {
+        if (list == null || list.isEmpty() || assignmentSubmissionRepository == null) {
+            return;
+        }
+        List<UUID> ids = list.stream()
+                .map(ClassroomTokenUsageSummaryDto::getClassroomId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        List<ClassroomLearningStatsProjection> stats =
+                assignmentSubmissionRepository.getClassroomLearningStatsByClassroomIds(ids);
+        if (stats == null || stats.isEmpty()) {
+            return;
+        }
+        Map<UUID, ClassroomLearningStatsProjection> statsByClass = stats.stream()
+                .filter(Objects::nonNull)
+                .collect(Collectors.toMap(ClassroomLearningStatsProjection::getClassroomId, Function.identity(), (a, b) -> a));
+
+        for (ClassroomTokenUsageSummaryDto dto : list) {
+            ClassroomLearningStatsProjection p = statsByClass.get(dto.getClassroomId());
+            if (p == null) {
+                continue;
+            }
+            long totalAssignments = p.getTotalAssignments() != null ? p.getTotalAssignments() : 0L;
+            long totalSubmissions = p.getTotalSubmissions() != null ? p.getTotalSubmissions() : 0L;
+            long completedSubmissions = p.getCompletedSubmissions() != null ? p.getCompletedSubmissions() : 0L;
+            double completionRate = totalSubmissions > 0
+                    ? Math.round((completedSubmissions * 100.0 / totalSubmissions) * 10.0) / 10.0
+                    : 0.0;
+            Double avgScore = p.getAvgAssignmentScore() != null
+                    ? Math.round(p.getAvgAssignmentScore() * 100.0) / 100.0
+                    : null;
+            dto.setTotalAssignments(totalAssignments);
+            dto.setTotalSubmissions(totalSubmissions);
+            dto.setCompletedSubmissions(completedSubmissions);
+            dto.setAssignmentCompletionRate(completionRate);
+            dto.setAvgAssignmentScore(avgScore);
+        }
+    }
+
+    private List<SchoolAdminDashboardResponse.StudentRecognitionItem> loadSchoolStudentCompetition(UUID schoolId) {
+        if (assignmentSubmissionRepository == null) {
+            return List.of();
+        }
+        List<SchoolStudentCompetitionProjection> rows =
+                assignmentSubmissionRepository.getSchoolStudentCompetitionStats(schoolId, LocalDateTime.now(ZoneOffset.UTC));
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> studentUids = rows.stream()
+                .filter(Objects::nonNull)
+                .map(SchoolStudentCompetitionProjection::getStudentId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<UUID, StudentQuizSummaryProjection> quizMap = Map.of();
+        if (quizSessionRepository != null && !studentUids.isEmpty()) {
+            List<StudentQuizSummaryProjection> quizSummaries = quizSessionRepository.findQuizSummariesByStudentUids(studentUids);
+            if (quizSummaries != null) {
+                quizMap = quizSummaries.stream()
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(StudentQuizSummaryProjection::getStudentUid, Function.identity(), (a, b) -> a));
+            }
+        }
+        final Map<UUID, StudentQuizSummaryProjection> finalQuizMap = quizMap;
+        return rows.stream()
+                .filter(Objects::nonNull)
+                .map(p -> {
+                    StudentQuizSummaryProjection quizStat = finalQuizMap.get(p.getStudentId());
+                    long quizzesAttempted = quizStat != null && quizStat.getQuizzesAttempted() != null
+                            ? quizStat.getQuizzesAttempted()
+                            : 0L;
+                    Double avgQuizScore = quizzesAttempted > 0 && quizStat.getAverageScorePercentage() != null
+                            ? Math.round((quizStat.getAverageScorePercentage() / 10.0) * 100.0) / 100.0
+                            : null;
+                    return SchoolAdminDashboardResponse.StudentRecognitionItem.builder()
+                            .studentId(p.getStudentId())
+                            .studentCode(p.getStudentCode())
+                            .fullName(p.getFullName())
+                            .email(p.getEmail())
+                            .userName(p.getUserName())
+                            .classroomId(p.getClassroomId())
+                            .className(p.getClassName())
+                            .totalAssigned(p.getTotalAssigned() != null ? p.getTotalAssigned() : 0L)
+                            .completedAssignments(p.getCompletedAssignments() != null ? p.getCompletedAssignments() : 0L)
+                            .onTimeAssignments(p.getOnTimeAssignments() != null ? p.getOnTimeAssignments() : 0L)
+                            .lateAssignments(p.getLateAssignments() != null ? p.getLateAssignments() : 0L)
+                            .overduePendingAssignments(p.getOverduePendingAssignments() != null ? p.getOverduePendingAssignments() : 0L)
+                            .avgAssignmentScore(p.getAvgAssignmentScore() != null
+                                    ? Math.round(p.getAvgAssignmentScore() * 100.0) / 100.0
+                                    : null)
+                            .quizzesAttempted(quizzesAttempted)
+                            .avgQuizScore(avgQuizScore)
+                            .aiMessagesCount(p.getAiMessagesCount() != null ? p.getAiMessagesCount() : 0L)
+                            .tokensUsedTotal(p.getTokensUsedTotal() != null ? p.getTokensUsedTotal() : 0L)
+                            .build();
+                })
+                .toList();
     }
 
     @Override
@@ -1194,11 +1378,7 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         }
 
         School school = classroom.getSchool();
-        int baseDailyLimit = (classroom.getDailyTokenQuota() != null && classroom.getDailyTokenQuota() > 0)
-                ? classroom.getDailyTokenQuota()
-                : ((school != null && school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                    ? school.getDefaultDailyStudentQuota()
-                    : 1000);
+        int baseDailyLimit = DailyTokenPolicy.resolveClassroomDailyLimit(school, classroom);
         int schoolPool = (school != null && school.getUnallocatedTokenQuota() != null)
                 ? Math.max(0, school.getUnallocatedTokenQuota())
                 : 0;
@@ -1214,10 +1394,13 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
 
         List<StudentTokenUsageDetailDto> content = page.getContent().stream()
                 .map(p -> {
-                    long bonus = p.getDailyBonusTokens() != null ? p.getDailyBonusTokens() : 0L;
-                    long usedToday = p.getTokensUsedToday() != null ? p.getTokensUsedToday() : 0L;
+                    long bonus = p.getDailyBonusTokens() != null ? Math.max(0L, p.getDailyBonusTokens()) : 0L;
+                    long rawUsedToday = p.getDailyTokensUsed() != null
+                            ? Math.max(0L, p.getDailyTokensUsed())
+                            : (p.getTokensUsedToday() != null ? Math.max(0L, p.getTokensUsedToday()) : 0L);
                     long effectiveDailyLimit = baseDailyLimit + bonus;
-                    long remainingDailyLimit = Math.max(0, effectiveDailyLimit - usedToday);
+                    long usedToday = Math.min(rawUsedToday, effectiveDailyLimit);
+                    long remainingDailyLimit = Math.max(0L, effectiveDailyLimit - usedToday);
                     long effectiveRemainingToday = Math.min(remainingDailyLimit, schoolPool);
 
                     return StudentTokenUsageDetailDto.builder()

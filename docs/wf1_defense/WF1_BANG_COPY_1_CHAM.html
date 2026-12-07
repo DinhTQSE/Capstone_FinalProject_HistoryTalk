@@ -240,20 +240,34 @@
         tab: "Hội đồng · Chính",
         official: true,
         folder: "csv_demo",
-        banner: "CHÍNH THỨC HỘI ĐỒNG · csv_demo (@baove26.edu.vn) — KHÔNG DÙNG TẬP",
+        banner: "CHÍNH THỨC HỘI ĐỒNG · Kịch bản 7 phút + Phụ lục Q&A (BV2-HCM · Production)",
         schoolName: "THPT Chuyên Bảo Vệ 2026",
         schoolEmail: "contact.bv26@baove26.edu.vn",
         schoolPhone: "0950000100",
         adminName: "Quản Trị Hội Đồng",
         adminEmail: "admin.bv26@baove26.edu.vn",
+        adminPass: "12345678",
         adminPhone: "0950000101",
-        teacherEmail: "gv.lan.bv26@baove26.edu.vn",
+        teacherEmail: "gv.lan.tap1@tapdemo01.edu.vn",
+        teacherPass: "123456789",
         teacherPhone: "0950000201",
         inlineCode: "BVB02",
         manualCode: "BVB04",
         conflictCode: "BV001",
         transferCode: "BV030",
         studentEmail: "bv001@baove26.edu.vn",
+        studentPass: "123456789",
+        fallbackStudentEmail: "bv002@baove26.edu.vn",
+        defenseRoutes: [
+          "https://historytalk.online/grades",
+          "https://historytalk.online/profile?tab=billing",
+          "https://historytalk.online/teaching/assignments",
+          "https://historytalk.online/teaching/token-requests",
+          "https://historytalk.online/school",
+          "https://historytalk.online/school/tokens",
+          "https://historytalk.online/staff/admin",
+          "https://historytalk.online/staff/admin/payment/history",
+        ],
         csvs: [
           "DS01a_Demo_30_HocSinh_10A1.csv",
           "DS01b_Demo_LoiDong_Va_TrungMa.csv",
@@ -293,7 +307,7 @@
       },
     ];
 
-    let activeId = "practice1";
+    let activeId = "demo";
 
     async function copyText(text, el, label = "Copy") {
       try {
@@ -421,6 +435,21 @@
       const tbody = document.getElementById("rows");
       tbody.innerHTML = "";
 
+      if (p.defenseRoutes) {
+        addSubhead(tbody, "0. Kịch bản 7 phút — Đánh giá + Token + PayOS (BV2-HCM)");
+        addRow(tbody, "Học sinh (BV001)", p.studentEmail);
+        addRow(tbody, "MK Học sinh BV001", p.studentPass);
+        addRow(tbody, "HS Dự phòng (MSG38)", p.fallbackStudentEmail);
+        addRow(tbody, "Giáo viên (Lan)", p.teacherEmail);
+        addRow(tbody, "MK Giáo viên", p.teacherPass);
+        addRow(tbody, "School Admin", p.adminEmail);
+        addRow(tbody, "MK School Admin", p.adminPass);
+        addRow(tbody, "System Admin", COMMON.sysEmail);
+        addRow(tbody, "MK System Admin", COMMON.sysPass);
+        addChipsRow(tbody, "Token & PayOS", ["500", "Cần thêm token để ôn tập lịch sử", "2000", "Cần thêm token hỗ trợ lớp 10A1 ôn tập AI", "600", "100000"]);
+        addChipsRow(tbody, "Routes 7 phút (click copy)", p.defenseRoutes);
+      }
+
       addSubhead(tbody, "1. URL & System Admin");
       addRow(tbody, "Start URL", COMMON.startUrl);
       addRow(tbody, "Login URL", COMMON.loginUrl);
@@ -428,7 +457,7 @@
       addRow(tbody, "SysAdmin Pass", COMMON.sysPass);
       addChipsRow(tbody, "Báo giá / Gói", ["800", "20", COMMON.plan]);
 
-      addSubhead(tbody, "2. Tạo Trường & School Admin");
+      addSubhead(tbody, "2. Tạo Trường & School Admin (Phụ lục Q&A)");
       addRow(tbody, "Tên trường", p.schoolName);
       addRow(tbody, "Email trường", p.schoolEmail);
       addRow(tbody, "SĐT trường", p.schoolPhone);
@@ -437,11 +466,12 @@
       addRow(tbody, "Email Admin", p.adminEmail);
       addRow(tbody, "SĐT Admin", p.adminPhone);
       addTempRow(tbody, `wf1_tmp_admin_${p.id}`, "MK tạm Admin");
-      addRow(tbody, "MK mới (All)", COMMON.newPass);
+      addRow(tbody, p.adminPass ? "MK Admin (Prod)" : "MK mới (All)", p.adminPass || COMMON.newPass);
 
       addSubhead(tbody, "3. Giáo Viên & Lớp Học");
       addRow(tbody, "Tên GV 1", COMMON.teacherName);
       addRow(tbody, "Email GV 1", p.teacherEmail);
+      if (p.teacherPass) addRow(tbody, "MK GV 1 (Prod)", p.teacherPass);
       addRow(tbody, "SĐT GV 1", p.teacherPhone);
       addChipsRow(tbody, "Lớp (lệch / chuẩn)", ["10A3", "10A1", "10A2", "12A1"]);
 
@@ -452,6 +482,7 @@
 
       addSubhead(tbody, "5. Học Sinh & RBAC");
       addRow(tbody, "Email HS cuối", p.studentEmail);
+      if (p.studentPass) addRow(tbody, "MK HS BV001 (Prod)", p.studentPass);
       addRow(tbody, "MK mặc định HS", COMMON.initStudentPass);
       addRow(tbody, "URL test RBAC", COMMON.rbacUrl);
     }

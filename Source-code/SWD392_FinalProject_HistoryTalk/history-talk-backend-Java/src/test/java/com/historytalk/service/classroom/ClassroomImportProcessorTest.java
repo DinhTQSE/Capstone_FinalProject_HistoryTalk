@@ -365,4 +365,21 @@ class ClassroomImportProcessorTest {
         assertEquals(1, result.getSuccessCount());
         assertEquals(1, result.getFailureCount());
     }
+
+    @Test
+    @DisplayName("Import CSV: Từ chối nhập học sinh vào lớp đã ARCHIVED")
+    void testProcessImport_ArchivedClassroom_ThrowsInvalidRequest() {
+        classroom.setStatus("ARCHIVED");
+        MockMultipartFile file = new MockMultipartFile("file", "students.csv", "text/csv",
+                "student_code,full_name\nHS001,Test\n".getBytes(StandardCharsets.UTF_8));
+        StudentImportContext context = StudentImportContext.builder()
+                .schoolId(schoolId)
+                .classroomId(classroomId)
+                .build();
+
+        when(schoolRepository.findById(schoolId)).thenReturn(Optional.of(school));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+
+        assertThrows(InvalidRequestException.class, () -> processor.processImport(file, context));
+    }
 }

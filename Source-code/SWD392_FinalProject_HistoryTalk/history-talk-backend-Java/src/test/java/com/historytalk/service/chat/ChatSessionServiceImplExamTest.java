@@ -18,6 +18,7 @@ import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.payment.UserTierRepository;
+import com.historytalk.security.ContentAccessPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -85,6 +86,8 @@ class ChatSessionServiceImplExamTest {
 
     @BeforeEach
     void setUp() {
+        ReflectionTestUtils.setField(chatSessionService, "contentAccessPolicy",
+                new ContentAccessPolicy(userRepository, contextRepository, characterRepository));
         User user = User.builder().uid(userId).userName("user").build();
         Character character = Character.builder()
                 .characterId(characterId)

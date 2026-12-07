@@ -16,6 +16,10 @@ public class ChatHistoryGroupResponse {
     @JsonProperty("contextName")
     private String contextName;
 
+    /** The character is a school's own (made by a teacher), not HistoryTalk's: tells same-name groups apart. */
+    @JsonProperty("schoolContent")
+    private boolean schoolContent;
+
     @JsonProperty("sessions")
     private List<ChatHistorySessionItem> sessions;
 }

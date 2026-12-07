@@ -3,6 +3,10 @@ package com.historytalk.controller.assignment;
 import com.historytalk.dto.ApiResponse;
 import com.historytalk.dto.PaginatedApiResponse;
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
 import com.historytalk.dto.assignment.StudentAssignmentResponse;
 import com.historytalk.dto.assignment.StudentSubmissionResponse;
 import com.historytalk.dto.assignment.SubmitAssignmentRequest;
@@ -11,6 +15,7 @@ import com.historytalk.security.UserPrincipal;
 import com.historytalk.service.assignment.StudentAssignmentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
@@ -66,12 +71,34 @@ public class StudentAssignmentController {
 
     @PostMapping("/{assignmentId}/submit")
     @PreAuthorize("hasRole('SCHOOL_STUDENT')")
-    @Operation(summary = "Nộp bài tập và tự động chấm điểm trên Server (AI Chat count, QuizSession score, Reading duration)")
+    @Operation(summary = "Nộp bài tập và tự động chấm điểm trên Server (AI Chat+Exam 2 bước, Quiz, Reading, Battle Map Memory, Visual Novel)")
     public ResponseEntity<ApiResponse<StudentSubmissionResponse>> submitAssignment(
             @PathVariable UUID assignmentId,
             @RequestBody(required = false) SubmitAssignmentRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         StudentSubmissionResponse response = studentAssignmentService.submitAssignment(assignmentId, request, principal);
         return ResponseEntity.ok(ApiResponse.success(response, "Nộp bài tập thành công"));
+    }
+
+    @PostMapping("/{assignmentId}/anti-cheat/events")
+    @PreAuthorize("hasRole('SCHOOL_STUDENT')")
+    @Operation(summary = "Ghi nhận sự kiện rời khỏi màn hình làm bài quá 2 giây để báo cáo cho giáo viên")
+    public ResponseEntity<ApiResponse<AntiCheatSummaryResponse>> logAntiCheatEvent(
+            @PathVariable UUID assignmentId,
+            @Valid @RequestBody LogAntiCheatEventRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AntiCheatSummaryResponse response = studentAssignmentService.logAntiCheatEvent(assignmentId, request, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Ghi nhận trạng thái giám sát thành công"));
+    }
+
+    @PostMapping("/{assignmentId}/reading/heartbeat")
+    @PreAuthorize("hasRole('SCHOOL_STUDENT')")
+    @Operation(summary = "Ghi nhận nhịp thời gian đọc thực tế cho CONTEXT_READING và VISUAL_NOVEL_READING (tạm dừng ngay khi học sinh rời tab)")
+    public ResponseEntity<ApiResponse<ReadingHeartbeatResponse>> recordReadingHeartbeat(
+            @PathVariable UUID assignmentId,
+            @Valid @RequestBody ReadingHeartbeatRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        ReadingHeartbeatResponse response = studentAssignmentService.recordReadingHeartbeat(assignmentId, request, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật thời gian đọc thành công"));
     }
 }

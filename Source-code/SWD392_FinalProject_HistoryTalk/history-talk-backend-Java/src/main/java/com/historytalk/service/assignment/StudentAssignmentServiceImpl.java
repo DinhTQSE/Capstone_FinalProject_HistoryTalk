@@ -1,15 +1,26 @@
 package com.historytalk.service.assignment;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
+import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
 import com.historytalk.dto.assignment.StudentAssignmentResponse;
 import com.historytalk.dto.assignment.StudentSubmissionResponse;
 import com.historytalk.dto.assignment.SubmitAssignmentRequest;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.chat.ChatSession;
+import com.historytalk.entity.chat.Message;
+import com.historytalk.entity.enums.AntiCheatEventType;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
+import com.historytalk.entity.enums.ChatSessionMode;
 import com.historytalk.entity.enums.SubmissionStatus;
+import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.quiz.Question;
 import com.historytalk.entity.quiz.QuizSession;
 import com.historytalk.entity.user.User;
@@ -23,6 +34,7 @@ import com.historytalk.repository.QuestionRepository;
 import com.historytalk.repository.QuizRepository;
 import com.historytalk.repository.QuizSessionRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.security.UserPrincipal;
@@ -49,8 +61,17 @@ import java.util.UUID;
 @Slf4j
 public class StudentAssignmentServiceImpl implements StudentAssignmentService {
 
+    private static final long ANTI_CHEAT_GRACE_MS = 2_000L;
+    private static final int MAX_AWAY_DURATION_SECONDS = 86_400;
+    private static final int MAX_HEARTBEAT_DELTA_SECONDS = 20;
+    private static final int HEARTBEAT_JITTER_BUFFER_SECONDS = 2;
+    private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
+    private static final int DEFAULT_VN_MIN_SECONDS = 30;
+    private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
+
     private final AssignmentRepository assignmentRepository;
     private final AssignmentSubmissionRepository assignmentSubmissionRepository;
+    private final AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
     private final UserRepository userRepository;
     private final HistoricalContextRepository historicalContextRepository;
     private final CharacterRepository characterRepository;
@@ -122,6 +143,10 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             throw new InvalidRequestException("Bài tập này đã đóng, không thể bắt đầu làm bài nữa");
         }
 
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
+        }
+
         if (submission.getStatus() == SubmissionStatus.NOT_STARTED) {
             submission.setStatus(SubmissionStatus.IN_PROGRESS);
             submission.setStartedAt(LocalDateTime.now(ZoneOffset.UTC));
@@ -149,6 +174,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             throw new InvalidRequestException("Bài tập này đã đóng, không thể nộp bài nữa");
         }
 
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận, không thể nộp lại");
+        }
         if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
             throw new InvalidRequestException("Bạn đã nộp bài tập này rồi, không thể nộp lại");
         }
@@ -162,42 +190,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         int minReq = assignment.getMinRequirement() != null ? assignment.getMinRequirement() : 5;
 
         switch (type) {
-            case AI_CHAT_ROLEPLAY -> {
-                List<SubmissionStatus> submittedStatuses = List.of(SubmissionStatus.SUBMITTED, SubmissionStatus.LATE_SUBMITTED);
-                ChatSession chatSession;
-                if (request != null && request.getChatSessionId() != null) {
-                    chatSession = chatSessionRepository.findActiveBySessionIdAndUserUid(request.getChatSessionId(), studentUid)
-                            .orElseThrow(() -> new InvalidRequestException("Phiên chat không tồn tại hoặc không thuộc quyền sở hữu của bạn"));
-
-                    if (chatSession.getCharacter() != null && !chatSession.getCharacter().getCharacterId().equals(assignment.getTargetId())) {
-                        throw new InvalidRequestException("Phiên chat không phải với nhân vật lịch sử được yêu cầu trong bài tập");
-                    }
-
-                    if (assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(chatSession.getSessionId(), submittedStatuses)) {
-                        throw new InvalidRequestException("Phiên trò chuyện này đã được sử dụng để nộp cho một bài tập khác");
-                    }
-                } else {
-                    List<ChatSession> sessions = chatSessionRepository.findByUserAndCharacter(studentUid, assignment.getTargetId()).stream()
-                            .filter(cs -> !assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(cs.getSessionId(), submittedStatuses))
-                            .toList();
-                    if (sessions.isEmpty()) {
-                        throw new InvalidRequestException("Bạn chưa có phiên trò chuyện nào với nhân vật lịch sử được yêu cầu trong bài tập");
-                    }
-                    chatSession = sessions.get(0);
-                }
-
-                long aiMsgCount = messageRepository.countAiMessagesInSession(chatSession.getSessionId());
-                if (aiMsgCount <= 0) {
-                    throw new InvalidRequestException("Bạn cần đặt ít nhất 1 câu hỏi và nhận phản hồi từ nhân vật trước khi nộp bài");
-                }
-                int msgCount = (int) aiMsgCount;
-                submission.setMessageCount(msgCount);
-                submission.setChatSessionId(chatSession.getSessionId());
-
-                double rawScore = minReq <= 0 ? 10.0 : ((double) msgCount / minReq) * 10.0;
-                BigDecimal score = BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
-                submission.setScore(score);
-            }
+            case AI_CHAT_ROLEPLAY -> handleChatAndExamSubmission(assignment, submission, request, studentUid);
             case QUIZ_TEST -> {
                 QuizSession quizSession;
                 if (request != null && request.getQuizSessionId() != null) {
@@ -245,19 +238,21 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             }
             case CONTEXT_READING -> {
                 if (submission.getStartedAt() == null) {
-                    submission.setStartedAt(now.minusSeconds(1));
+                    submission.setStartedAt(now);
                 }
-                long seconds = Duration.between(submission.getStartedAt(), now).getSeconds();
-                int durationSeconds = (int) Math.max(0, seconds);
+                if (request != null && request.getFinalActiveDeltaSeconds() != null && request.getFinalActiveDeltaSeconds() > 0) {
+                    applyVerifiedReadingDelta(submission, request.getFinalActiveDeltaSeconds(), now);
+                }
+                int durationSeconds = submission.getReadingDurationSeconds() != null
+                        ? Math.max(0, submission.getReadingDurationSeconds())
+                        : 0;
                 submission.setReadingDurationSeconds(durationSeconds);
 
-                int readMinReq = assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0
-                        ? assignment.getMinRequirement()
-                        : 60;
-                double rawScore = ((double) durationSeconds / readMinReq) * 10.0;
-                BigDecimal score = BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
-                submission.setScore(score);
+                int readMinReq = resolveReadingMinRequirement(assignment);
+                submission.setScore(calculateReadingScore(durationSeconds, readMinReq));
             }
+            case BATTLE_MAP_MEMORY -> handleBattleMapMemorySubmission(assignment, submission, request);
+            case VISUAL_NOVEL_READING -> handleVisualNovelSubmission(assignment, submission, request, now);
         }
 
         submission.setStatus(finalStatus);
@@ -268,6 +263,175 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 studentUid, assignmentId, finalStatus, submission.getScore());
 
         return mapToStudentSubmissionResponse(submission);
+    }
+
+    @Override
+    @Transactional
+    public AntiCheatSummaryResponse logAntiCheatEvent(
+            UUID assignmentId, LogAntiCheatEventRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID studentUid = UUID.fromString(userPrincipal.getUid());
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
+
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+
+        int currentCount = submission.getTabSwitchCount() != null ? submission.getTabSwitchCount() : 0;
+        int currentAway = submission.getTotalAwaySeconds() != null ? submission.getTotalAwaySeconds() : 0;
+
+        // Chỉ ghi nhận khi bài đang làm (IN_PROGRESS) và rời màn hình quá ngưỡng ân hạn 2 giây
+        if (submission.getStatus() != SubmissionStatus.IN_PROGRESS
+                || assignment.getStatus() == AssignmentStatus.ARCHIVED
+                || request == null
+                || request.getAwayDurationMs() == null
+                || request.getAwayDurationMs() <= ANTI_CHEAT_GRACE_MS
+                || request.getLeftAt() == null) {
+            return AntiCheatSummaryResponse.builder()
+                    .submissionId(submission.getId())
+                    .logged(false)
+                    .tabSwitchCount(currentCount)
+                    .totalAwaySeconds(currentAway)
+                    .build();
+        }
+
+        LocalDateTime leftAtUtc = LocalDateTime.ofInstant(request.getLeftAt(), ZoneOffset.UTC);
+        LocalDateTime returnedAtUtc = request.getReturnedAt() != null
+                ? LocalDateTime.ofInstant(request.getReturnedAt(), ZoneOffset.UTC)
+                : null;
+
+        // Chống ghi trùng sự kiện nếu cả visibilitychange và pagehide cùng bắn
+        if (assignmentAntiCheatLogRepository != null
+                && assignmentAntiCheatLogRepository.existsBySubmissionIdAndLeftAt(submission.getId(), leftAtUtc)) {
+            return AntiCheatSummaryResponse.builder()
+                    .submissionId(submission.getId())
+                    .logged(false)
+                    .tabSwitchCount(currentCount)
+                    .totalAwaySeconds(currentAway)
+                    .build();
+        }
+
+        int awaySeconds = (int) Math.min(
+                MAX_AWAY_DURATION_SECONDS,
+                Math.max(2L, Math.round(request.getAwayDurationMs() / 1000.0))
+        );
+
+        AntiCheatEventType eventType = request.getEventType() != null
+                ? request.getEventType()
+                : AntiCheatEventType.TAB_SWITCH;
+
+        AssignmentAntiCheatLog logEntry = AssignmentAntiCheatLog.builder()
+                .submission(submission)
+                .eventType(eventType)
+                .leftAt(leftAtUtc)
+                .returnedAt(returnedAtUtc)
+                .awayDurationSeconds(awaySeconds)
+                .build();
+        if (assignmentAntiCheatLogRepository != null) {
+            assignmentAntiCheatLogRepository.save(logEntry);
+        }
+
+        submission.setTabSwitchCount(currentCount + 1);
+        submission.setTotalAwaySeconds(currentAway + awaySeconds);
+        assignmentSubmissionRepository.save(submission);
+
+        log.info("Anti-cheat logged for student {} assignment {}: type={}, awaySeconds={}, totalCount={}",
+                studentUid, assignmentId, eventType, awaySeconds, submission.getTabSwitchCount());
+
+        return AntiCheatSummaryResponse.builder()
+                .submissionId(submission.getId())
+                .logged(true)
+                .tabSwitchCount(submission.getTabSwitchCount())
+                .totalAwaySeconds(submission.getTotalAwaySeconds())
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public ReadingHeartbeatResponse recordReadingHeartbeat(
+            UUID assignmentId, ReadingHeartbeatRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID studentUid = UUID.fromString(userPrincipal.getUid());
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
+
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ARCHIVED) {
+            throw new InvalidRequestException("Bài tập này đã đóng, không thể ghi nhận thêm thời gian đọc");
+        }
+        if (assignment.getAssignmentType() != AssignmentType.CONTEXT_READING
+                && assignment.getAssignmentType() != AssignmentType.VISUAL_NOVEL_READING) {
+            throw new InvalidRequestException("Chỉ bài tập đọc bối cảnh (CONTEXT_READING) hoặc đọc Visual Novel (VISUAL_NOVEL_READING) mới hỗ trợ ghi nhận nhịp thời gian đọc");
+        }
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
+        }
+        if (submission.getStatus() != SubmissionStatus.IN_PROGRESS) {
+            throw new InvalidRequestException("Bài tập chưa ở trạng thái đang làm (IN_PROGRESS)");
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        int requestedDelta = request != null && request.getActiveDeltaSeconds() != null
+                ? request.getActiveDeltaSeconds()
+                : 0;
+
+        applyVerifiedReadingDelta(submission, requestedDelta, now);
+        assignmentSubmissionRepository.save(submission);
+
+        int durationSeconds = submission.getReadingDurationSeconds() != null ? submission.getReadingDurationSeconds() : 0;
+        int minReq = resolveReadingMinRequirement(assignment);
+
+        return ReadingHeartbeatResponse.builder()
+                .readingDurationSeconds(durationSeconds)
+                .minRequirement(minReq)
+                .estimatedScore(calculateReadingScore(durationSeconds, minReq))
+                .build();
+    }
+
+    private void applyVerifiedReadingDelta(AssignmentSubmission submission, int requestedDeltaSeconds, LocalDateTime now) {
+        if (submission.getStartedAt() == null) {
+            submission.setStartedAt(now);
+        }
+        int current = submission.getReadingDurationSeconds() != null ? Math.max(0, submission.getReadingDurationSeconds()) : 0;
+        if (requestedDeltaSeconds <= 0) {
+            submission.setLastReadingHeartbeatAt(now);
+            return;
+        }
+
+        int clampedRequest = Math.min(requestedDeltaSeconds, MAX_HEARTBEAT_DELTA_SECONDS);
+        LocalDateTime anchor = submission.getLastReadingHeartbeatAt() != null
+                ? submission.getLastReadingHeartbeatAt()
+                : submission.getStartedAt();
+        long realWindowSeconds = Math.max(0L, Duration.between(anchor, now).getSeconds());
+        int maxAllowedByWindow = (int) Math.min(MAX_HEARTBEAT_DELTA_SECONDS, realWindowSeconds + HEARTBEAT_JITTER_BUFFER_SECONDS);
+        int acceptedDelta = Math.max(0, Math.min(clampedRequest, maxAllowedByWindow));
+
+        long wallClockCap = Math.max(0L, Duration.between(submission.getStartedAt(), now).getSeconds()) + HEARTBEAT_JITTER_BUFFER_SECONDS;
+        int updatedTotal = (int) Math.min(wallClockCap, (long) current + acceptedDelta);
+
+        submission.setReadingDurationSeconds(Math.max(current, updatedTotal));
+        submission.setLastReadingHeartbeatAt(now);
+    }
+
+    private int resolveReadingMinRequirement(Assignment assignment) {
+        if (assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0) {
+            return assignment.getMinRequirement();
+        }
+        return assignment.getAssignmentType() == AssignmentType.VISUAL_NOVEL_READING
+                ? DEFAULT_VN_MIN_SECONDS
+                : 60;
+    }
+
+    private BigDecimal calculateReadingScore(int durationSeconds, int minRequirement) {
+        double rawScore = ((double) Math.max(0, durationSeconds) / Math.max(1, minRequirement)) * 10.0;
+        return BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
     }
 
     private StudentAssignmentResponse mapToStudentAssignmentResponse(AssignmentSubmission s) {
@@ -290,6 +454,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .targetTitle(resolvedTargetTitle)
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
+                .examQuestionCount(a.getExamQuestionCount())
                 .submissionStatus(s.getStatus())
                 .score(s.getScore())
                 .messageCount(s.getMessageCount())
@@ -297,6 +462,22 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .startedAt(s.getStartedAt())
                 .submittedAt(s.getSubmittedAt())
                 .isExpired(isExpired)
+                .tabSwitchCount(s.getTabSwitchCount() != null ? s.getTabSwitchCount() : 0)
+                .totalAwaySeconds(s.getTotalAwaySeconds() != null ? s.getTotalAwaySeconds() : 0)
+                .invalidatedAt(s.getInvalidatedAt())
+                .invalidationReason(s.getInvalidationReason())
+                .chatSessionId(s.getChatSessionId())
+                .examSessionId(s.getExamSessionId())
+                .examScore(s.getExamScore())
+                .examCorrectCount(s.getExamCorrectCount())
+                .examPartialCount(s.getExamPartialCount())
+                .examIncorrectCount(s.getExamIncorrectCount())
+                .examTotalQuestions(s.getExamTotalQuestions())
+                .mapAccuracyPercent(s.getMapAccuracyPercent())
+                .vnCompletedNodesCount(s.getVnCompletedNodesCount())
+                .vnQuizCorrectCount(s.getVnQuizCorrectCount())
+                .vnQuizTotalCount(s.getVnQuizTotalCount())
+                .vnEndNodeId(s.getVnEndNodeId())
                 .build();
     }
 
@@ -307,7 +488,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         }
         try {
             List<UUID> contextIds = assignments.stream()
-                    .filter(a -> a.getAssignmentType() == AssignmentType.CONTEXT_READING && a.getTargetId() != null)
+                    .filter(a -> isContextBasedType(a.getAssignmentType()) && a.getTargetId() != null)
                     .map(Assignment::getTargetId).distinct().toList();
             if (!contextIds.isEmpty()) {
                 historicalContextRepository.findAllById(contextIds)
@@ -343,6 +524,23 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .readingDurationSeconds(s.getReadingDurationSeconds())
                 .startedAt(s.getStartedAt())
                 .submittedAt(s.getSubmittedAt())
+                .tabSwitchCount(s.getTabSwitchCount() != null ? s.getTabSwitchCount() : 0)
+                .totalAwaySeconds(s.getTotalAwaySeconds() != null ? s.getTotalAwaySeconds() : 0)
+                .invalidatedAt(s.getInvalidatedAt())
+                .invalidationReason(s.getInvalidationReason())
+                .chatSessionId(s.getChatSessionId())
+                .examSessionId(s.getExamSessionId())
+                .examScore(s.getExamScore())
+                .examCorrectCount(s.getExamCorrectCount())
+                .examPartialCount(s.getExamPartialCount())
+                .examIncorrectCount(s.getExamIncorrectCount())
+                .examTotalQuestions(s.getExamTotalQuestions())
+                .mapAccuracyPercent(s.getMapAccuracyPercent())
+                .mapResult(deserializeJsonSafely(s.getMapResultJson()))
+                .vnCompletedNodesCount(s.getVnCompletedNodesCount())
+                .vnQuizCorrectCount(s.getVnQuizCorrectCount())
+                .vnQuizTotalCount(s.getVnQuizTotalCount())
+                .vnEndNodeId(s.getVnEndNodeId())
                 .build();
     }
 
@@ -352,7 +550,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         }
         try {
             return switch (type) {
-                case CONTEXT_READING -> historicalContextRepository.findById(targetId)
+                case CONTEXT_READING, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING -> historicalContextRepository.findById(targetId)
                         .map(hc -> hc.getName())
                         .orElse(null);
                 case AI_CHAT_ROLEPLAY -> characterRepository.findById(targetId)
@@ -364,6 +562,296 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
             };
         } catch (Exception e) {
             log.warn("Could not load target title for type={} id={}: {}", type, targetId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Business Rules for 2-Step AI_CHAT_ROLEPLAY:
+     * Step 1: Chat with target character (mode = CHAT) reaching >= minRequirement AI turns BEFORE Step 2 starts.
+     * Step 2: Oral Exam (mode = EXAM) launched from Step 1 (sourceSessionId == chatSession.sessionId),
+     *         having >= assignment.examQuestionCount questions, and completed (answered == total).
+     * Anti-cheat: Neither chatSessionId nor examSessionId may be reused across assignments.
+     * Scoring: 30% Step-1 Chat + 70% Step-2 Oral Exam (0.00 - 10.00), with Step 1 acting as mandatory gatekeeper.
+     */
+    private void handleChatAndExamSubmission(
+            Assignment assignment,
+            AssignmentSubmission submission,
+            SubmitAssignmentRequest request,
+            UUID studentUid) {
+        List<SubmissionStatus> usedStatuses = List.of(
+                SubmissionStatus.SUBMITTED, SubmissionStatus.LATE_SUBMITTED, SubmissionStatus.INVALIDATED);
+        int requiredChatTurns = assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0
+                ? assignment.getMinRequirement()
+                : 5;
+        int requiredExamQuestions = assignment.getExamQuestionCount() != null && assignment.getExamQuestionCount() > 0
+                ? assignment.getExamQuestionCount()
+                : DEFAULT_EXAM_QUESTION_COUNT;
+
+        ChatSession examSession = resolveExamSession(assignment, request, studentUid, usedStatuses);
+
+        // Verify Step 2 exam session constraints
+        if (examSession.getMode() != ChatSessionMode.EXAM) {
+            throw new InvalidRequestException("Phiên nộp bài Bước 2 phải là phiên vấn đáp (mode = EXAM)");
+        }
+        if (examSession.getCharacter() == null
+                || !examSession.getCharacter().getCharacterId().equals(assignment.getTargetId())) {
+            throw new InvalidRequestException("Phiên vấn đáp không phải với nhân vật lịch sử được yêu cầu trong bài tập");
+        }
+        if (examSession.getSourceSessionId() == null) {
+            throw new InvalidRequestException(
+                    "Bạn phải hoàn thành Bước 1 (Chat với nhân vật) rồi khởi tạo Bước 2 (Vấn đáp) từ chính cuộc trò chuyện đó");
+        }
+        if (request != null && request.getChatSessionId() != null
+                && !request.getChatSessionId().equals(examSession.getSourceSessionId())) {
+            throw new InvalidRequestException("Phiên vấn đáp Bước 2 không xuất phát từ phiên trò chuyện Bước 1 đã chọn");
+        }
+        if (assignmentSubmissionRepository.existsByExamSessionIdAndStatusIn(examSession.getSessionId(), usedStatuses)) {
+            throw new InvalidRequestException("Phiên vấn đáp này đã được sử dụng để nộp cho một bài tập khác");
+        }
+
+        // Resolve & verify Step 1 chat session linked via sourceSessionId
+        ChatSession chatSession = chatSessionRepository
+                .findActiveBySessionIdAndUserUid(examSession.getSourceSessionId(), studentUid)
+                .orElseThrow(() -> new InvalidRequestException(
+                        "Không tìm thấy phiên trò chuyện Bước 1 liên kết với buổi vấn đáp"));
+        if (chatSession.getMode() != ChatSessionMode.CHAT) {
+            throw new InvalidRequestException("Phiên nguồn Bước 1 phải là phiên trò chuyện (mode = CHAT)");
+        }
+        if (chatSession.getCharacter() == null
+                || !chatSession.getCharacter().getCharacterId().equals(assignment.getTargetId())) {
+            throw new InvalidRequestException("Phiên chat Bước 1 không phải với nhân vật lịch sử được yêu cầu trong bài tập");
+        }
+        if (assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(chatSession.getSessionId(), usedStatuses)) {
+            throw new InvalidRequestException("Phiên trò chuyện Bước 1 này đã được sử dụng để nộp cho một bài tập khác");
+        }
+
+        // BR-02: Step 1 must reach minRequirement AI turns BEFORE Step 2 exam started
+        long chatTurnsBeforeExam = examSession.getCreatedAt() != null
+                ? messageRepository.countAiMessagesInSessionBefore(chatSession.getSessionId(), examSession.getCreatedAt())
+                : messageRepository.countAiMessagesInSession(chatSession.getSessionId());
+        if (chatTurnsBeforeExam < requiredChatTurns) {
+            throw new InvalidRequestException(
+                    "Bước 1 chưa đạt yêu cầu: bạn cần hoàn thành tối thiểu " + requiredChatTurns
+                            + " lượt hỏi–đáp với nhân vật trước khi chuyển sang Bước 2 (hiện có "
+                            + chatTurnsBeforeExam + " lượt)");
+        }
+
+        // BR-03: Step 2 exam must meet required question count and be fully answered
+        int totalQuestions = examSession.getExamQuestionCount() != null ? examSession.getExamQuestionCount() : 0;
+        if (totalQuestions < requiredExamQuestions) {
+            throw new InvalidRequestException(
+                    "Buổi vấn đáp Bước 2 phải có tối thiểu " + requiredExamQuestions
+                            + " câu hỏi theo yêu cầu bài tập (hiện có " + totalQuestions + " câu)");
+        }
+
+        List<Message> examMessages = messageRepository
+                .findByChatSessionSessionIdOrderByTimestampAsc(examSession.getSessionId(), false);
+        ExamVerdictSummary verdictSummary = summarizeExamVerdicts(examMessages, totalQuestions);
+        if (!verdictSummary.finished()) {
+            throw new InvalidRequestException(
+                    "Bạn chưa hoàn thành tất cả câu hỏi trong buổi vấn đáp Bước 2 ("
+                            + verdictSummary.answered() + "/" + totalQuestions + " câu)");
+        }
+
+        BigDecimal examScore = verdictSummary.score();
+        double chatScore = Math.min(10.0, ((double) chatTurnsBeforeExam / Math.max(1, requiredChatTurns)) * 10.0);
+        double combinedScore = Math.min(10.0, 0.3 * chatScore + 0.7 * examScore.doubleValue());
+        BigDecimal finalScore = BigDecimal.valueOf(combinedScore).setScale(2, RoundingMode.HALF_UP);
+
+        submission.setChatSessionId(chatSession.getSessionId());
+        submission.setMessageCount((int) chatTurnsBeforeExam);
+        submission.setExamSessionId(examSession.getSessionId());
+        submission.setExamScore(examScore);
+        submission.setExamCorrectCount(verdictSummary.correct());
+        submission.setExamPartialCount(verdictSummary.partial());
+        submission.setExamIncorrectCount(verdictSummary.incorrect());
+        submission.setExamTotalQuestions(totalQuestions);
+        submission.setScore(finalScore);
+    }
+
+    private ChatSession resolveExamSession(
+            Assignment assignment,
+            SubmitAssignmentRequest request,
+            UUID studentUid,
+            List<SubmissionStatus> usedStatuses) {
+        if (request != null && request.getExamSessionId() != null) {
+            return chatSessionRepository.findActiveBySessionIdAndUserUid(request.getExamSessionId(), studentUid)
+                    .orElseThrow(() -> new InvalidRequestException(
+                            "Phiên vấn đáp không tồn tại hoặc không thuộc quyền sở hữu của bạn"));
+        }
+
+        List<ChatSession> examSessions = chatSessionRepository.findByUserAndCharacterAndMode(
+                studentUid, assignment.getTargetId(), ChatSessionMode.EXAM);
+
+        UUID requestedChatId = request != null ? request.getChatSessionId() : null;
+        if (requestedChatId != null) {
+            // Verify the requested chat session exists & belongs to student first for clear error feedback
+            ChatSession chat = chatSessionRepository.findActiveBySessionIdAndUserUid(requestedChatId, studentUid)
+                    .orElseThrow(() -> new InvalidRequestException(
+                            "Phiên chat không tồn tại hoặc không thuộc quyền sở hữu của bạn"));
+            if (chat.getCharacter() != null && !chat.getCharacter().getCharacterId().equals(assignment.getTargetId())) {
+                throw new InvalidRequestException("Phiên chat không phải với nhân vật lịch sử được yêu cầu trong bài tập");
+            }
+            return examSessions.stream()
+                    .filter(es -> requestedChatId.equals(es.getSourceSessionId()))
+                    .filter(es -> !assignmentSubmissionRepository.existsByExamSessionIdAndStatusIn(es.getSessionId(), usedStatuses))
+                    .findFirst()
+                    .orElseThrow(() -> new InvalidRequestException(
+                            "Bạn cần hoàn thành Bước 2 (Vấn đáp từ cuộc trò chuyện Bước 1) trước khi nộp bài"));
+        }
+
+        // Auto-resolution: prefer unused linked EXAM sessions that are already finished
+        List<ChatSession> candidates = examSessions.stream()
+                .filter(es -> es.getSourceSessionId() != null)
+                .filter(es -> !assignmentSubmissionRepository.existsByExamSessionIdAndStatusIn(es.getSessionId(), usedStatuses))
+                .filter(es -> !assignmentSubmissionRepository.existsByChatSessionIdAndStatusIn(es.getSourceSessionId(), usedStatuses))
+                .toList();
+
+        if (candidates.isEmpty()) {
+            throw new InvalidRequestException(
+                    "Bạn cần hoàn thành Bước 1 (trò chuyện với nhân vật) rồi thực hiện Bước 2 (Vấn đáp từ cuộc trò chuyện đó) trước khi nộp bài");
+        }
+
+        for (ChatSession candidate : candidates) {
+            int total = candidate.getExamQuestionCount() != null ? candidate.getExamQuestionCount() : 0;
+            List<Message> msgs = messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(candidate.getSessionId(), false);
+            if (summarizeExamVerdicts(msgs, total).finished()) {
+                return candidate;
+            }
+        }
+        return candidates.get(0);
+    }
+
+    private record ExamVerdictSummary(int correct, int partial, int incorrect, int answered, boolean finished, BigDecimal score) {
+    }
+
+    private ExamVerdictSummary summarizeExamVerdicts(List<Message> messages, int totalQuestions) {
+        int correct = 0;
+        int partial = 0;
+        int incorrect = 0;
+        if (messages != null) {
+            for (Message msg : messages) {
+                if (msg.getExamVerdict() == null) {
+                    continue;
+                }
+                switch (msg.getExamVerdict()) {
+                    case CORRECT -> correct++;
+                    case PARTIAL -> partial++;
+                    case INCORRECT -> incorrect++;
+                }
+            }
+        }
+        int answered = correct + partial + incorrect;
+        boolean finished = totalQuestions > 0 && answered >= totalQuestions;
+        double rawScore = totalQuestions > 0
+                ? Math.round((correct + partial * 0.5) * 100.0 / totalQuestions) / 10.0
+                : 0.0;
+        BigDecimal score = BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
+        return new ExamVerdictSummary(correct, partial, incorrect, answered, finished, score);
+    }
+
+    private void handleBattleMapMemorySubmission(
+            Assignment assignment,
+            AssignmentSubmission submission,
+            SubmitAssignmentRequest request) {
+        if (submission.getStartedAt() == null) {
+            throw new InvalidRequestException("Vui lòng bắt đầu làm bài tập thử thách trí nhớ bản đồ trước khi nộp bài");
+        }
+        HistoricalContext context = historicalContextRepository.findById(assignment.getTargetId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử của bài tập"));
+
+        Object attemptRaw = request != null ? request.getBattleMapAttempt() : null;
+        Double aspect = request != null ? request.getBattleMapAspect() : null;
+
+        BattleMapScorer.BattleMapScoreResult result = BattleMapScorer.score(
+                context.getBattleMap(), attemptRaw, aspect, FALLBACK_OBJECT_MAPPER);
+
+        int targetPercent = assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0
+                ? Math.min(100, assignment.getMinRequirement())
+                : 100;
+        double rawScore = (result.percent() / targetPercent) * 10.0;
+        BigDecimal score = BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
+
+        submission.setScore(score);
+        submission.setMapAccuracyPercent(BigDecimal.valueOf(result.percent()).setScale(2, RoundingMode.HALF_UP));
+        submission.setMapAttemptJson(serializeJsonSafely(attemptRaw));
+        submission.setMapResultJson(serializeJsonSafely(result));
+    }
+
+    private void handleVisualNovelSubmission(
+            Assignment assignment,
+            AssignmentSubmission submission,
+            SubmitAssignmentRequest request,
+            LocalDateTime now) {
+        if (submission.getStartedAt() == null) {
+            submission.setStartedAt(now);
+        }
+        if (request != null && request.getFinalActiveDeltaSeconds() != null && request.getFinalActiveDeltaSeconds() > 0) {
+            applyVerifiedReadingDelta(submission, request.getFinalActiveDeltaSeconds(), now);
+        }
+
+        HistoricalContext context = historicalContextRepository.findById(assignment.getTargetId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử của bài tập"));
+
+        StoryScriptGrader.StoryGradeResult vnResult = StoryScriptGrader.verifyAndGrade(
+                context.getStoryScript(),
+                request != null ? request.getVisitedNodeIds() : null,
+                request != null ? request.getStoryQuizAnswers() : null,
+                FALLBACK_OBJECT_MAPPER);
+
+        int durationSeconds = submission.getReadingDurationSeconds() != null
+                ? Math.max(0, submission.getReadingDurationSeconds())
+                : 0;
+        submission.setReadingDurationSeconds(durationSeconds);
+
+        int vnMinReq = resolveReadingMinRequirement(assignment);
+        double completionScore = Math.min(10.0, ((double) durationSeconds / Math.max(1, vnMinReq)) * 10.0);
+
+        double rawScore;
+        if (vnResult.quizTotalCount() > 0) {
+            double quizScore = ((double) vnResult.quizCorrectCount() / vnResult.quizTotalCount()) * 10.0;
+            rawScore = 0.5 * completionScore + 0.5 * quizScore;
+        } else {
+            rawScore = completionScore;
+        }
+
+        submission.setScore(BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP));
+        submission.setVnCompletedNodesCount(vnResult.completedNodesCount());
+        submission.setVnQuizCorrectCount(vnResult.quizCorrectCount());
+        submission.setVnQuizTotalCount(vnResult.quizTotalCount());
+        submission.setVnEndNodeId(vnResult.endNodeId());
+    }
+
+    private boolean isContextBasedType(AssignmentType type) {
+        return type == AssignmentType.CONTEXT_READING
+                || type == AssignmentType.BATTLE_MAP_MEMORY
+                || type == AssignmentType.VISUAL_NOVEL_READING;
+    }
+
+    private String serializeJsonSafely(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof String s) {
+            return s;
+        }
+        try {
+            return FALLBACK_OBJECT_MAPPER.writeValueAsString(value);
+        } catch (Exception e) {
+            log.warn("Could not serialize assignment JSON payload: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private Object deserializeJsonSafely(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return FALLBACK_OBJECT_MAPPER.readValue(json, new TypeReference<Object>() {});
+        } catch (Exception e) {
+            log.warn("Could not deserialize assignment JSON payload: {}", e.getMessage());
             return null;
         }
     }

@@ -11,6 +11,7 @@ import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.enums.EventEra;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.CharacterRepository;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -102,39 +104,13 @@ public class CharacterServiceImpl implements CharacterService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
 
-        UUID resolvedUserSchoolId = null;
-        boolean staffOrAdmin = isStaffOrAdmin(role);
-        if (!staffOrAdmin) {
-            if (!Boolean.TRUE.equals(context.getIsPublished()) || context.getDeletedAt() != null) {
-                throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
-            }
-            String userId = SecurityUtils.getUserId();
-            if (userId != null) {
-                try {
-                    resolvedUserSchoolId = userRepository.findById(UUID.fromString(userId))
-                            .map(User::getSchool)
-                            .map(com.historytalk.entity.school.School::getId)
-                            .orElse(null);
-                } catch (Exception ex) {
-                    log.debug("Error retrieving user school: {}", ex.getMessage());
-                }
-            }
-            if (context.getSchool() != null) {
-                if (resolvedUserSchoolId == null || !resolvedUserSchoolId.equals(context.getSchool().getId())) {
-                    throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
-                }
-            }
+        if (!contentAccessPolicy.canView(context, role)) {
+            throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
 
-        final UUID callerSchoolId = resolvedUserSchoolId;
-        boolean includeDraft = staffOrAdmin;
-        boolean includeDeleted = false;
-        List<Character> filteredCharacters = characterRepository.findByContextIdOrderByNameAsc(UUID.fromString(contextId), includeDraft, includeDeleted)
+        List<Character> filteredCharacters = characterRepository.findByContextIdOrderByNameAsc(UUID.fromString(contextId), true, false)
                 .stream()
-                .filter(c -> {
-                    if (c.getSchool() == null || staffOrAdmin) return true;
-                    return callerSchoolId != null && callerSchoolId.equals(c.getSchool().getId());
-                })
+                .filter(c -> contentAccessPolicy.canView(c, role))
                 .toList();
         return mapCharactersBatch(filteredCharacters);
     }
@@ -199,6 +175,9 @@ public class CharacterServiceImpl implements CharacterService {
             throw new InvalidRequestException(
                     "Bạn không có quyền cập nhật nhân vật này");
         }
+        if (character.getSchool() != null) {
+            throw new ForbiddenException("Không thể chỉnh sửa nhân vật nội bộ của trường qua endpoint hệ thống");
+        }
 
         if (request.getName() != null && !request.getName().isBlank()) {
             if (characterRepository.existsByNameIgnoreCaseAndSchoolIsNullAndCharacterIdNot(request.getName(), character.getCharacterId())) {
@@ -260,6 +239,9 @@ public class CharacterServiceImpl implements CharacterService {
             throw new InvalidRequestException(
                     "Bạn không có quyền xóa nhân vật này");
         }
+        if (character.getSchool() != null) {
+            throw new ForbiddenException("Không thể xóa nhân vật nội bộ của trường qua endpoint hệ thống");
+        }
 
         characterRepository.delete(character);
         log.info("Character deleted: {}", characterId);
@@ -276,6 +258,9 @@ public class CharacterServiceImpl implements CharacterService {
         if (!isStaffOrAdmin(userRole)) {
             throw new InvalidRequestException(
                     "Bạn không có quyền xóa mềm nhân vật này");
+        }
+        if (character.getSchool() != null) {
+            throw new ForbiddenException("Không thể xóa mềm nhân vật nội bộ của trường qua endpoint hệ thống");
         }
 
         java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
@@ -332,6 +317,10 @@ public class CharacterServiceImpl implements CharacterService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
 
+        if (character.getSchool() != null || context.getSchool() != null) {
+            throw new ForbiddenException("Không thể gắn liên kết nội dung nội bộ của trường qua endpoint hệ thống");
+        }
+
         if (character.getHistoricalContexts().contains(context)) {
             return;
         }
@@ -354,6 +343,10 @@ public class CharacterServiceImpl implements CharacterService {
         HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
 
+        if (character.getSchool() != null || context.getSchool() != null) {
+            throw new ForbiddenException("Không thể gỡ liên kết nội dung nội bộ của trường qua endpoint hệ thống");
+        }
+
         if (!character.getHistoricalContexts().remove(context)) {
             throw new ResourceNotFoundException("Không tìm thấy liên kết giữa nhân vật và bối cảnh");
         }
@@ -365,13 +358,10 @@ public class CharacterServiceImpl implements CharacterService {
     public List<CharacterResponse.ContextInfo> getContextsOfCharacter(String characterId, String role) {
         log.info("Getting contexts of character {}", characterId);
 
-        Character character = characterRepository.findById(UUID.fromString(characterId))
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân vật với id: " + characterId));
+        Character character = findVisibleCharacter(characterId, role);
 
-        boolean includeDraftAndDeleted = isStaffOrAdmin(role);
         return character.getHistoricalContexts().stream()
-                .filter(ctx -> includeDraftAndDeleted
-                        || (Boolean.TRUE.equals(ctx.getIsPublished()) && ctx.getDeletedAt() == null))
+                .filter(ctx -> contentAccessPolicy.canView(ctx, role))
                 .sorted(Comparator.comparing(HistoricalContext::getName, String.CASE_INSENSITIVE_ORDER))
                 .map(hc -> CharacterResponse.ContextInfo.builder()
                         .contextId(hc.getContextId().toString())
@@ -384,8 +374,9 @@ public class CharacterServiceImpl implements CharacterService {
         if (characters.isEmpty()) {
             return List.of();
         }
+        Predicate<HistoricalContext> visible = visibleContexts();
         Set<UUID> primaryContextIds = characters.stream()
-                .map(this::resolvePrimaryContext)
+                .map(c -> resolvePrimaryContext(c, visible))
                 .filter(java.util.Objects::nonNull)
                 .map(HistoricalContext::getContextId)
                 .collect(Collectors.toSet());
@@ -400,21 +391,31 @@ public class CharacterServiceImpl implements CharacterService {
 
         return characters.stream()
                 .map(c -> {
-                    HistoricalContext ctx = resolvePrimaryContext(c);
+                    HistoricalContext ctx = resolvePrimaryContext(c, visible);
                     List<Document> docs = ctx == null ? List.of() : docsByContextId.getOrDefault(ctx.getContextId(), List.of());
-                    return mapToResponse(c, ctx, docs);
+                    return mapToResponse(c, ctx, docs, visible);
                 })
                 .collect(Collectors.toList());
     }
 
     private CharacterResponse mapToResponse(Character character) {
-        HistoricalContext ctx = resolvePrimaryContext(character);
+        Predicate<HistoricalContext> visible = visibleContexts();
+        HistoricalContext ctx = resolvePrimaryContext(character, visible);
         List<Document> contextDocs = ctx == null ? List.of() : documentRepository
             .findByEntityIdAndEntityTypeOrderByUploadDateDesc(ctx.getContextId(), EntityType.CONTEXT, false);
-        return mapToResponse(character, ctx, contextDocs);
+        return mapToResponse(character, ctx, contextDocs, visible);
     }
 
-    private CharacterResponse mapToResponse(Character character, HistoricalContext ctx, List<Document> contextDocs) {
+    /**
+     * Linked contexts the caller may see. A school-wide character can be linked to a class-only, draft or hidden
+     * context: its name must not show in the character's card or chat panel for everyone else.
+     */
+    private Predicate<HistoricalContext> visibleContexts() {
+        return contentAccessPolicy.contextFilter(SecurityUtils.getRoleName());
+    }
+
+    private CharacterResponse mapToResponse(Character character, HistoricalContext ctx, List<Document> contextDocs,
+                                            Predicate<HistoricalContext> visible) {
         List<CharacterResponse.EventInfo> events = contextDocs.stream()
             .map(doc -> CharacterResponse.EventInfo.builder()
                 .id(doc.getDocId().toString())
@@ -425,6 +426,7 @@ public class CharacterServiceImpl implements CharacterService {
             .collect(Collectors.toList());
 
         List<CharacterResponse.ContextInfo> contexts = character.getHistoricalContexts() == null ? List.of() : character.getHistoricalContexts().stream()
+            .filter(visible)
             .map(hc -> CharacterResponse.ContextInfo.builder()
                 .contextId(hc.getContextId().toString())
                 .name(hc.getName())
@@ -513,10 +515,11 @@ public class CharacterServiceImpl implements CharacterService {
         return new HashSet<>(found);
     }
 
-    private HistoricalContext resolvePrimaryContext(Character character) {
+    private HistoricalContext resolvePrimaryContext(Character character, Predicate<HistoricalContext> visible) {
         if (character.getHistoricalContexts() == null) return null;
         return character.getHistoricalContexts()
                 .stream()
+                .filter(visible)
                 .sorted(Comparator.comparing(HistoricalContext::getContextId))
                 .findFirst()
                 .orElse(null);

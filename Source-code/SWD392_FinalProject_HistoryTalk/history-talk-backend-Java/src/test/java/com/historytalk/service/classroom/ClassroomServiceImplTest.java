@@ -3,8 +3,12 @@ package com.historytalk.service.classroom;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.ClassroomResponse;
 import com.historytalk.dto.classroom.CreateClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomRequest;
+import com.historytalk.dto.classroom.PromoteClassroomResponse;
 import com.historytalk.dto.classroom.UpdateClassroomRequest;
+import com.historytalk.entity.classroom.ClassStudent;
 import com.historytalk.entity.classroom.Classroom;
+import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -299,19 +303,53 @@ class ClassroomServiceImplTest {
                 .build();
         Page<Classroom> page = new PageImpl<>(List.of(classroom), pageable, 1);
 
-        when(classroomRepository.findBySchoolIdAndDeletedAtIsNullAndClassNameContainingIgnoreCaseOrSchoolIdAndDeletedAtIsNullAndClassCodeContainingIgnoreCase(
-                eq(schoolId), eq("10A1"), eq(schoolId), eq("10A1"), eq(pageable)))
+        when(classroomRepository.searchSchoolClassrooms(
+                eq(schoolId), eq("10A1"), eq(10), eq(2026), eq("ACTIVE"), eq(pageable)))
                 .thenReturn(page);
         when(classStudentRepository.countByClassroomIdsAndStatus(eq(List.of(classroom.getId())), eq("ACTIVE")))
                 .thenReturn(List.<Object[]>of(new Object[]{classroom.getId(), 20L}));
 
         PaginatedResponse<ClassroomResponse> result = classroomService.getSchoolClassrooms(
-                "10A1", 10, 2026, pageable, adminPrincipal);
+                "10A1", 10, 2026, "active", pageable, adminPrincipal);
 
         assertNotNull(result);
         assertEquals(1, result.getContent().size());
         assertEquals(1L, result.getTotalElements());
         assertEquals(20L, result.getContent().get(0).getStudentCount());
+    }
+
+    @Test
+    @DisplayName("Get school classrooms throws InvalidRequestException when status filter is invalid")
+    void getSchoolClassrooms_InvalidStatus_Throws() {
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.getSchoolClassrooms(null, null, null, "DELETED", PageRequest.of(0, 10), adminPrincipal));
+    }
+
+    @Test
+    @DisplayName("Get teacher classrooms filters by status")
+    void getTeacherClassrooms_WithStatusFilter_Success() {
+        Pageable pageable = PageRequest.of(0, 10);
+        Classroom archived = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .teacher(teacher)
+                .className("10A1")
+                .status("ARCHIVED")
+                .build();
+        Page<Classroom> page = new PageImpl<>(List.of(archived), pageable, 1);
+
+        when(classroomRepository.searchTeacherClassrooms(
+                eq(schoolId), eq(teacher.getUid()), eq(2025), eq("ARCHIVED"), eq(pageable)))
+                .thenReturn(page);
+        when(classStudentRepository.countByClassroomIdsAndStatus(eq(List.of(archived.getId())), eq("ACTIVE")))
+                .thenReturn(List.<Object[]>of(new Object[]{archived.getId(), 15L}));
+
+        PaginatedResponse<ClassroomResponse> result = classroomService.getTeacherClassrooms(
+                2025, "ARCHIVED", pageable, teacherPrincipal);
+
+        assertEquals(1, result.getContent().size());
+        assertEquals("ARCHIVED", result.getContent().get(0).getStatus());
+        assertEquals(15L, result.getContent().get(0).getStudentCount());
     }
 
     @Test
@@ -497,5 +535,250 @@ class ClassroomServiceImplTest {
         assertNotNull(response);
         assertEquals("12A3", response.getClassName());
         assertEquals(12, response.getGradeLevel());
+    }
+
+    @Test
+    @DisplayName("Promote classroom creates new active class and enrolls eligible students without mutating archived source")
+    void promoteClassroom_Success() {
+        UUID sourceClassId = UUID.randomUUID();
+        UUID targetClassId = UUID.randomUUID();
+
+        Classroom sourceClass = Classroom.builder()
+                .id(sourceClassId)
+                .school(school)
+                .className("10A1")
+                .classCode("CVA-10A1-2025")
+                .gradeLevel(10)
+                .academicYear(2025)
+                .status("ARCHIVED")
+                .build();
+
+        User eligibleStudent = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("HS01")
+                .fullName("Nguyễn An")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .accountStatus(AccountStatus.ACTIVE)
+                .build();
+        User alreadyActiveStudent = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("HS02")
+                .fullName("Trần Bình")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .accountStatus(AccountStatus.ACTIVE)
+                .build();
+        User deactivatedStudent = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("HS03")
+                .fullName("Lê Cúc")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .accountStatus(AccountStatus.DEACTIVATED)
+                .build();
+        Classroom otherActiveClass = Classroom.builder()
+                .id(UUID.randomUUID())
+                .school(school)
+                .className("11A2")
+                .status("ACTIVE")
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(sourceClassId, schoolId))
+                .thenReturn(Optional.of(sourceClass));
+        when(schoolRepository.findById(schoolId)).thenReturn(Optional.of(school));
+        when(classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndDeletedAtIsNull(
+                schoolId, "11A1", 2026)).thenReturn(false);
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+        when(smartClassCodeGenerator.generateClassCode("CVA", "11A1", 2026)).thenReturn("CVA-11A1-2026");
+        when(classroomRepository.save(any(Classroom.class))).thenAnswer(inv -> {
+            Classroom c = inv.getArgument(0);
+            c.setId(targetClassId);
+            return c;
+        });
+
+        when(classStudentRepository.findActiveRosterWithStudents(sourceClassId, schoolId))
+                .thenReturn(List.of(
+                        ClassStudent.builder().classroom(sourceClass).student(eligibleStudent).status("ACTIVE").build(),
+                        ClassStudent.builder().classroom(sourceClass).student(alreadyActiveStudent).status("ACTIVE").build(),
+                        ClassStudent.builder().classroom(sourceClass).student(deactivatedStudent).status("ACTIVE").build()
+                ));
+        when(classStudentRepository.findActiveEnrollmentsByStudentUids(any()))
+                .thenReturn(List.of(
+                        ClassStudent.builder().classroom(otherActiveClass).student(alreadyActiveStudent).status("ACTIVE").build()
+                ));
+
+        PromoteClassroomRequest request = PromoteClassroomRequest.builder()
+                .className("11A1")
+                .gradeLevel(11)
+                .academicYear(2026)
+                .teacherId(teacher.getUid())
+                .studentIds(List.of(eligibleStudent.getUid(), alreadyActiveStudent.getUid(), deactivatedStudent.getUid()))
+                .build();
+
+        PromoteClassroomResponse response = classroomService.promoteClassroom(sourceClassId, request, adminPrincipal);
+
+        assertNotNull(response);
+        assertEquals(sourceClassId, response.getSourceClassroomId());
+        assertEquals("11A1", response.getClassroom().getClassName());
+        assertEquals("ACTIVE", response.getClassroom().getStatus());
+        assertEquals(1L, response.getClassroom().getStudentCount());
+        assertEquals(3, response.getEnrollmentResult().getTotalRequested());
+        assertEquals(1, response.getEnrollmentResult().getSuccessCount());
+        assertEquals(1, response.getEnrollmentResult().getAlreadyEnrolledCount());
+        assertEquals(2, response.getEnrollmentResult().getNotes().size());
+        verify(classStudentRepository).saveAll(argThat(list -> {
+            int count = 0;
+            for (ClassStudent cs : list) {
+                count++;
+                assertEquals(targetClassId, cs.getClassroom().getId());
+                assertEquals(eligibleStudent.getUid(), cs.getStudent().getUid());
+            }
+            return count == 1;
+        }));
+    }
+
+    @Test
+    @DisplayName("Promote classroom throws InvalidRequestException when source classroom is not ARCHIVED")
+    void promoteClassroom_Throws_WhenSourceNotArchived() {
+        UUID sourceClassId = UUID.randomUUID();
+        Classroom activeSource = Classroom.builder()
+                .id(sourceClassId)
+                .school(school)
+                .className("10A1")
+                .status("ACTIVE")
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(sourceClassId, schoolId))
+                .thenReturn(Optional.of(activeSource));
+
+        PromoteClassroomRequest request = PromoteClassroomRequest.builder()
+                .className("11A1")
+                .gradeLevel(11)
+                .academicYear(2026)
+                .build();
+
+        assertThrows(InvalidRequestException.class, () ->
+                classroomService.promoteClassroom(sourceClassId, request, adminPrincipal));
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Promote classroom throws AccessDeniedException when called by Teacher")
+    void promoteClassroom_Throws_WhenTeacherRole() {
+        UUID sourceClassId = UUID.randomUUID();
+        PromoteClassroomRequest request = PromoteClassroomRequest.builder()
+                .className("11A1")
+                .gradeLevel(11)
+                .academicYear(2026)
+                .build();
+
+        assertThrows(AccessDeniedException.class, () ->
+                classroomService.promoteClassroom(sourceClassId, request, teacherPrincipal));
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Promote classroom throws DataConflictException on duplicate className and academicYear")
+    void promoteClassroom_Throws_WhenDuplicateClassName() {
+        UUID sourceClassId = UUID.randomUUID();
+        Classroom archivedSource = Classroom.builder()
+                .id(sourceClassId)
+                .school(school)
+                .className("10A1")
+                .status("ARCHIVED")
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(sourceClassId, schoolId))
+                .thenReturn(Optional.of(archivedSource));
+        when(schoolRepository.findById(schoolId)).thenReturn(Optional.of(school));
+        when(classroomRepository.existsBySchoolIdAndClassNameIgnoreCaseAndAcademicYearAndDeletedAtIsNull(
+                schoolId, "11A1", 2026)).thenReturn(true);
+
+        PromoteClassroomRequest request = PromoteClassroomRequest.builder()
+                .className("11A1")
+                .gradeLevel(11)
+                .academicYear(2026)
+                .build();
+
+        assertThrows(DataConflictException.class, () ->
+                classroomService.promoteClassroom(sourceClassId, request, adminPrincipal));
+    }
+
+    @Test
+    @DisplayName("Update classroom blocks reactivating ARCHIVED class when student is already in another ACTIVE class")
+    void updateClassroom_ReactivateArchivedClass_WithStudentInAnotherActiveClass_ThrowsDataConflict() {
+        UUID archivedClassId = UUID.randomUUID();
+        UUID activeClassId = UUID.randomUUID();
+        Classroom archivedClass = Classroom.builder()
+                .id(archivedClassId)
+                .school(school)
+                .className("10A2")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ARCHIVED")
+                .build();
+        Classroom activeClass = Classroom.builder()
+                .id(activeClassId)
+                .school(school)
+                .className("11A2")
+                .gradeLevel(11)
+                .academicYear(2027)
+                .status("ACTIVE")
+                .build();
+        User movedStudent = User.builder()
+                .uid(UUID.randomUUID())
+                .studentCode("BVB01")
+                .fullName("Nguyễn Minh Khôi")
+                .role(UserRole.SCHOOL_STUDENT)
+                .school(school)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedClassId, schoolId))
+                .thenReturn(Optional.of(archivedClass));
+        when(classStudentRepository.findActiveRosterWithStudents(archivedClassId, schoolId))
+                .thenReturn(List.of(ClassStudent.builder().classroom(archivedClass).student(movedStudent).status("ACTIVE").build()));
+        when(classStudentRepository.findActiveEnrollmentsByStudentUids(any()))
+                .thenReturn(List.of(ClassStudent.builder().classroom(activeClass).student(movedStudent).status("ACTIVE").build()));
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .status("ACTIVE")
+                .build();
+
+        DataConflictException ex = assertThrows(DataConflictException.class, () ->
+                classroomService.updateClassroom(archivedClassId, request, adminPrincipal));
+        assertTrue(ex.getMessage().contains("11A2"));
+        assertTrue(ex.getMessage().contains("BVB01"));
+        verify(classroomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Update classroom allows reactivating ARCHIVED class when no student is in another ACTIVE class")
+    void updateClassroom_ReactivateArchivedClass_WithoutConflicts_Succeeds() {
+        UUID archivedClassId = UUID.randomUUID();
+        Classroom archivedClass = Classroom.builder()
+                .id(archivedClassId)
+                .school(school)
+                .className("10A2")
+                .gradeLevel(10)
+                .academicYear(2026)
+                .status("ARCHIVED")
+                .build();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(archivedClassId, schoolId))
+                .thenReturn(Optional.of(archivedClass));
+        when(classStudentRepository.findActiveRosterWithStudents(archivedClassId, schoolId))
+                .thenReturn(List.of(ClassStudent.builder().classroom(archivedClass).student(studentUser).status("ACTIVE").build()));
+        when(classStudentRepository.findActiveEnrollmentsByStudentUids(any()))
+                .thenReturn(Collections.emptyList());
+        when(classroomRepository.save(any(Classroom.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(classStudentRepository.countByClassroomIdAndStatus(archivedClassId, "ACTIVE")).thenReturn(1L);
+
+        UpdateClassroomRequest request = UpdateClassroomRequest.builder()
+                .status("ACTIVE")
+                .build();
+
+        ClassroomResponse response = classroomService.updateClassroom(archivedClassId, request, adminPrincipal);
+        assertEquals("ACTIVE", response.getStatus());
+        verify(classroomRepository).save(archivedClass);
     }
 }

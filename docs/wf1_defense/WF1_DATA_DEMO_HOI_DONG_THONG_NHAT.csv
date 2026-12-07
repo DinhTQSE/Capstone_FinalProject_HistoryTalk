@@ -1,13 +1,14 @@
 ﻿bo_du_lieu,nhom,vai_tro_hoac_loai,ma_dinh_danh,ten_hien_thi,email_hoac_gia_tri,so_dien_thoai,ngay_sinh,gioi_tinh,mat_khau_ban_dau,mat_khau_sau_wf1,lop_sau_wf1,trang_thai_va_ghi_chu
 CHUNG,HE_THONG,URL_PRODUCTION,PROD_URL,Trang chủ Production,https://historytalk.online,,,,,,Toàn hệ thống,Đăng nhập: https://historytalk.online/login | Báo giá B2B: https://historytalk.online/for-schools
 CHUNG,HE_THONG,SYSTEM_ADMIN,SYSADMIN,System Admin,systemadmin@historytalk.com,,,,123456789,123456789,Toàn hệ thống,ACTIVE - Tài khoản quản trị toàn hệ thống
-BO_CHINH,TRUONG_HOC,SCHOOL_TENANT,TU_SINH (vd: CBV-HCM),THPT Chuyên Bảo Vệ 2026,contact.bv26@baove26.edu.vn,0950000100,,,,,Toàn trường,"Gói Enterprise Medium | Quỹ 1.016.750.000 token | Hạn mức 5.000/ngày | Địa chỉ: 280 An Dương Vương, TP. Hồ Chí Minh"
-BO_CHINH,QUAN_TRI_VA_GIAO_VIEN,SCHOOL_ADMIN,ADMIN_TRUONG,Quản Trị Hội Đồng,admin.bv26@baove26.edu.vn,0950000101,,,<Sinh 1 lần lúc tạo trường: Ht@...>,Demo@2026,Toàn trường,ACTIVE - Bắt buộc đổi mật khẩu lần đầu sang Demo@2026
-BO_CHINH,QUAN_TRI_VA_GIAO_VIEN,TEACHER,GV1,GV Nguyễn Thị Lan,gv.lan.bv26@baove26.edu.vn,0950000201,,,<Sinh 1 lần lúc tạo GV: Ht@...>,Chưa đổi (khuyến nghị Demo@2026 nếu dùng cho WF2/WF3),10A1; 12A1,ACTIVE - Username tự sinh {ma_truong}_gv_xxxx | GVCN lớp 10A1 và 12A1
-BO_CHINH,LOP_HOC,CLASSROOM (Khối 10),10A1,Lớp 10A1,gv.lan.bv26@baove26.edu.vn,,,,,,10A1,ACTIVE (ARCHIVED nếu chạy Rollover) | Năm học 2026-2027 | Sĩ số sau WF1: 29 HS (BV001..BV029; BV030 đã chuyển sang 10A2)
-BO_CHINH,LOP_HOC,CLASSROOM (Khối 10),10A2,Lớp 10A2,,,,,,,10A2,ACTIVE (ARCHIVED nếu chạy Rollover) | Năm học 2026-2027 | Chưa gán GVCN | Sĩ số sau WF1: 7 HS (BVB01..BVB06 + BV030)
-BO_CHINH,LOP_HOC,CLASSROOM (Khối 12),12A1,Lớp 12A1,gv.lan.bv26@baove26.edu.vn,,,,,,12A1,"ACTIVE (ARCHIVED nếu chạy Rollover) | Năm học 2026-2027 | Sĩ số: 2 HS (BV1201, BV1202; sẽ bị khóa nếu chạy Rollover 2026-2027)"
-BO_CHINH,HOC_SINH,SCHOOL_STUDENT,BV001,Nguyễn Văn An,bv001@baove26.edu.vn,0951000001,2010-01-15,MALE,HistoryTalk@2026,Demo@2026,10A1,ACTIVE - Đã login đổi MK cuối WF1 (username: {ma_truong}_hs_bv001)
+BO_CHINH,TRUONG_HOC,SCHOOL_TENANT,BV2-HCM,THPT Chuyên Bảo Vệ 2026,contact.bv26@baove26.edu.vn,0950000100,,,,,Toàn trường,"Gói Enterprise Medium | Quỹ 1.016.750.000 token (còn 1.016.747.684, đã dùng 2.316) | Hạn mức 5.000/ngày | Địa chỉ: 280 An Dương Vương, TP. Hồ Chí Minh"
+BO_CHINH,QUAN_TRI_VA_GIAO_VIEN,SCHOOL_ADMIN,ADMIN_TRUONG,Quản Trị Hội Đồng,admin.bv26@baove26.edu.vn,0950000101,,,<Đã đổi sau tạo trường>,12345678,Toàn trường,ACTIVE - Pass đã verify prod: 12345678
+BO_CHINH,QUAN_TRI_VA_GIAO_VIEN,TEACHER,GV1,GV Nguyễn Thị Lan,gv.lan.tap1@tapdemo01.edu.vn,0980000201,,,<Đã đổi>,123456789,10A1,ACTIVE - Pass đã verify prod: 123456789 | Giáo viên phụ trách giao bài & duyệt token trường BV2-HCM
+BO_CHINH,LOP_HOC,CLASSROOM (Khối 10),10A1,Lớp 10A1,gv.lan.tap1@tapdemo01.edu.vn,,,,,,10A1,ACTIVE | Năm học 2026 | Sĩ số thực tế trên prod: 30 HS
+BO_CHINH,LOP_HOC,CLASSROOM (Khối 10),10A2,Lớp 10A2,,,,,,,10A2,ARCHIVED | Năm học 2026 | Sĩ số thực tế trên prod: 6 HS (đã lưu trữ)
+BO_CHINH,LOP_HOC,CLASSROOM (Khối 12),12A1,Lớp 12A1,,,,,,,12A1,ARCHIVED | Năm học 2026 | Sĩ số thực tế trên prod: 0 HS (đã lưu trữ)
+BO_CHINH,LOP_HOC,CLASSROOM (Khối 11),11A1,Lớp 11A1,,,,,,,11A1,ACTIVE | Năm học 2027 | Sĩ số thực tế trên prod: 0 HS (lớp chuẩn bị năm kế tiếp)
+BO_CHINH,HOC_SINH,SCHOOL_STUDENT,BV001,Nguyễn Văn An,bv001@baove26.edu.vn,0951000001,2010-01-15,MALE,HistoryTalk@2026,123456789,10A1,"ACTIVE - Pass đã verify prod: 123456789 | 3 bài nộp (Kiểm tra: Demo123 4.00, Võ Nguyên Giáp 3.33, Trận Bạch Đằng 3.17 -> TB 3.5; Quiz TB 40.0%)"
 BO_CHINH,HOC_SINH,SCHOOL_STUDENT,BV002,Trần Thị Bình,bv002@baove26.edu.vn,0951000002,2010-02-20,FEMALE,HistoryTalk@2026,HistoryTalk@2026 (mustChangePassword=true),10A1,ACTIVE - Import DS01a vào 10A1 (username: {ma_truong}_hs_bv002)
 BO_CHINH,HOC_SINH,SCHOOL_STUDENT,BV003,Lê Hoàng Cường,bv003@baove26.edu.vn,0951000003,2010-03-12,MALE,HistoryTalk@2026,HistoryTalk@2026 (mustChangePassword=true),10A1,ACTIVE - Import DS01a vào 10A1 (username: {ma_truong}_hs_bv003)
 BO_CHINH,HOC_SINH,SCHOOL_STUDENT,BV004,Phạm Minh Dũng,bv004@baove26.edu.vn,0951000004,2010-04-05,MALE,HistoryTalk@2026,HistoryTalk@2026 (mustChangePassword=true),10A1,ACTIVE - Import DS01a vào 10A1 (username: {ma_truong}_hs_bv004)

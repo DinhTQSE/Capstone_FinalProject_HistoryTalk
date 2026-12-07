@@ -37,14 +37,15 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import com.fasterxml.jackson.databind.JsonNode;
-import java.util.List;
-import java.util.UUID;
+import com.historytalk.entity.user.User;
 
 @Service
 @RequiredArgsConstructor
@@ -64,6 +65,8 @@ public class MessageServiceImpl implements MessageService {
     private final ChatTokenCharger chatTokenCharger;
     private final TransactionTemplate transactionTemplate;
     private final FeatureAccessService featureAccessService;
+    private final com.historytalk.security.ContentAccessPolicy contentAccessPolicy;
+    private final Set<UUID> activeChatUsers = ConcurrentHashMap.newKeySet();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssignmentSubmissionRepository assignmentSubmissionRepository;
@@ -112,6 +115,7 @@ public class MessageServiceImpl implements MessageService {
 
     private record PreparedTurn(
             UUID sessionId,
+            UUID userUid,
             boolean exam,
             String characterId,
             String contextId,
@@ -126,68 +130,90 @@ public class MessageServiceImpl implements MessageService {
     private record FinishedTurn(Message assistantMessage, int remainingTokens) {
     }
 
+    private UUID acquireChatTurnSlot(String userId) {
+        if (userId == null) {
+            return null;
+        }
+        UUID userUid = UUID.fromString(userId);
+        if (!activeChatUsers.add(userUid)) {
+            throw new InvalidRequestException("Tin nhắn trước đó của bạn đang được xử lý. Vui lòng đợi phản hồi hoàn tất trước khi gửi tiếp.");
+        }
+        return userUid;
+    }
+
+    private void releaseChatTurnSlot(UUID userUid) {
+        if (userUid != null) {
+            activeChatUsers.remove(userUid);
+        }
+    }
+
     public SendMessageResponse sendMessage(String userId, SendMessageRequest request) {
         log.info("Sending message in session={} user={}", request.getSessionId(), userId);
 
-        PreparedTurn turn = transactionTemplate.execute(status -> prepareTurn(userId, request));
-
-        if (turn.exam()) {
-            ExamTurnResult result = examSessionService.submitAnswer(turn.sessionId(), request);
-            return SendMessageResponse.builder()
-                    .userMessage(mapToMessageResponse(result.userMessage()))
-                    .assistantMessage(mapToMessageResponse(result.assistantMessage()))
-                    .suggestedQuestions(Collections.emptyList())
-                    .remainingTokens(result.remainingTokens())
-                    .promptTokens(result.promptTokens())
-                    .completionTokens(result.completionTokens())
-                    .exam(result.progress())
-                    .build();
-        }
-
-        // Determine whether to skip suggestions
-        boolean skipSuggestions = "VOICE".equalsIgnoreCase(request.getMessageType());
-
-        // Call BE-Python
-        AiChatResult aiResult;
+        UUID slotUserUid = acquireChatTurnSlot(userId);
         try {
-            aiResult = aiServiceClient.chat(
-                    turn.characterId(),
-                    turn.contextId(),
-                    request.getContent(),
-                    turn.history(),
-                    turn.characterData(),
-                    turn.contextData(),
-                    skipSuggestions);
-        } catch (RuntimeException e) {
-            discardUserMessage(turn.userMessage());
-            throw e;
+            PreparedTurn turn = transactionTemplate.execute(status -> prepareTurn(userId, request));
+
+            if (turn.exam()) {
+                ExamTurnResult result = examSessionService.submitAnswer(turn.sessionId(), request);
+                return SendMessageResponse.builder()
+                        .userMessage(mapToMessageResponse(result.userMessage()))
+                        .assistantMessage(mapToMessageResponse(result.assistantMessage()))
+                        .suggestedQuestions(Collections.emptyList())
+                        .remainingTokens(result.remainingTokens())
+                        .promptTokens(result.promptTokens())
+                        .completionTokens(result.completionTokens())
+                        .exam(result.progress())
+                        .build();
+            }
+
+            // Determine whether to skip suggestions
+            boolean skipSuggestions = "VOICE".equalsIgnoreCase(request.getMessageType());
+
+            // Call BE-Python
+            AiChatResult aiResult;
+            try {
+                aiResult = aiServiceClient.chat(
+                        turn.characterId(),
+                        turn.contextId(),
+                        request.getContent(),
+                        turn.history(),
+                        turn.characterData(),
+                        turn.contextData(),
+                        skipSuggestions);
+            } catch (RuntimeException e) {
+                discardUserMessage(turn.userMessage());
+                throw e;
+            }
+
+            int promptToken = 0;
+            int completionToken = 0;
+            if (aiResult.tokenUsage() != null) {
+                promptToken = aiResult.tokenUsage().promptTokens();
+                completionToken = aiResult.tokenUsage().completionTokens();
+            }
+
+            FinishedTurn finished = finishTurn(
+                    turn,
+                    aiResult.message(),
+                    serializeSuggestedQuestions(aiResult.suggestedQuestions()),
+                    serializeSuggestedQuestions(aiResult.quotesUsed()),
+                    promptToken,
+                    completionToken);
+
+            afterTurn(userId, turn, request.getContent(), aiResult.message());
+
+            return SendMessageResponse.builder()
+                    .userMessage(mapToMessageResponse(turn.userMessage()))
+                    .assistantMessage(mapToMessageResponse(finished.assistantMessage()))
+                    .suggestedQuestions(aiResult.suggestedQuestions())
+                    .remainingTokens(finished.remainingTokens())
+                    .promptTokens(promptToken)
+                    .completionTokens(completionToken)
+                    .build();
+        } finally {
+            releaseChatTurnSlot(slotUserUid);
         }
-
-        int promptToken = 0;
-        int completionToken = 0;
-        if (aiResult.tokenUsage() != null) {
-            promptToken = aiResult.tokenUsage().promptTokens();
-            completionToken = aiResult.tokenUsage().completionTokens();
-        }
-
-        FinishedTurn finished = finishTurn(
-                turn,
-                aiResult.message(),
-                serializeSuggestedQuestions(aiResult.suggestedQuestions()),
-                serializeSuggestedQuestions(aiResult.quotesUsed()),
-                promptToken,
-                completionToken);
-
-        afterTurn(userId, turn, request.getContent(), aiResult.message());
-
-        return SendMessageResponse.builder()
-                .userMessage(mapToMessageResponse(turn.userMessage()))
-                .assistantMessage(mapToMessageResponse(finished.assistantMessage()))
-                .suggestedQuestions(aiResult.suggestedQuestions())
-                .remainingTokens(finished.remainingTokens())
-                .promptTokens(promptToken)
-                .completionTokens(completionToken)
-                .build();
     }
 
     // ── POST /chat/messages/stream ─────────────────────────────────────────
@@ -195,113 +221,148 @@ public class MessageServiceImpl implements MessageService {
     public SseEmitter sendMessageStream(String userId, SendMessageRequest request) {
         log.info("Streaming message in session={} user={}", request.getSessionId(), userId);
 
-        PreparedTurn turn = transactionTemplate.execute(status -> prepareTurn(userId, request));
+        UUID slotUserUid = acquireChatTurnSlot(userId);
+        AtomicBoolean slotReleased = new AtomicBoolean(false);
+        Runnable releaseSlot = () -> {
+            if (slotReleased.compareAndSet(false, true)) {
+                releaseChatTurnSlot(slotUserUid);
+            }
+        };
+
+        PreparedTurn turn;
+        try {
+            turn = transactionTemplate.execute(status -> prepareTurn(userId, request));
+        } catch (RuntimeException e) {
+            releaseSlot.run();
+            throw e;
+        }
 
         if (turn.exam()) {
-            return streamExamTurn(turn.sessionId(), request);
+            return streamExamTurn(turn.sessionId(), request, releaseSlot);
         }
 
         SseEmitter emitter = new SseEmitter(180000L); // 3 minutes timeout
+        emitter.onTimeout(releaseSlot);
+        emitter.onCompletion(releaseSlot);
 
         boolean skipSuggestions = "VOICE".equalsIgnoreCase(request.getMessageType());
 
-        CompletableFuture.runAsync(() -> {
-            StringBuilder fullMessage = new StringBuilder();
-            AtomicInteger promptToken = new AtomicInteger(0);
-            AtomicInteger completionToken = new AtomicInteger(0);
-            AtomicBoolean streamFailed = new AtomicBoolean(false);
-            String[] suggestedQuestions = new String[1];
-            String[] quotesUsed = new String[1];
+        try {
+            CompletableFuture.runAsync(() -> {
+                StringBuilder fullMessage = new StringBuilder();
+                AtomicInteger promptToken = new AtomicInteger(0);
+                AtomicInteger completionToken = new AtomicInteger(0);
+                AtomicBoolean streamFailed = new AtomicBoolean(false);
+                String[] suggestedQuestions = new String[1];
+                String[] quotesUsed = new String[1];
 
-            aiServiceClient.streamChat(
-                turn.characterId(),
-                turn.contextId(),
-                request.getContent(),
-                turn.history(),
-                turn.characterData(),
-                turn.contextData(),
-                skipSuggestions,
-                // onData
-                line -> {
-                    try {
-                        if (line.startsWith("data: ")) {
-                            String jsonStr = line.substring(6);
-                            JsonNode node = objectMapper.readTree(jsonStr);
-                            String type = node.path("type").asText();
-                            if ("text".equals(type)) {
-                                String chunk = node.path("data").asText();
-                                fullMessage.append(chunk);
-                                emitter.send(SseEmitter.event().data(jsonStr));
-                            } else if ("metadata".equals(type)) {
-                                JsonNode data = node.path("data");
-                                promptToken.set(data.path("promptTokens").asInt());
-                                completionToken.set(data.path("completionTokens").asInt());
+                try {
+                    aiServiceClient.streamChat(
+                        turn.characterId(),
+                        turn.contextId(),
+                        request.getContent(),
+                        turn.history(),
+                        turn.characterData(),
+                        turn.contextData(),
+                        skipSuggestions,
+                        // onData
+                        line -> {
+                            try {
+                                if (line.startsWith("data: ")) {
+                                    String jsonStr = line.substring(6);
+                                    JsonNode node = objectMapper.readTree(jsonStr);
+                                    String type = node.path("type").asText();
+                                    if ("text".equals(type)) {
+                                        String chunk = node.path("data").asText();
+                                        fullMessage.append(chunk);
+                                        emitter.send(SseEmitter.event().data(jsonStr));
+                                    } else if ("metadata".equals(type)) {
+                                        JsonNode data = node.path("data");
+                                        promptToken.set(data.path("promptTokens").asInt());
+                                        completionToken.set(data.path("completionTokens").asInt());
 
-                                JsonNode sqNode = data.path("suggestedQuestions");
-                                if (sqNode.isArray()) {
-                                    List<String> sqList = objectMapper.convertValue(sqNode, new TypeReference<List<String>>(){});
-                                    suggestedQuestions[0] = serializeSuggestedQuestions(sqList);
+                                        JsonNode sqNode = data.path("suggestedQuestions");
+                                        if (sqNode.isArray()) {
+                                            List<String> sqList = objectMapper.convertValue(sqNode, new TypeReference<List<String>>(){});
+                                            suggestedQuestions[0] = serializeSuggestedQuestions(sqList);
+                                        }
+
+                                        JsonNode quNode = data.path("quotes_used");
+                                        if (quNode.isArray()) {
+                                            List<String> quList = objectMapper.convertValue(quNode, new TypeReference<List<String>>(){});
+                                            quotesUsed[0] = serializeSuggestedQuestions(quList);
+                                        }
+
+                                        emitter.send(SseEmitter.event().data(jsonStr));
+                                    } else if ("error".equals(type)) {
+                                        streamFailed.set(true);
+                                        emitter.send(SseEmitter.event().data(jsonStr));
+                                    }
+                                }
+                            } catch (Exception ex) {
+                                log.error("Error processing SSE chunk: {}", ex.getMessage());
+                            }
+                        },
+                        // onComplete
+                        () -> {
+                            try {
+                                // A failed or empty reply is not saved, so it cannot pollute the conversation history.
+                                if (streamFailed.get() || fullMessage.toString().isBlank()) {
+                                    discardUserMessage(turn.userMessage());
+                                    if (!streamFailed.get()) {
+                                        emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(
+                                                Map.of("type", "error", "message", "Dịch vụ AI không trả lời. Vui lòng thử lại."))));
+                                    }
+                                    emitter.send(SseEmitter.event().data("{\"type\":\"done\"}"));
+                                    emitter.complete();
+                                    return;
                                 }
 
-                                JsonNode quNode = data.path("quotes_used");
-                                if (quNode.isArray()) {
-                                    List<String> quList = objectMapper.convertValue(quNode, new TypeReference<List<String>>(){});
-                                    quotesUsed[0] = serializeSuggestedQuestions(quList);
-                                }
+                                aiServiceClient.recordStreamTokens(promptToken.get(), completionToken.get());
 
-                                emitter.send(SseEmitter.event().data(jsonStr));
-                            } else if ("error".equals(type)) {
-                                streamFailed.set(true);
-                                emitter.send(SseEmitter.event().data(jsonStr));
+                                FinishedTurn finished = finishTurn(
+                                        turn,
+                                        fullMessage.toString(),
+                                        suggestedQuestions[0],
+                                        quotesUsed[0],
+                                        promptToken.get(),
+                                        completionToken.get());
+
+                                afterTurn(userId, turn, request.getContent(), fullMessage.toString());
+
+                                // Send final event to let client know remaining tokens
+                                emitter.send(SseEmitter.event().data("{\"type\":\"done\",\"remainingTokens\":" + finished.remainingTokens() + "}"));
+                                emitter.complete();
+                            } catch (Exception e) {
+                                log.error("Error completing stream: {}", e.getMessage());
+                                emitter.completeWithError(e);
+                            } finally {
+                                releaseSlot.run();
+                            }
+                        },
+                        // onError
+                        error -> {
+                            try {
+                                log.error("AI stream error", error);
+                                discardUserMessage(turn.userMessage());
+                                emitter.completeWithError(error);
+                            } finally {
+                                releaseSlot.run();
                             }
                         }
-                    } catch (Exception ex) {
-                        log.error("Error processing SSE chunk: {}", ex.getMessage());
-                    }
-                },
-                // onComplete
-                () -> {
-                    try {
-                        // A failed or empty reply is not saved, so it cannot pollute the conversation history.
-                        if (streamFailed.get() || fullMessage.toString().isBlank()) {
-                            discardUserMessage(turn.userMessage());
-                            if (!streamFailed.get()) {
-                                emitter.send(SseEmitter.event().data(objectMapper.writeValueAsString(
-                                        Map.of("type", "error", "message", "Dịch vụ AI không trả lời. Vui lòng thử lại."))));
-                            }
-                            emitter.send(SseEmitter.event().data("{\"type\":\"done\"}"));
-                            emitter.complete();
-                            return;
-                        }
-
-                        aiServiceClient.recordStreamTokens(promptToken.get(), completionToken.get());
-
-                        FinishedTurn finished = finishTurn(
-                                turn,
-                                fullMessage.toString(),
-                                suggestedQuestions[0],
-                                quotesUsed[0],
-                                promptToken.get(),
-                                completionToken.get());
-
-                        afterTurn(userId, turn, request.getContent(), fullMessage.toString());
-
-                        // Send final event to let client know remaining tokens
-                        emitter.send(SseEmitter.event().data("{\"type\":\"done\",\"remainingTokens\":" + finished.remainingTokens() + "}"));
-                        emitter.complete();
-                    } catch (Exception e) {
-                        log.error("Error completing stream: {}", e.getMessage());
-                        emitter.completeWithError(e);
-                    }
-                },
-                // onError
-                error -> {
-                    log.error("AI stream error", error);
+                    );
+                } catch (Throwable t) {
+                    log.error("Failed to dispatch AI stream", t);
                     discardUserMessage(turn.userMessage());
-                    emitter.completeWithError(error);
+                    releaseSlot.run();
+                    emitter.completeWithError(t);
                 }
-            );
-        });
+            });
+        } catch (RuntimeException e) {
+            discardUserMessage(turn.userMessage());
+            releaseSlot.run();
+            throw e;
+        }
 
         return emitter;
     }
@@ -311,8 +372,9 @@ public class MessageServiceImpl implements MessageService {
     private PreparedTurn prepareTurn(String userId, SendMessageRequest request) {
         ChatContentPolicy.requireAppropriate(request.getContent());
 
+        UUID userUid = UUID.fromString(userId);
         ChatSession session = chatSessionRepository.findActiveBySessionIdAndUserUid(
-                UUID.fromString(request.getSessionId()), UUID.fromString(userId))
+                UUID.fromString(request.getSessionId()), userUid)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy phiên trò chuyện với ID: " + request.getSessionId()));
 
@@ -321,13 +383,16 @@ public class MessageServiceImpl implements MessageService {
             throw new InvalidRequestException("Phiên trò chuyện này đã được dùng để nộp bài tập, không thể gửi thêm tin nhắn mới");
         }
 
-        featureAccessService.require(UUID.fromString(userId),
+        featureAccessService.require(userUid,
                 session.getMode() == ChatSessionMode.EXAM ? FeatureCode.EXAM : FeatureCode.CHAT);
 
-        verifyUserTokenAndSubscriptionBeforeChat(session.getUser());
+        User user = userRepository != null
+                ? userRepository.findByIdForUpdate(userUid).orElse(session.getUser())
+                : session.getUser();
+        verifyUserTokenAndSubscriptionBeforeChat(user);
 
         if (session.getMode() == ChatSessionMode.EXAM) {
-            return new PreparedTurn(session.getSessionId(), true, null, null, null, null, null, null, false, null);
+            return new PreparedTurn(session.getSessionId(), userUid, true, null, null, null, null, null, null, false, null);
         }
 
         // Load existing history BEFORE saving new user message
@@ -357,12 +422,13 @@ public class MessageServiceImpl implements MessageService {
         // Build payloads to pre-fill into AI request (avoids Python→Java callback)
         return new PreparedTurn(
                 session.getSessionId(),
+                userUid,
                 false,
                 session.getCharacter().getCharacterId().toString(),
                 session.getHistoricalContext() != null
                         ? session.getHistoricalContext().getContextId().toString()
                         : "00000000-0000-0000-0000-000000000000",
-                AiServiceClient.buildCharacterPayload(session.getCharacter()),
+                AiServiceClient.buildCharacterPayload(session.getCharacter(), contentAccessPolicy.contextFilter(session.getUser())),
                 session.getHistoricalContext() != null
                         ? AiServiceClient.buildContextPayload(session.getHistoricalContext())
                         : null,
@@ -378,6 +444,10 @@ public class MessageServiceImpl implements MessageService {
             ChatSession session = chatSessionRepository.findById(turn.sessionId())
                     .orElseThrow(() -> new ResourceNotFoundException(
                             "Không tìm thấy phiên trò chuyện với ID: " + turn.sessionId()));
+
+            // Lock and charge User before touching session.getUser() so JPA loads the locked row
+            int remainingTokens = chatTokenCharger.chargeForUser(
+                    turn.userUid(), session::getUser, promptTokens + completionTokens);
 
             // Save prompt tokens to the User's message
             turn.userMessage().setToken(promptTokens);
@@ -395,7 +465,7 @@ public class MessageServiceImpl implements MessageService {
 
             session.setLastMessageAt(LocalDateTime.now(ZoneOffset.UTC));
 
-            return new FinishedTurn(assistantMessage, chatTokenCharger.charge(session.getUser(), promptTokens + completionTokens));
+            return new FinishedTurn(assistantMessage, remainingTokens);
         });
     }
 
@@ -432,41 +502,56 @@ public class MessageServiceImpl implements MessageService {
      * Streams the feedback and the follow-up question as they are written. The answer key of the next
      * question only travels between the AI service and Java, so it never reaches the client.
      */
-    private SseEmitter streamExamTurn(UUID sessionId, SendMessageRequest request) {
+    private SseEmitter streamExamTurn(UUID sessionId, SendMessageRequest request, Runnable releaseSlot) {
         SseEmitter emitter = new SseEmitter(180000L);
+        emitter.onTimeout(releaseSlot);
+        emitter.onCompletion(releaseSlot);
 
-        examSessionService.streamAnswer(sessionId, request, new ExamSessionService.ExamStreamListener() {
-            @Override
-            public void onText(String text) {
-                send(emitter, Map.of("type", "text", "data", text));
-            }
+        try {
+            examSessionService.streamAnswer(sessionId, request, new ExamSessionService.ExamStreamListener() {
+                @Override
+                public void onText(String text) {
+                    send(emitter, Map.of("type", "text", "data", text));
+                }
 
-            @Override
-            public void onComplete(ExamTurnResult turn) {
-                MessageResponse assistant = mapToMessageResponse(turn.assistantMessage());
+                @Override
+                public void onComplete(ExamTurnResult turn) {
+                    try {
+                        MessageResponse assistant = mapToMessageResponse(turn.assistantMessage());
 
-                Map<String, Object> metadata = new LinkedHashMap<>();
-                metadata.put("suggestedQuestions", Collections.emptyList());
-                metadata.put("promptTokens", turn.promptTokens());
-                metadata.put("completionTokens", turn.completionTokens());
-                metadata.put("quotes_used", assistant.getQuotes());
-                metadata.put("examVerdict", assistant.getExamVerdict());
-                metadata.put("exam", turn.progress());
+                        Map<String, Object> metadata = new LinkedHashMap<>();
+                        metadata.put("suggestedQuestions", Collections.emptyList());
+                        metadata.put("promptTokens", turn.promptTokens());
+                        metadata.put("completionTokens", turn.completionTokens());
+                        metadata.put("quotes_used", assistant.getQuotes());
+                        metadata.put("examVerdict", assistant.getExamVerdict());
+                        metadata.put("exam", turn.progress());
 
-                send(emitter, Map.of("type", "metadata", "data", metadata));
-                send(emitter, Map.of("type", "done", "remainingTokens", turn.remainingTokens()));
-                emitter.complete();
-            }
+                        send(emitter, Map.of("type", "metadata", "data", metadata));
+                        send(emitter, Map.of("type", "done", "remainingTokens", turn.remainingTokens()));
+                        emitter.complete();
+                    } finally {
+                        releaseSlot.run();
+                    }
+                }
 
-            @Override
-            public void onError(RuntimeException error) {
-                send(emitter, Map.of("type", "error", "message", error.getMessage() != null
-                        ? error.getMessage()
-                        : "Dịch vụ AI không trả lời. Vui lòng thử lại."));
-                send(emitter, Map.of("type", "done"));
-                emitter.complete();
-            }
-        });
+                @Override
+                public void onError(RuntimeException error) {
+                    try {
+                        send(emitter, Map.of("type", "error", "message", error.getMessage() != null
+                                ? error.getMessage()
+                                : "Dịch vụ AI không trả lời. Vui lòng thử lại."));
+                        send(emitter, Map.of("type", "done"));
+                        emitter.complete();
+                    } finally {
+                        releaseSlot.run();
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            releaseSlot.run();
+            throw e;
+        }
 
         return emitter;
     }

@@ -33,6 +33,23 @@ public class TeacherClassroomDashboardResponse {
     // Phân tích từng học sinh trong lớp
     private List<StudentAnalyticsItem> students;
 
+    // Top câu hỏi học sinh trong lớp trả lời sai nhiều nhất
+    private List<WrongQuestionItem> topWrongQuestions;
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    public static class WrongQuestionItem {
+        private String questionId;
+        private String questionContent;
+        private String quizId;
+        private String quizTitle;
+        private long wrongAnswers;
+        private long totalAnswers;
+        private double wrongRate;
+    }
+
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
@@ -58,5 +75,14 @@ public class TeacherClassroomDashboardResponse {
         private long quizzesAttempted;
         private double averageScorePercentage;
         private long aiMessagesCount;
+
+        // Thống kê bài tập theo học sinh trong lớp
+        private long assignmentsAssigned;
+        private long assignmentsSubmitted;
+        private long assignmentsLate;
+        private long assignmentsPending;
+        private long assignmentsOverduePending;
+        private long scoredAssignmentsCount;
+        private Double avgAssignmentScore;
     }
 }

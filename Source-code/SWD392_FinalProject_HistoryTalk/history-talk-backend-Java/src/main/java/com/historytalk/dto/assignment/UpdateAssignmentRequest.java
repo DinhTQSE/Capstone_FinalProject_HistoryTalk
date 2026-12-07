@@ -2,6 +2,8 @@ package com.historytalk.dto.assignment;
 
 import com.historytalk.entity.enums.AssignmentStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 
@@ -26,6 +28,11 @@ public class UpdateAssignmentRequest {
 
     @Schema(description = "Số lượng tiêu chuẩn yêu cầu để đạt điểm tối đa (thang 10)", example = "10")
     private Integer minRequirement;
+
+    @Min(value = 3, message = "Số câu vấn đáp tối thiểu là 3")
+    @Max(value = 10, message = "Số câu vấn đáp tối đa là 10")
+    @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10)", example = "5")
+    private Integer examQuestionCount;
 
     @Schema(description = "Trạng thái bài tập: ACTIVE, CANCELLED, ARCHIVED", example = "ACTIVE")
     private AssignmentStatus status;

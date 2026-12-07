@@ -1,13 +1,19 @@
 package com.historytalk.service.assignment;
 
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.assignment.AntiCheatEventLogResponse;
 import com.historytalk.dto.assignment.CreateAssignmentRequest;
+import com.historytalk.dto.assignment.InvalidateSubmissionRequest;
+import com.historytalk.dto.assignment.SubmissionItemResponse;
 import com.historytalk.dto.assignment.TeacherAssignmentResponse;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
 import com.historytalk.entity.classroom.Classroom;
+import com.historytalk.entity.enums.AntiCheatEventType;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.AssignmentType;
+import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -18,6 +24,7 @@ import com.historytalk.repository.CharacterRepository;
 import com.historytalk.repository.QuizRepository;
 import org.springframework.security.access.AccessDeniedException;
 
+import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.repository.assignment.AssignmentSubmissionBatchStatsProjection;
@@ -35,6 +42,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -53,6 +61,8 @@ class TeacherAssignmentServiceImplTest {
     @Mock
     private AssignmentSubmissionRepository assignmentSubmissionRepository;
     @Mock
+    private AssignmentAntiCheatLogRepository assignmentAntiCheatLogRepository;
+    @Mock
     private ClassroomRepository classroomRepository;
     @Mock
     private ClassStudentRepository classStudentRepository;
@@ -64,6 +74,8 @@ class TeacherAssignmentServiceImplTest {
     private QuizRepository quizRepository;
     @Mock
     private CharacterRepository characterRepository;
+    @Mock
+    private com.historytalk.repository.ClassLocalContentRepository classLocalContentRepository;
 
 
     @InjectMocks
@@ -93,6 +105,59 @@ class TeacherAssignmentServiceImplTest {
                 .build();
 
         teacherPrincipal = new UserPrincipal(teacher);
+    }
+
+    /** A published school context shared with chosen classes only. */
+    private HistoricalContext classOnlyContext(UUID contextId) {
+        return HistoricalContext.builder()
+                .contextId(contextId)
+                .name("Khởi nghĩa ở quê hương")
+                .school(school)
+                .isPublished(true)
+                .contentScope(com.historytalk.entity.enums.ContentScope.CLASS_ONLY)
+                .build();
+    }
+
+    private CreateAssignmentRequest readingOf(UUID contextId) {
+        return CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Đọc tư liệu quê hương")
+                .assignmentType(AssignmentType.CONTEXT_READING)
+                .targetId(contextId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(3))
+                .build();
+    }
+
+    @Test
+    @DisplayName("Không giao được nội dung 'Lớp được chọn' cho lớp chưa được chia sẻ, vì học sinh lớp đó không mở được")
+    void testCreateAssignment_ClassOnlyContextNotSharedWithClass_Rejected() {
+        UUID contextId = UUID.randomUUID();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(classOnlyContext(contextId)));
+        when(classLocalContentRepository.findClassIdsByEntityIdAndEntityType(contextId, com.historytalk.entity.enums.EntityType.CONTEXT))
+                .thenReturn(List.of(UUID.randomUUID()));
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class,
+                () -> teacherAssignmentService.createAssignment(readingOf(contextId), teacherPrincipal));
+
+        assertTrue(ex.getMessage().contains("chưa chia sẻ cho lớp 10A1"));
+        verify(assignmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Giao được nội dung 'Lớp được chọn' cho lớp đã được chia sẻ")
+    void testCreateAssignment_ClassOnlyContextSharedWithClass_Allowed() {
+        UUID contextId = UUID.randomUUID();
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+        when(historicalContextRepository.findById(contextId)).thenReturn(Optional.of(classOnlyContext(contextId)));
+        when(classLocalContentRepository.findClassIdsByEntityIdAndEntityType(contextId, com.historytalk.entity.enums.EntityType.CONTEXT))
+                .thenReturn(List.of(classroomId));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
+
+        assertNotNull(teacherAssignmentService.createAssignment(readingOf(contextId), teacherPrincipal));
+        verify(assignmentRepository).save(any(Assignment.class));
     }
 
     @Test
@@ -547,5 +612,226 @@ class TeacherAssignmentServiceImplTest {
 
         assertThrows(InvalidRequestException.class, () ->
                 teacherAssignmentService.updateAssignment(assignmentId, req, teacherPrincipal));
+    }
+
+    @Test
+    @DisplayName("Giáo viên hủy bài do gian lận: set điểm về 0.00, lưu điểm gốc và cho phép khôi phục")
+    void testInvalidateAndRestoreSubmission_Success() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        User student = User.builder().uid(UUID.randomUUID()).fullName("Trần Minh B").studentCode("HS001").build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(submissionId)
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.SUBMITTED)
+                .score(new BigDecimal("8.50"))
+                .tabSwitchCount(3)
+                .totalAwaySeconds(42)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)).thenReturn(Optional.of(submission));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+
+        SubmissionItemResponse invalidated = teacherAssignmentService.invalidateSubmission(
+                assignmentId,
+                submissionId,
+                InvalidateSubmissionRequest.builder().reason("Chuyển tab tra đáp án 3 lần").build(),
+                teacherPrincipal);
+
+        assertEquals(SubmissionStatus.INVALIDATED, invalidated.getStatus());
+        assertEquals(new BigDecimal("0.00"), invalidated.getScore());
+        assertEquals(new BigDecimal("8.50"), invalidated.getOriginalScore());
+        assertEquals("Chuyển tab tra đáp án 3 lần", invalidated.getInvalidationReason());
+        assertNotNull(invalidated.getInvalidatedAt());
+
+        SubmissionItemResponse restored = teacherAssignmentService.restoreSubmission(assignmentId, submissionId, teacherPrincipal);
+        assertEquals(SubmissionStatus.SUBMITTED, restored.getStatus());
+        assertEquals(new BigDecimal("8.50"), restored.getScore());
+        assertNull(restored.getOriginalScore());
+        assertNull(restored.getInvalidatedAt());
+    }
+
+    @Test
+    @DisplayName("Chặn hủy bài khi học sinh không có log vi phạm gian lận nào (tabSwitchCount = 0)")
+    void testInvalidateSubmission_NoViolations_ThrowsInvalidRequest() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        User student = User.builder().uid(UUID.randomUUID()).fullName("Lê Thị C").build();
+
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(submissionId)
+                .assignment(assignment)
+                .student(student)
+                .status(SubmissionStatus.SUBMITTED)
+                .score(new BigDecimal("9.00"))
+                .tabSwitchCount(0)
+                .totalAwaySeconds(0)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)).thenReturn(Optional.of(submission));
+
+        assertThrows(InvalidRequestException.class, () ->
+                teacherAssignmentService.invalidateSubmission(assignmentId, submissionId, null, teacherPrincipal));
+    }
+
+    @Test
+    @DisplayName("Giáo viên xem lịch sử chi tiết các lần rời tab của học sinh")
+    void testGetSubmissionAntiCheatLogs_Success() {
+        UUID assignmentId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        AssignmentSubmission submission = AssignmentSubmission.builder()
+                .id(submissionId)
+                .assignment(assignment)
+                .build();
+        AssignmentAntiCheatLog logEntry = AssignmentAntiCheatLog.builder()
+                .id(UUID.randomUUID())
+                .submission(submission)
+                .eventType(AntiCheatEventType.TAB_SWITCH)
+                .leftAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(20))
+                .returnedAt(LocalDateTime.now(ZoneOffset.UTC).minusSeconds(5))
+                .awayDurationSeconds(15)
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(assignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)).thenReturn(Optional.of(submission));
+        when(assignmentAntiCheatLogRepository.findBySubmissionIdOrderByLeftAtDesc(submissionId)).thenReturn(List.of(logEntry));
+
+        List<AntiCheatEventLogResponse> logs = teacherAssignmentService.getSubmissionAntiCheatLogs(
+                assignmentId, submissionId, teacherPrincipal);
+
+        assertEquals(1, logs.size());
+        assertEquals(15, logs.get(0).getAwayDurationSeconds());
+        assertEquals(AntiCheatEventType.TAB_SWITCH, logs.get(0).getEventType());
+    }
+
+    @Test
+    @DisplayName("Tạo bài tập AI_CHAT_ROLEPLAY: gán mặc định examQuestionCount = 5 nếu không truyền")
+    void testCreateAssignment_AiChatRoleplay_DefaultExamQuestionCount() {
+        UUID charId = UUID.randomUUID();
+        Character character = Character.builder().characterId(charId).name("Ngô Quyền").isPublished(true).build();
+        CreateAssignmentRequest req = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Đối thoại & Vấn đáp với Ngô Quyền")
+                .assignmentType(AssignmentType.AI_CHAT_ROLEPLAY)
+                .targetId(charId)
+                .deadline(LocalDateTime.now().plusDays(3))
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(characterRepository.findById(charId)).thenReturn(Optional.of(character));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> {
+            Assignment a = inv.getArgument(0);
+            a.setId(UUID.randomUUID());
+            return a;
+        });
+        when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
+
+        TeacherAssignmentResponse resp = teacherAssignmentService.createAssignment(req, teacherPrincipal);
+        assertEquals(5, resp.getMinRequirement());
+        assertEquals(5, resp.getExamQuestionCount());
+    }
+
+    @Test
+    @DisplayName("Tạo bài tập BATTLE_MAP_MEMORY: thành công khi bối cảnh có lược đồ mode=custom chấm được, chặn nếu chưa có")
+    void testCreateAssignment_BattleMapMemory_Validation() {
+        UUID ctxId = UUID.randomUUID();
+        String gradableMap = """
+                {"version":1,"mode":"custom","imageUrl":"https://ex.com/m.png","imageSource":"","factions":[{"id":"a","name":"Ta","color":"#c0392b"}],"symbols":[{"id":"s1","type":"infantry","factionId":"a","label":"","x":50,"y":50,"size":7,"rotation":0}]}
+                """;
+        HistoricalContext validCtx = HistoricalContext.builder().contextId(ctxId).name("Bạch Đằng").battleMap(gradableMap).build();
+
+        CreateAssignmentRequest req = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Thử thách trí nhớ Bạch Đằng")
+                .assignmentType(AssignmentType.BATTLE_MAP_MEMORY)
+                .targetId(ctxId)
+                .deadline(LocalDateTime.now().plusDays(3))
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(historicalContextRepository.findById(ctxId)).thenReturn(Optional.of(validCtx));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> {
+            Assignment a = inv.getArgument(0);
+            a.setId(UUID.randomUUID());
+            return a;
+        });
+        when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
+
+        TeacherAssignmentResponse resp = teacherAssignmentService.createAssignment(req, teacherPrincipal);
+        assertEquals(AssignmentType.BATTLE_MAP_MEMORY, resp.getAssignmentType());
+        assertEquals(100, resp.getMinRequirement());
+        assertNull(resp.getExamQuestionCount());
+
+        // Bối cảnh chỉ có mode=image -> bị chặn
+        HistoricalContext nonGradable = HistoricalContext.builder()
+                .contextId(ctxId).name("Không có ký hiệu")
+                .battleMap("{\"version\":1,\"mode\":\"image\",\"imageUrl\":\"https://ex.com/m.png\",\"symbols\":[]}")
+                .build();
+        when(historicalContextRepository.findById(ctxId)).thenReturn(Optional.of(nonGradable));
+        assertThrows(InvalidRequestException.class, () -> teacherAssignmentService.createAssignment(req, teacherPrincipal));
+    }
+
+    @Test
+    @DisplayName("Tạo bài tập VISUAL_NOVEL_READING: thành công khi storyScript đã published (>1 node), chặn nếu draft")
+    void testCreateAssignment_VisualNovelReading_Validation() {
+        UUID ctxId = UUID.randomUUID();
+        String publishedScript = """
+                {"version":1,"title":"Kể chuyện","status":"published","nodes":[{"id":"s","type":"start"},{"id":"e","type":"end"}],"edges":[]}
+                """;
+        HistoricalContext validCtx = HistoricalContext.builder().contextId(ctxId).name("Hai Bà Trưng").storyScript(publishedScript).build();
+
+        CreateAssignmentRequest req = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Đọc Visual Novel Hai Bà Trưng")
+                .assignmentType(AssignmentType.VISUAL_NOVEL_READING)
+                .targetId(ctxId)
+                .deadline(LocalDateTime.now().plusDays(3))
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(historicalContextRepository.findById(ctxId)).thenReturn(Optional.of(validCtx));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> {
+            Assignment a = inv.getArgument(0);
+            a.setId(UUID.randomUUID());
+            return a;
+        });
+        when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
+
+        TeacherAssignmentResponse resp = teacherAssignmentService.createAssignment(req, teacherPrincipal);
+        assertEquals(AssignmentType.VISUAL_NOVEL_READING, resp.getAssignmentType());
+        assertEquals(30, resp.getMinRequirement());
+
+        // Kịch bản bản nháp -> bị chặn
+        HistoricalContext draftCtx = HistoricalContext.builder()
+                .contextId(ctxId).name("Bản nháp")
+                .storyScript("{\"version\":1,\"title\":\"Nháp\",\"status\":\"draft\",\"nodes\":[{\"id\":\"s\"},{\"id\":\"e\"}],\"edges\":[]}")
+                .build();
+        when(historicalContextRepository.findById(ctxId)).thenReturn(Optional.of(draftCtx));
+        assertThrows(InvalidRequestException.class, () -> teacherAssignmentService.createAssignment(req, teacherPrincipal));
     }
 }

@@ -5,6 +5,9 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.classroom.BatchEnrollResultResponse;
 import com.historytalk.dto.classroom.BatchEnrollStudentRequest;
 import com.historytalk.dto.classroom.ClassroomStudentResponse;
+import com.historytalk.dto.classroom.PromotionCandidateResponse;
+import com.historytalk.dto.classroom.PromotionCandidateStatus;
+import com.historytalk.dto.classroom.PromotionCandidatesResponse;
 import com.historytalk.dto.classroom.TransferStudentRequest;
 import com.historytalk.dto.school.ImportedStudentAccountDto;
 import com.historytalk.dto.school.StudentImportResultDto;
@@ -360,5 +363,53 @@ class ClassroomStudentControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.message").value("Bạn không được phân công phụ trách lớp học này!"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/classrooms/{sourceClassId}/promotion-candidates - Trả về danh sách học sinh từ lớp cũ")
+    void testGetPromotionCandidates_Success() throws Exception {
+        UUID sourceClassId = UUID.randomUUID();
+        UUID targetClassId = classId;
+
+        PromotionCandidatesResponse response = PromotionCandidatesResponse.builder()
+                .sourceClassroomId(sourceClassId)
+                .sourceClassName("10A1")
+                .sourceGradeLevel(10)
+                .sourceAcademicYear(2025)
+                .sourceStatus("ARCHIVED")
+                .totalStudents(1)
+                .eligibleCount(1)
+                .candidates(List.of(
+                        PromotionCandidateResponse.builder()
+                                .studentId(UUID.randomUUID())
+                                .studentCode("HS001")
+                                .fullName("Nguyễn Văn An")
+                                .eligibilityStatus(PromotionCandidateStatus.ELIGIBLE)
+                                .build()
+                ))
+                .build();
+
+        when(classroomStudentService.getPromotionCandidates(eq(sourceClassId), eq(targetClassId), any(UserPrincipal.class)))
+                .thenReturn(response);
+
+        mockMvc.perform(get("/api/v1/classrooms/{sourceClassId}/promotion-candidates", sourceClassId)
+                        .param("targetClassroomId", targetClassId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.sourceClassName").value("10A1"))
+                .andExpect(jsonPath("$.data.eligibleCount").value(1))
+                .andExpect(jsonPath("$.data.candidates[0].eligibilityStatus").value("ELIGIBLE"));
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/classrooms/{sourceClassId}/promotion-candidates - Trả về 403 khi giáo viên không phụ trách lớp cũ")
+    void testGetPromotionCandidates_AccessDenied_Returns403() throws Exception {
+        UUID sourceClassId = UUID.randomUUID();
+        when(classroomStudentService.getPromotionCandidates(eq(sourceClassId), any(), any(UserPrincipal.class)))
+                .thenThrow(new AccessDeniedException("Bạn không được phân công phụ trách lớp học này!"));
+
+        mockMvc.perform(get("/api/v1/classrooms/{sourceClassId}/promotion-candidates", sourceClassId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false));
     }
 }

@@ -64,11 +64,27 @@ public class StudentTokenAllocationServiceImpl implements StudentTokenAllocation
                     availableTokens));
         }
 
-        // 3. Truy vấn và xác thực học sinh
-        List<User> students = userRepository.findAllById(targetStudentIds);
-        if (students.size() != targetStudentIds.size()) {
+        // 3. Truy vấn (khóa hàng theo thứ tự UUID tăng dần) và xác thực học sinh
+        List<UUID> sortedIds = targetStudentIds.stream().sorted().toList();
+        Map<UUID, User> lockedById = new LinkedHashMap<>();
+        List<UUID> missingIds = new ArrayList<>();
+        for (UUID id : sortedIds) {
+            Optional<User> locked = userRepository.findByIdForUpdate(id);
+            if (locked.isPresent()) {
+                lockedById.put(id, locked.get());
+            } else {
+                missingIds.add(id);
+            }
+        }
+        if (!missingIds.isEmpty()) {
+            for (User found : userRepository.findAllById(missingIds)) {
+                lockedById.putIfAbsent(found.getUid(), found);
+            }
+        }
+        if (lockedById.size() != targetStudentIds.size()) {
             throw new ResourceNotFoundException("Không tìm thấy một hoặc nhiều ID học sinh");
         }
+        List<User> students = new ArrayList<>(lockedById.values());
 
         for (User student : students) {
             if (student.getRole() != UserRole.SCHOOL_STUDENT) {
@@ -83,10 +99,6 @@ public class StudentTokenAllocationServiceImpl implements StudentTokenAllocation
 
         // 4. Pure Shared Pool: Không trừ trước quỹ trường (school.unallocatedTokenQuota giữ nguyên).
         // Tăng dailyBonusTokens của học sinh để nâng trần sử dụng trong ngày; chỉ trừ quỹ trường khi học sinh thực sự chat AI.
-        int defaultDailyQuota = (school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
-                ? school.getDefaultDailyStudentQuota()
-                : 1000;
-
         for (User student : students) {
             boolean isNewDay = TokenDay.isNewDay(student.getLastTokenResetAt());
             if (isNewDay) {
@@ -95,21 +107,19 @@ public class StudentTokenAllocationServiceImpl implements StudentTokenAllocation
                 student.setLastTokenResetAt(LocalDateTime.now(ZoneOffset.UTC));
             }
 
+            List<Classroom> activeClasses = (classStudentRepository != null && student.getUid() != null)
+                    ? classStudentRepository.findActiveClassroomsByStudentUid(student.getUid())
+                    : List.of();
+            int baseLimit = DailyTokenPolicy.resolveStudentBaseDailyLimit(school, activeClasses);
+
             int currentBonus = student.getDailyBonusTokens() != null ? Math.max(0, student.getDailyBonusTokens()) : 0;
+            int rawUsedToday = student.getDailyTokensUsed() != null ? Math.max(0, student.getDailyTokensUsed()) : 0;
+            int usedToday = Math.min(rawUsedToday, baseLimit + currentBonus);
+            student.setDailyTokensUsed(usedToday);
+
             int updatedBonus = currentBonus + tokenAmount;
             student.setDailyBonusTokens(updatedBonus);
 
-            int baseLimit = defaultDailyQuota;
-            if (classStudentRepository != null && student.getUid() != null) {
-                List<Classroom> activeClasses = classStudentRepository.findActiveClassroomsByStudentUid(student.getUid());
-                for (Classroom c : activeClasses) {
-                    if (c.getDailyTokenQuota() != null && c.getDailyTokenQuota() > 0) {
-                        baseLimit = c.getDailyTokenQuota();
-                        break;
-                    }
-                }
-            }
-            int usedToday = student.getDailyTokensUsed() != null ? Math.max(0, student.getDailyTokensUsed()) : 0;
             int remainingDaily = Math.max(0, (baseLimit + updatedBonus) - usedToday);
             student.setToken(Math.min(remainingDaily, availableTokens));
         }

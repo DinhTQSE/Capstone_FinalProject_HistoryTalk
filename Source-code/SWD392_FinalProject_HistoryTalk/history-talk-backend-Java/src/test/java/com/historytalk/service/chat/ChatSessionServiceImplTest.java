@@ -12,6 +12,8 @@ import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.security.ContentAccessPolicy;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -64,8 +66,16 @@ class ChatSessionServiceImplTest {
     @Mock
     private com.historytalk.service.payment.FeatureAccessService featureAccessService;
 
+    private ContentAccessPolicy contentAccessPolicy;
+
     @InjectMocks
     private ChatSessionServiceImpl chatSessionService;
+
+    @BeforeEach
+    void wireAccessPolicy() {
+        contentAccessPolicy = new ContentAccessPolicy(userRepository, contextRepository, characterRepository);
+        ReflectionTestUtils.setField(chatSessionService, "contentAccessPolicy", contentAccessPolicy);
+    }
 
     @Test
     void createSessionAllowsPublicUserToUsePublishedActiveCharacterAndContext() {

@@ -1,14 +1,14 @@
 # 06. WF-05: B2C PayOS Subscription Upgrade, Webhook Resilience & Gamification
 
-> **Mục tiêu file này:** Giúp **Trần Quốc Dinh** nắm vững luồng nâng cấp gói hội viên B2C (`free` → `plus` → `pro`) qua **PayOS VietQR**, công thức tính khấu trừ nâng cấp giữa kỳ (**Pro-ration**), cơ chế bảo mật **Webhook HMAC-SHA256**, tính **Idempotency + Self-healing Reconciliation**, và hệ thống **Gamification** (Streak + Daily Quests).
+> **Mục tiêu file này:** Giúp **Trần Quốc Dinh** nắm vững phần thanh toán PayOS trực tiếp demo ở **Màn 3 & Màn 4** (**B2B School Token Top-Up `100.000` token = `15.000đ`** tại `/school/tokens` → **Đối soát `/staff/admin/payment/history` theo giờ `UTC+7`**), cùng luồng nâng cấp gói hội viên B2C (`free` → `plus` → `pro`) qua **PayOS VietQR**, công thức **Pro-ration**, **Webhook HMAC-SHA256**, **Idempotency + Self-healing Reconciliation**, và **Gamification**.
 
 ---
 
 ## 1. Bức tranh Nghiệp vụ & Payment State Machine
 
 ### 1.1 Hai luồng Thanh toán dùng chung Hạ tầng PayOS
+- **B2B School Token Top-Up (`PaymentOrderType.SCHOOL_TOKEN_TOPUP` — Demo Trực tiếp Màn 3 & Màn 4):** `SCHOOL_ADMIN` mua bổ sung token vào quỹ chung trường tại `/school/tokens` (demo nhập `100.000` token = `15.000đ` → chuyển cổng `pay.payos.vn`, sau đó kiểm tra đối soát ngay trên `/staff/admin/payment/history`, [SchoolAdminTokenPurchaseController.java#L30-L38](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/controller/school/SchoolAdminTokenPurchaseController.java#L30-L38)).
 - **B2C Subscription (`PaymentOrderType.TIER_SUBSCRIPTION`):** Khách hàng lẻ (`CUSTOMER`) mua/nâng cấp gói `plus` hoặc `pro` ([PaymentController.java#L36-L43](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/controller/payment/PaymentController.java#L36-L43)).
-- **B2B School Token Top-Up (`PaymentOrderType.SCHOOL_TOKEN_TOPUP`):** `SCHOOL_ADMIN` tự mua bổ sung token vào quỹ chung trường ([SchoolAdminTokenPurchaseController.java#L30-L38](file:///c:/Users/trand/OneDrive/Documents/Semester%207/SWD392/SWD392_FinalProject_Git/Source-code/SWD392_FinalProject_HistoryTalk/history-talk-backend-Java/src/main/java/com/historytalk/controller/school/SchoolAdminTokenPurchaseController.java#L30-L38)).
 
 ### 1.2 State Machines của Đơn hàng & Fulfillment
 ```mermaid

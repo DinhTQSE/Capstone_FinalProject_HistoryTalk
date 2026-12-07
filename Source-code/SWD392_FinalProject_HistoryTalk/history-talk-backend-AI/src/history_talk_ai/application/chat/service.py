@@ -621,13 +621,38 @@ _SUPABASE_HIST_IMG_RE = re.compile(
     re.IGNORECASE,
 )
 _BROKEN_MD_IMG_NEWLINE_RE = re.compile(r"!\[([^\]]*)\]\s+\(([^)]+)\)")
+_LINK_TO_IMG_TAG_RE = re.compile(r"(?<!!)\[([^\]]*)\]\s*\(\s*(\{\{IMG_\d+\}\})\s*\)")
 _COMPLETE_MD_IMG_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+_IMG_TAG_RE = re.compile(r"\{\{IMG_\d+\}\}")
 _TRUNCATED_MD_IMG_END_RE = re.compile(r"!\[[^\]]*\](?:\s*\([^)]*)?$")
+_UNCLOSED_MD_IMG_TAIL_RE = re.compile(r"^!\[[^\]]*(?:\]\s*(?:\([^)]*)?)?$")
+_UNCLOSED_MD_LINK_TAIL_RE = re.compile(r"^\[[^\]]*(?:\]\s*(?:\([^)]*)?)?$")
+_MAX_HOLD_MD_IMG_LEN = 400
+_MAX_HOLD_MD_LINK_LEN = 200
+_MAX_HOLD_BRACE_LEN = 24
 
 
 def _to_relative_historical_image(url: str) -> str:
     """Convert any full Supabase historical image URL to a clean relative path /historical-images/<folder>/<file>."""
     return _SUPABASE_HIST_IMG_RE.sub(r"/historical-images/\1/\2", url)
+
+
+def _sanitize_image_alt(alt_text: str) -> str:
+    """
+    Strip parentheses, brackets, and newlines from markdown image alt text.
+    The frontend pops streamed images atomically via indexOf(')'), so any ')' inside [alt]
+    would split the tag and cause the image URL to stream character by character.
+    """
+    if not alt_text:
+        return ""
+    cleaned = re.sub(
+        r"\s*\(([^()]*)\)",
+        lambda m: f" - {m.group(1).strip()}" if m.group(1).strip() else "",
+        alt_text,
+    )
+    cleaned = cleaned.replace("(", " ").replace(")", " ").replace("[", " ").replace("]", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -")
+    return cleaned
 
 
 def _compress_rag_images(rag_context: str) -> tuple[str, dict[str, str]]:
@@ -653,32 +678,116 @@ def _compress_rag_images(rag_context: str) -> tuple[str, dict[str, str]]:
     return compressed, tag_to_url
 
 
-def _expand_and_clean_reply_images(text: str, tag_to_url: dict[str, str]) -> str:
+def _resolve_completed_md_images(text: str, tag_to_url: dict[str, str]) -> str:
     """
+    Normalize and validate completed markdown image tags inside text without touching
+    incomplete tail sequences:
     1. Collapse accidental newlines/spaces between ![alt] and (url).
-    2. Replace {{IMG_n}} with the real Supabase URL.
-    3. Strip any hallucinated external image markdown whose URL is not in tag_to_url.
-    4. Strip any truncated/unclosed ![alt](https://... at the end of the reply.
+    2. Upgrade [alt]({{IMG_n}}) missing the leading '!' into ![alt]({{IMG_n}}).
+    3. Expand {{IMG_n}} inside ![alt](...) and sanitize alt text so it contains no ')'.
+    4. Strip any hallucinated/unverified markdown image URL not in tag_to_url.
     """
     if not text:
         return ""
     cleaned = _BROKEN_MD_IMG_NEWLINE_RE.sub(r"![\1](\2)", text)
-    for tag, real_url in tag_to_url.items():
-        cleaned = cleaned.replace(tag, real_url)
+    if tag_to_url:
+        cleaned = _LINK_TO_IMG_TAG_RE.sub(r"![\1](\2)", cleaned)
 
     allowed_urls = set(tag_to_url.values())
 
     def _validate_md_image(match: re.Match) -> str:
-        alt_text = match.group(1).strip()
-        target_url = match.group(2).strip()
-        if target_url in allowed_urls:
-            return f"![{alt_text}]({target_url})"
-        logger.warning(f"Stripped hallucinated or unverified image URL from LLM reply: {target_url}")
+        alt_text = _sanitize_image_alt(match.group(1))
+        raw_target = match.group(2).strip()
+        expanded_target = tag_to_url.get(raw_target, raw_target)
+        normalized_target = _to_relative_historical_image(expanded_target)
+        if normalized_target in allowed_urls:
+            return f"![{alt_text}]({normalized_target})"
+        logger.warning(f"Stripped hallucinated or unverified image URL from LLM reply: {raw_target}")
         return ""
 
-    cleaned = _COMPLETE_MD_IMG_RE.sub(_validate_md_image, cleaned)
+    return _COMPLETE_MD_IMG_RE.sub(_validate_md_image, cleaned)
+
+
+def _wrap_bare_img_tags(text: str, tag_to_url: dict[str, str]) -> str:
+    """Convert any standalone {{IMG_n}} outside markdown image syntax into a complete image tag."""
+    if not text or "{{IMG_" not in text:
+        return text
+
+    def _replace_bare(match: re.Match) -> str:
+        tag = match.group(0)
+        real_url = tag_to_url.get(tag)
+        if real_url:
+            return f"![Ảnh tư liệu]({real_url})"
+        return ""
+
+    return _IMG_TAG_RE.sub(_replace_bare, text)
+
+
+def _find_stream_hold_index(buffer: str, has_images: bool) -> int:
+    """
+    Return the earliest index in buffer that belongs to an incomplete image tag or placeholder
+    and must be held until more tokens arrive, or -1 if the entire buffer is safe to emit.
+    """
+    if not buffer:
+        return -1
+
+    hold_idx = -1
+
+    def _hold_from(idx: int) -> None:
+        nonlocal hold_idx
+        if idx >= 0:
+            hold_idx = min(hold_idx, idx) if hold_idx != -1 else idx
+
+    # 1. Hold an unclosed markdown image `![...` (including `![alt]\n(` waiting for url + `)`)
+    last_bang_bracket = buffer.rfind("![")
+    if last_bang_bracket != -1:
+        tail = buffer[last_bang_bracket:]
+        if (
+            len(tail) <= _MAX_HOLD_MD_IMG_LEN
+            and not _COMPLETE_MD_IMG_RE.match(tail)
+            and _UNCLOSED_MD_IMG_TAIL_RE.match(tail)
+        ):
+            _hold_from(last_bang_bracket)
+
+    # 2. Hold a trailing standalone `!` in case the next token starts with `[`
+    if buffer.endswith("!"):
+        _hold_from(len(buffer) - 1)
+
+    # 3. When RAG has images, hold an unclosed `[alt...` in case LLM writes `[alt]({{IMG_n}})` without `!`
+    if has_images:
+        last_bracket = buffer.rfind("[")
+        if last_bracket != -1 and (last_bracket == 0 or buffer[last_bracket - 1] != "!"):
+            tail = buffer[last_bracket:]
+            if len(tail) <= _MAX_HOLD_MD_LINK_LEN and _UNCLOSED_MD_LINK_TAIL_RE.match(tail):
+                _hold_from(last_bracket)
+
+    # 4. Hold incomplete `{{...` (until `}}` arrives) or a trailing single `{`
+    last_double_brace = buffer.rfind("{{")
+    if last_double_brace != -1:
+        tail = buffer[last_double_brace:]
+        if "}}" not in tail and len(tail) <= _MAX_HOLD_BRACE_LEN:
+            _hold_from(last_double_brace)
+
+    if buffer.endswith("{") and not buffer.endswith("{{"):
+        _hold_from(len(buffer) - 1)
+
+    return hold_idx
+
+
+def _expand_and_clean_reply_images(text: str, tag_to_url: dict[str, str], *, strip_result: bool = True) -> str:
+    """
+    1. Collapse accidental newlines/spaces between ![alt] and (url).
+    2. Upgrade [alt]({{IMG_n}}) without '!' and expand {{IMG_n}} to clean relative URLs.
+    3. Sanitize alt text (no parentheses) and strip hallucinated/unverified image URLs.
+    4. Wrap any remaining standalone {{IMG_n}} into a valid image tag.
+    5. Strip any truncated/unclosed ![alt](https://... at the end of the reply.
+    """
+    if not text:
+        return ""
+    cleaned = _resolve_completed_md_images(text, tag_to_url)
+    cleaned = _wrap_bare_img_tags(cleaned, tag_to_url)
     cleaned = _TRUNCATED_MD_IMG_END_RE.sub("", cleaned)
-    return cleaned.strip()
+    return cleaned.strip() if strip_result else cleaned
 
 
 def _build_final_user_content(user_message: str, rag_context: str, self_pronoun: str = "ta") -> str:
@@ -901,43 +1010,27 @@ async def generate_reply_stream(
                 logger.info(f"Chat stream timing: rag={rag_seconds:.2f}s first_token={time.perf_counter() - started_at:.2f}s")
             pending_buffer += chunk
 
-            # Expand any completed ![alt]({{IMG_n}}) or {{IMG_n}} inside pending_buffer
-            pending_buffer = _BROKEN_MD_IMG_NEWLINE_RE.sub(r"![\1](\2)", pending_buffer)
-            for tag, real_url in img_tag_map.items():
-                if tag in pending_buffer:
-                    pending_buffer = pending_buffer.replace(tag, real_url)
-
-            # Validate any completed ![alt](url) in pending_buffer so hallucinated mid-stream URLs are stripped
-            allowed_urls = set(img_tag_map.values())
-            pending_buffer = _COMPLETE_MD_IMG_RE.sub(
-                lambda m: f"![{m.group(1).strip()}]({m.group(2).strip()})" if m.group(2).strip() in allowed_urls else "",
-                pending_buffer,
-            )
-
-            # Hold back an unclosed markdown image `![...` or `{{` at the tail of pending_buffer
-            hold_idx = -1
-            last_bang = pending_buffer.rfind("![")
-            if last_bang != -1:
-                tail = pending_buffer[last_bang:]
-                if not _COMPLETE_MD_IMG_RE.match(tail):
-                    hold_idx = last_bang
-            last_brace = pending_buffer.rfind("{{")
-            if last_brace != -1 and "}" not in pending_buffer[last_brace:]:
-                hold_idx = min(hold_idx, last_brace) if hold_idx != -1 else last_brace
+            # Expand/validate any completed markdown images while keeping incomplete tails intact
+            pending_buffer = _resolve_completed_md_images(pending_buffer, img_tag_map)
+            hold_idx = _find_stream_hold_index(pending_buffer, has_images=bool(img_tag_map))
 
             if hold_idx > 0:
-                emit_part = pending_buffer[:hold_idx]
+                emit_part = _wrap_bare_img_tags(pending_buffer[:hold_idx], img_tag_map)
                 pending_buffer = pending_buffer[hold_idx:]
-                full_message += emit_part
-                yield emit_part
+                if emit_part:
+                    full_message += emit_part
+                    yield emit_part
             elif hold_idx == -1:
-                emit_part = pending_buffer
+                emit_part = _wrap_bare_img_tags(pending_buffer, img_tag_map)
                 pending_buffer = ""
-                full_message += emit_part
-                yield emit_part
+                if emit_part:
+                    full_message += emit_part
+                    yield emit_part
 
     if pending_buffer:
-        flushed = _expand_and_clean_reply_images(pending_buffer, img_tag_map)
+        flushed = _expand_and_clean_reply_images(
+            pending_buffer, img_tag_map, strip_result=not bool(full_message)
+        )
         if flushed:
             full_message += flushed
             yield flushed
