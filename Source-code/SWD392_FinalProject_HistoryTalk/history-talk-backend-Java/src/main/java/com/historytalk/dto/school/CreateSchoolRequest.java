@@ -38,7 +38,10 @@ public class CreateSchoolRequest {
     @NotNull(message = "Loại gói không được để trống")
     private EnterprisePackage packageType;
 
-    @NotNull(message = "Bắt buộc đồng ý với chính sách nội dung lịch sử địa phương")
+    /**
+     * Ignored: the school's own School Admin accepts the local-history content policy on first sign-in.
+     * Kept optional so older clients that still send it are not rejected.
+     */
     private Boolean localHistoryPolicyAccepted;
 
     private LocalDate subscriptionStartDate;
