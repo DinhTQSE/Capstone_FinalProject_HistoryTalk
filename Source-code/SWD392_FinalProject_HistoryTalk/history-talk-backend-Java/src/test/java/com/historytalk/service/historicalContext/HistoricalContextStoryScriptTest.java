@@ -100,8 +100,10 @@ class HistoricalContextStoryScriptTest {
         s.put("narratorId", null);
         s.put("status", status);
         s.put("updatedAt", "2026-11-15T09:30:00.000Z");
-        s.put("nodes", List.of(Map.of("id", "start", "type", "start")));
-        s.put("edges", List.of());
+        s.put("nodes", List.of(
+                Map.of("id", "start", "type", "start", "data", Map.of("kind", "start")),
+                Map.of("id", "end", "type", "end", "data", Map.of("kind", "end"))));
+        s.put("edges", List.of(Map.of("source", "start", "sourceHandle", "next", "target", "end")));
         return s;
     }
 
