@@ -42,6 +42,9 @@ public class TrashServiceImpl implements TrashService {
     private final com.historytalk.service.chat.AiServiceClient aiServiceClient;
     private final com.historytalk.service.historicalContext.ContextCascadeRestorer contextCascadeRestorer;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
     @Override
     @Transactional(readOnly = true)
     public List<TrashItemResponse> getDeletedCharacters() {
@@ -75,9 +78,27 @@ public class TrashServiceImpl implements TrashService {
                     if (character.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Nhân vật không nằm trong thùng rác");
                     }
+                    java.time.LocalDateTime deletedAt = character.getDeletedAt();
                     character.setDeletedAt(null);
                     documentRepository.findByEntityIdAndEntityType(character.getCharacterId(), EntityType.CHARACTER)
+                            .stream()
+                            .filter(doc -> deletedAt.equals(doc.getDeletedAt()))
                             .forEach(doc -> doc.setDeletedAt(null));
+                    chatSessionRepository.findByCharacter_CharacterIdAndDeletedAt(character.getCharacterId(), deletedAt)
+                            .forEach(session -> {
+                                session.setDeletedAt(null);
+                                if (session.getMessages() != null) {
+                                    session.getMessages().stream()
+                                            .filter(m -> deletedAt.equals(m.getDeletedAt()))
+                                            .forEach(m -> m.setDeletedAt(null));
+                                }
+                            });
+                    if (cascadeSoftDeleteHelper != null) {
+                        cascadeSoftDeleteHelper.restoreAssignmentsByTypeAndTarget(
+                                com.historytalk.entity.enums.AssignmentType.AI_CHAT_ROLEPLAY,
+                                character.getCharacterId(),
+                                deletedAt);
+                    }
                     return result(id, RESTORED, "Đã khôi phục nhân vật");
                 })
                 .orElseGet(() -> result(id, NOT_FOUND, "Không tìm thấy nhân vật")));
@@ -121,7 +142,15 @@ public class TrashServiceImpl implements TrashService {
                         return result(id, TITLE_CONFLICT, "Đã tồn tại quiz cùng tiêu đề '" + quiz.getTitle()
                                 + "'. Vui lòng đổi tiêu đề quiz đang hoạt động rồi khôi phục lại.");
                     }
+                    java.time.LocalDateTime deletedAt = quiz.getDeletedAt();
                     quiz.setDeletedAt(null);
+                    if (cascadeSoftDeleteHelper != null) {
+                        cascadeSoftDeleteHelper.restoreQuizSessions(quiz.getQuizId(), deletedAt);
+                        cascadeSoftDeleteHelper.restoreAssignmentsByTypeAndTarget(
+                                com.historytalk.entity.enums.AssignmentType.QUIZ_TEST,
+                                quiz.getQuizId(),
+                                deletedAt);
+                    }
                     return result(id, RESTORED, "Đã khôi phục quiz");
                 })
                 .orElseGet(() -> result(id, NOT_FOUND, "Không tìm thấy quiz")));

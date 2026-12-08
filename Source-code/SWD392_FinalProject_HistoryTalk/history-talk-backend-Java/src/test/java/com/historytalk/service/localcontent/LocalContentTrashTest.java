@@ -213,11 +213,7 @@ class LocalContentTrashTest {
     }
 
     @Test
-    void deleteLocalContext_quizInActiveAssignment_refusesAndDeletesNothing() {
-        com.historytalk.repository.assignment.AssignmentRepository assignmentRepository =
-                org.mockito.Mockito.mock(com.historytalk.repository.assignment.AssignmentRepository.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(
-                localContentService, "assignmentRepository", assignmentRepository);
+    void deleteLocalContext_quizInActiveAssignment_cascadesSoftDeleteToChildren() {
         com.historytalk.entity.quiz.Quiz assignedQuiz = com.historytalk.entity.quiz.Quiz.builder()
                 .quizId(UUID.randomUUID()).title("Kiem tra 15 phut").build();
         HistoricalContext liveContext = HistoricalContext.builder()
@@ -231,15 +227,10 @@ class LocalContentTrashTest {
         when(userRepository.findById(author.getUid())).thenReturn(Optional.of(author));
         when(localContextRepo.findByIdAndSchool(liveContext.getContextId(), school.getId()))
                 .thenReturn(Optional.of(liveContext));
-        org.mockito.Mockito.lenient().when(assignmentRepository.existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
-                com.historytalk.entity.enums.AssignmentType.QUIZ_TEST, assignedQuiz.getQuizId(),
-                com.historytalk.entity.enums.AssignmentStatus.CANCELLED)).thenReturn(true);
 
-        assertThatThrownBy(() -> localContentService.deleteLocalContext(
-                liveContext.getContextId().toString(), authorPrincipal))
-                .isInstanceOf(com.historytalk.exception.InvalidRequestException.class)
-                .hasMessage("Không thể xóa bối cảnh vì có bộ đề đang được giao cho học sinh. Vui lòng hủy bài tập trước.");
-        assertThat(liveContext.getDeletedAt()).isNull();
-        verifyNoInteractions(contextCascadeSoftDeleter);
+        localContentService.deleteLocalContext(liveContext.getContextId().toString(), authorPrincipal);
+
+        assertThat(liveContext.getDeletedAt()).isNotNull();
+        verify(contextCascadeSoftDeleter).softDeleteChildren(liveContext, liveContext.getDeletedAt());
     }
 }

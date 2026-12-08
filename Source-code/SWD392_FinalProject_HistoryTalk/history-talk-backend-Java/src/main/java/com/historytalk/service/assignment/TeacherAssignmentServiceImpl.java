@@ -69,6 +69,9 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private final QuizRepository quizRepository;
     private final ClassLocalContentRepository classLocalContentRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
     @Override
     @Transactional
     public TeacherAssignmentResponse createAssignment(CreateAssignmentRequest request, UserPrincipal principal) {
@@ -397,10 +400,16 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
-        // Soft cancel: keep deletedAt null so teacher can still view CANCELLED assignments and preserved gradebook data
-        assignment.setStatus(AssignmentStatus.CANCELLED);
-        assignmentRepository.save(assignment);
-        log.info("Teacher {} cancelled assignment {}", teacherUid, assignmentId);
+        // Soft delete + cancel: set status CANCELLED and deletedAt = now, and cascade to child sessions
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        if (cascadeSoftDeleteHelper != null) {
+            cascadeSoftDeleteHelper.softDeleteAssignmentAndChildren(assignment, now);
+        } else {
+            assignment.setStatus(AssignmentStatus.CANCELLED);
+            assignment.setDeletedAt(now);
+            assignmentRepository.save(assignment);
+        }
+        log.info("Teacher {} cancelled and soft-deleted assignment {}", teacherUid, assignmentId);
     }
 
     @Override
