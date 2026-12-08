@@ -64,6 +64,9 @@ public class ClassroomServiceImpl implements ClassroomService {
     private final UserRepository userRepository;
     private final SmartClassCodeGenerator smartClassCodeGenerator;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
     @Override
     @Transactional
     public ClassroomResponse createClassroom(CreateClassroomRequest request, UserPrincipal principal) {
@@ -506,9 +509,13 @@ public class ClassroomServiceImpl implements ClassroomService {
             throw new AccessDeniedException("Chỉ School Admin mới có quyền xóa lớp học!");
         }
 
-        classroom.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        classroom.setDeletedAt(now);
         classroom.setStatus("DELETED");
         classroomRepository.save(classroom);
+        if (cascadeSoftDeleteHelper != null) {
+            cascadeSoftDeleteHelper.softDeleteAssignmentsByClassroom(classroom.getId(), now);
+        }
         log.info("Soft-deleted classroom {} by School Admin {}", classroom.getClassCode(), userPrincipal.getUid());
     }
 

@@ -183,4 +183,12 @@ public interface ChatSessionRepository extends JpaRepository<ChatSession, UUID> 
             @Param("to") LocalDateTime to,
             @Param("bucket") String bucket,
             @Param("schoolId") UUID schoolId);
+
+    List<ChatSession> findBySessionIdInAndDeletedAtIsNull(java.util.Collection<UUID> sessionIds);
+
+    List<ChatSession> findBySessionIdInAndDeletedAt(java.util.Collection<UUID> sessionIds, LocalDateTime deletedAt);
+
+    List<ChatSession> findByCharacter_CharacterIdAndDeletedAtIsNull(UUID characterId);
+
+    List<ChatSession> findByCharacter_CharacterIdAndDeletedAt(UUID characterId, LocalDateTime deletedAt);
 }

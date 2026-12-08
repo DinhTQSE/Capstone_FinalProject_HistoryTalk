@@ -92,6 +92,8 @@ public class QuizServiceImpl implements QuizService {
     private com.historytalk.repository.ClassLocalContentRepository classLocalContentRepository;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.historytalk.repository.classroom.ClassStudentRepository classStudentRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
     private final QuizCsvFileReader quizCsvFileReader;
     private final QuizCsvRowParser quizCsvRowParser;
 
@@ -490,7 +492,10 @@ public class QuizServiceImpl implements QuizService {
         Quiz quiz = quizRepository.findById(parseUuid(quizId, "quizId"))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz: " + quizId));
         assertCanModifyQuiz(quiz);
-        ensureQuizNotReferencedByAssignment(quiz.getQuizId());
+        if (cascadeSoftDeleteHelper != null) {
+            LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+            cascadeSoftDeleteHelper.softDeleteAssignmentsByTypeAndTarget(AssignmentType.QUIZ_TEST, quiz.getQuizId(), now);
+        }
         quizRepository.delete(quiz);
     }
 
@@ -501,15 +506,12 @@ public class QuizServiceImpl implements QuizService {
         Quiz quiz = quizRepository.findById(parseUuid(quizId, "quizId"))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy quiz: " + quizId));
         assertCanModifyQuiz(quiz);
-        ensureQuizNotReferencedByAssignment(quiz.getQuizId());
-        quiz.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        quiz.setDeletedAt(now);
         quizRepository.save(quiz);
-    }
-
-    private void ensureQuizNotReferencedByAssignment(UUID quizId) {
-        if (assignmentRepository != null && assignmentRepository.existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
-                AssignmentType.QUIZ_TEST, quizId, AssignmentStatus.CANCELLED)) {
-            throw new InvalidRequestException("Không thể xóa bộ đề vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
+        if (cascadeSoftDeleteHelper != null) {
+            cascadeSoftDeleteHelper.softDeleteQuizSessions(quiz.getQuizId(), now);
+            cascadeSoftDeleteHelper.softDeleteAssignmentsByTypeAndTarget(AssignmentType.QUIZ_TEST, quiz.getQuizId(), now);
         }
     }
 

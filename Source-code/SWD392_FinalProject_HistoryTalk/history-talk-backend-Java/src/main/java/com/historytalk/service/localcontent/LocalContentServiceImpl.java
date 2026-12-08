@@ -109,6 +109,12 @@ public class LocalContentServiceImpl implements LocalContentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.historytalk.service.document.SupabaseDocumentStorageService supabaseDocumentStorageService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.ChatSessionRepository chatSessionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
     // ══════════════════════════════════════════════════════════════════════════
     // TEACHER — Context
     // ══════════════════════════════════════════════════════════════════════════
@@ -357,31 +363,15 @@ public class LocalContentServiceImpl implements LocalContentService {
         School school = resolveSchool(principal);
         User teacher = resolveUser(principal);
         HistoricalContext ctx = findLocalContextOwned(contextId, school.getId(), teacher.getUid());
-        ensureNotReferencedByAssignment(
-                com.historytalk.entity.enums.AssignmentType.CONTEXT_READING,
-                ctx.getContextId(),
-                "Không thể xóa bối cảnh vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
-        ensureNotReferencedByAssignment(
-                com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
-                ctx.getContextId(),
-                "Không thể xóa bối cảnh vì đang có bài tập thử thách trí nhớ bản đồ giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
-        ensureNotReferencedByAssignment(
-                com.historytalk.entity.enums.AssignmentType.VISUAL_NOVEL_READING,
-                ctx.getContextId(),
-                "Không thể xóa bối cảnh vì đang có bài tập Visual Novel giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
-        // The delete cascades to the context's quizzes, so an assigned quiz would vanish for its students
-        if (ctx.getQuizzes() != null) {
-            ctx.getQuizzes().stream()
-                    .filter(quiz -> quiz.getDeletedAt() == null)
-                    .forEach(quiz -> ensureNotReferencedByAssignment(
-                            com.historytalk.entity.enums.AssignmentType.QUIZ_TEST,
-                            quiz.getQuizId(),
-                            "Không thể xóa bối cảnh vì có bộ đề đang được giao cho học sinh. Vui lòng hủy bài tập trước."));
-        }
         // One micro-precision timestamp for the context and its children, so restore can match them exactly
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         ctx.setDeletedAt(now);
         localContextRepo.save(ctx);
+        if (documentRepository != null) {
+            documentRepository.findByEntityIdAndEntityTypeOrderByUploadDateDesc(
+                            ctx.getContextId(), EntityType.CONTEXT, false)
+                    .forEach(doc -> doc.setDeletedAt(now));
+        }
         contextCascadeSoftDeleter.softDeleteChildren(ctx, now);
         log.info("Teacher {} soft-deleted local context {}", teacher.getUid(), ctx.getContextId());
     }
@@ -541,12 +531,31 @@ public class LocalContentServiceImpl implements LocalContentService {
         School school = resolveSchool(principal);
         User teacher = resolveUser(principal);
         Character character = findLocalCharacterOwned(characterId, school.getId(), teacher.getUid());
-        ensureNotReferencedByAssignment(
-                com.historytalk.entity.enums.AssignmentType.AI_CHAT_ROLEPLAY,
-                character.getCharacterId(),
-                "Không thể xóa nhân vật vì đang có bài tập giao cho học sinh sử dụng. Vui lòng hủy bài tập trước.");
-        character.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        character.setDeletedAt(now);
         localCharacterRepo.save(character);
+        if (documentRepository != null) {
+            documentRepository.findByEntityIdAndEntityTypeOrderByUploadDateDesc(
+                            character.getCharacterId(), EntityType.CHARACTER, false)
+                    .forEach(doc -> doc.setDeletedAt(now));
+        }
+        if (chatSessionRepository != null) {
+            chatSessionRepository.findByCharacter_CharacterIdAndDeletedAtIsNull(character.getCharacterId())
+                    .forEach(session -> {
+                        session.setDeletedAt(now);
+                        if (session.getMessages() != null) {
+                            session.getMessages().stream()
+                                    .filter(m -> m.getDeletedAt() == null)
+                                    .forEach(m -> m.setDeletedAt(now));
+                        }
+                    });
+        }
+        if (cascadeSoftDeleteHelper != null) {
+            cascadeSoftDeleteHelper.softDeleteAssignmentsByTypeAndTarget(
+                    com.historytalk.entity.enums.AssignmentType.AI_CHAT_ROLEPLAY,
+                    character.getCharacterId(),
+                    now);
+        }
         draftStoriesHiding(character, character.getHistoricalContexts());
         log.info("Teacher {} soft-deleted local character {}", teacher.getUid(), character.getCharacterId());
     }
@@ -1633,6 +1642,13 @@ public class LocalContentServiceImpl implements LocalContentService {
         ctx.setDeletedAt(null);
         ctx.setContentStatus(Boolean.TRUE.equals(ctx.getIsPublished()) ? ContentStatus.ACTIVE : ContentStatus.DRAFT);
         ctx = localContextRepo.save(ctx);
+        if (deletedAt != null && documentRepository != null) {
+            documentRepository.findByEntityIdAndEntityTypeOrderByUploadDateDesc(
+                            ctx.getContextId(), EntityType.CONTEXT, true)
+                    .stream()
+                    .filter(doc -> deletedAt.equals(doc.getDeletedAt()))
+                    .forEach(doc -> doc.setDeletedAt(null));
+        }
         contextCascadeRestorer.restoreChildren(ctx.getContextId(), deletedAt);
         log.info("Restored local context {} for school {}", contextId, schoolId);
         return mapContextToResponse(ctx);
@@ -1666,9 +1682,36 @@ public class LocalContentServiceImpl implements LocalContentService {
         Character c = localCharacterRepo.findTrashedByIdAndSchool(UUID.fromString(characterId), schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy nhân vật trong thùng rác"));
         assertCreatedBy(c.getCreatedBy(), resolveUserId(principal));
+        LocalDateTime deletedAt = c.getDeletedAt();
         c.setDeletedAt(null);
         c.setContentStatus(Boolean.TRUE.equals(c.getIsPublished()) ? ContentStatus.ACTIVE : ContentStatus.DRAFT);
         c = localCharacterRepo.save(c);
+        if (deletedAt != null) {
+            if (documentRepository != null) {
+                documentRepository.findByEntityIdAndEntityTypeOrderByUploadDateDesc(
+                                c.getCharacterId(), EntityType.CHARACTER, true)
+                        .stream()
+                        .filter(doc -> deletedAt.equals(doc.getDeletedAt()))
+                        .forEach(doc -> doc.setDeletedAt(null));
+            }
+            if (chatSessionRepository != null) {
+                chatSessionRepository.findByCharacter_CharacterIdAndDeletedAt(c.getCharacterId(), deletedAt)
+                        .forEach(session -> {
+                            session.setDeletedAt(null);
+                            if (session.getMessages() != null) {
+                                session.getMessages().stream()
+                                        .filter(m -> deletedAt.equals(m.getDeletedAt()))
+                                        .forEach(m -> m.setDeletedAt(null));
+                            }
+                        });
+            }
+            if (cascadeSoftDeleteHelper != null) {
+                cascadeSoftDeleteHelper.restoreAssignmentsByTypeAndTarget(
+                        com.historytalk.entity.enums.AssignmentType.AI_CHAT_ROLEPLAY,
+                        c.getCharacterId(),
+                        deletedAt);
+            }
+        }
         log.info("Restored local character {} for school {}", characterId, schoolId);
         return mapCharacterToResponse(c);
     }

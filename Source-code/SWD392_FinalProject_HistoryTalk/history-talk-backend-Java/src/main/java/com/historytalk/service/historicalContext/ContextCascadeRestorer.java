@@ -1,12 +1,15 @@
 package com.historytalk.service.historicalContext;
 
 import com.historytalk.entity.chat.ChatSession;
+import com.historytalk.entity.enums.AssignmentType;
 import com.historytalk.entity.quiz.Quiz;
 import com.historytalk.repository.ChatSessionRepository;
 import com.historytalk.repository.QuizRepository;
+import com.historytalk.service.common.CascadeSoftDeleteHelper;
 import com.historytalk.service.map.MapPinService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +33,9 @@ public class ContextCascadeRestorer {
     private final ChatSessionRepository chatSessionRepository;
     private final MapPinService mapPinService;
 
+    @Autowired(required = false)
+    private CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
     @Transactional
     public void restoreChildren(UUID contextId, LocalDateTime contextDeletedAt) {
         if (contextDeletedAt == null) {
@@ -37,8 +43,20 @@ public class ContextCascadeRestorer {
         }
 
         List<Quiz> quizzes = quizRepository.findByHistoricalContext_ContextIdAndDeletedAt(contextId, contextDeletedAt);
-        quizzes.forEach(quiz -> quiz.setDeletedAt(null));
+        quizzes.forEach(quiz -> {
+            quiz.setDeletedAt(null);
+            if (cascadeSoftDeleteHelper != null) {
+                cascadeSoftDeleteHelper.restoreQuizSessions(quiz.getQuizId(), contextDeletedAt);
+                cascadeSoftDeleteHelper.restoreAssignmentsByTypeAndTarget(
+                        AssignmentType.QUIZ_TEST, quiz.getQuizId(), contextDeletedAt);
+            }
+        });
         quizRepository.saveAll(quizzes);
+
+        if (cascadeSoftDeleteHelper != null) {
+            cascadeSoftDeleteHelper.restoreAssignmentsByTypesAndTarget(
+                    CascadeSoftDeleteHelper.CONTEXT_ASSIGNMENT_TYPES, contextId, contextDeletedAt);
+        }
 
         List<ChatSession> sessions = chatSessionRepository.findByHistoricalContext_ContextIdAndDeletedAt(
                 contextId, contextDeletedAt);

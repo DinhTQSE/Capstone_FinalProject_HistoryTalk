@@ -47,6 +47,9 @@ public class CharacterServiceImpl implements CharacterService {
     private final DocumentRepository documentRepository;
     private final ContentAccessPolicy contentAccessPolicy;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
     @Transactional(readOnly = true)
     public PaginatedResponse<CharacterResponse> getAllCharacters(String search, String eraStr, int page, int limit, String role) {
         log.info("Fetching characters - search: {}, era: {}, page: {}, limit: {}", search, eraStr, page, limit);
@@ -262,23 +265,38 @@ public class CharacterServiceImpl implements CharacterService {
             throw new ForbiddenException("Không thể xóa mềm nhân vật nội bộ của trường qua endpoint hệ thống");
         }
 
-        java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC)
+                .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         character.setDeletedAt(now);
         characterRepository.save(character);
 
         // Cascade soft-delete to documents
         documentRepository.findByEntityIdAndEntityTypeOrderByUploadDateDesc(
                 character.getCharacterId(), EntityType.CHARACTER, true)
+            .stream()
+            .filter(doc -> doc.getDeletedAt() == null)
             .forEach(doc -> doc.setDeletedAt(now));
 
         // Cascade soft-delete to chat sessions
         if (character.getChatSessions() != null) {
-            character.getChatSessions().forEach(session -> {
-                session.setDeletedAt(now);
-                if (session.getMessages() != null) {
-                    session.getMessages().forEach(msg -> msg.setDeletedAt(now));
-                }
-            });
+            character.getChatSessions().stream()
+                .filter(session -> session.getDeletedAt() == null)
+                .forEach(session -> {
+                    session.setDeletedAt(now);
+                    if (session.getMessages() != null) {
+                        session.getMessages().stream()
+                            .filter(msg -> msg.getDeletedAt() == null)
+                            .forEach(msg -> msg.setDeletedAt(now));
+                    }
+                });
+        }
+
+        // Cascade soft-delete to AI_CHAT_ROLEPLAY assignments
+        if (cascadeSoftDeleteHelper != null) {
+            cascadeSoftDeleteHelper.softDeleteAssignmentsByTypeAndTarget(
+                    com.historytalk.entity.enums.AssignmentType.AI_CHAT_ROLEPLAY,
+                    character.getCharacterId(),
+                    now);
         }
     }
 

@@ -484,8 +484,8 @@ class TeacherAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Hủy bài tập chuyển status sang CANCELLED và giữ deletedAt là null để GV xem lại được")
-    void testCancelAssignment_KeepsDeletedAtNullAndSetsCancelledStatus() {
+    @DisplayName("Hủy/xóa bài tập chuyển status sang CANCELLED và set deletedAt")
+    void testCancelAssignment_SetsCancelledStatusAndDeletedAtNow() {
         UUID assignmentId = UUID.randomUUID();
         Assignment assignment = Assignment.builder()
                 .id(assignmentId)
@@ -501,7 +501,7 @@ class TeacherAssignmentServiceImplTest {
         teacherAssignmentService.cancelAssignment(assignmentId, teacherPrincipal);
 
         assertEquals(AssignmentStatus.CANCELLED, assignment.getStatus());
-        assertNull(assignment.getDeletedAt());
+        assertNotNull(assignment.getDeletedAt());
         verify(assignmentRepository).save(assignment);
     }
 

@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -22,11 +23,31 @@ public interface AssignmentRepository extends JpaRepository<Assignment, UUID> {
 
     Page<Assignment> findByClassroomIdAndDeletedAtIsNull(UUID classroomId, Pageable pageable);
 
+    List<Assignment> findByClassroomIdAndDeletedAtIsNull(UUID classroomId);
+
     Page<Assignment> findByClassroomIdAndStatusAndDeletedAtIsNull(UUID classroomId, AssignmentStatus status, Pageable pageable);
 
     List<Assignment> findByClassroomIdInAndStatusAndDeletedAtIsNull(Collection<UUID> classroomIds, AssignmentStatus status);
 
     List<Assignment> findByClassroomIdInAndDeletedAtIsNull(Collection<UUID> classroomIds);
+
+    List<Assignment> findByAssignmentTypeAndTargetIdAndDeletedAtIsNull(
+            AssignmentType assignmentType,
+            UUID targetId);
+
+    List<Assignment> findByAssignmentTypeInAndTargetIdAndDeletedAtIsNull(
+            Collection<AssignmentType> assignmentTypes,
+            UUID targetId);
+
+    List<Assignment> findByAssignmentTypeAndTargetIdAndDeletedAt(
+            AssignmentType assignmentType,
+            UUID targetId,
+            LocalDateTime deletedAt);
+
+    List<Assignment> findByAssignmentTypeInAndTargetIdAndDeletedAt(
+            Collection<AssignmentType> assignmentTypes,
+            UUID targetId,
+            LocalDateTime deletedAt);
 
     boolean existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
             AssignmentType assignmentType,

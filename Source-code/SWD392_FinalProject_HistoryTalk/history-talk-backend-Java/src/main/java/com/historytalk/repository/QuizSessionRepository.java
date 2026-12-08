@@ -410,4 +410,12 @@ public interface QuizSessionRepository extends JpaRepository<QuizSession, UUID> 
             GROUP BY hc.era
             """, nativeQuery = true)
     List<Object[]> countEraDistributionByUser(@Param("uid") UUID uid);
+
+    List<QuizSession> findByQuiz_QuizIdAndDeletedAtIsNull(UUID quizId);
+
+    List<QuizSession> findByQuiz_QuizIdAndDeletedAt(UUID quizId, LocalDateTime deletedAt);
+
+    List<QuizSession> findBySessionIdInAndDeletedAtIsNull(Collection<UUID> sessionIds);
+
+    List<QuizSession> findBySessionIdInAndDeletedAt(Collection<UUID> sessionIds, LocalDateTime deletedAt);
 }
