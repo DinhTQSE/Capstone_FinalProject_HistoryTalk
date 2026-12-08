@@ -461,7 +461,7 @@ public class TeacherLocalContentController {
     @PostMapping(value = "/media/upload", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(
             summary = "Giáo viên tải ảnh lên kho lưu trữ trường",
-            description = "Tải file ảnh (PNG, JPG, WebP tối đa 2MB) và nhận URL công khai để điền vào imageUrl khi tạo bối cảnh / nhân vật.")
+            description = "Tải file ảnh (PNG, JPG, WebP tối đa 10MB) và nhận URL công khai để điền vào imageUrl khi tạo bối cảnh / nhân vật.")
     public ResponseEntity<ApiResponse<java.util.Map<String, String>>> uploadMedia(
             @RequestPart("file") org.springframework.web.multipart.MultipartFile file) {
 
