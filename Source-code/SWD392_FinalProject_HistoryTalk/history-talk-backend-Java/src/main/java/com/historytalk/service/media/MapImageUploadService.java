@@ -19,7 +19,7 @@ public interface MapImageUploadService {
     /**
      * Upload a battle-map background image and return its public CDN URL.
      *
-     * @param file     PNG, JPG, or WebP file; maximum 2 MB.
+     * @param file     PNG, JPG, or WebP file; maximum 10 MB.
      * @param userId   Caller's user ID (for logging / audit).
      * @param userRole Caller's role; must be CONTENT_ADMIN / SYSTEM_ADMIN / STAFF / ADMIN.
      * @return Permanent public Supabase URL to the uploaded image.
