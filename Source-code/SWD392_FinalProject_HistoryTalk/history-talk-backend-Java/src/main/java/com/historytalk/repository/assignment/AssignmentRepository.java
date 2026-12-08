@@ -54,6 +54,11 @@ public interface AssignmentRepository extends JpaRepository<Assignment, UUID> {
             UUID targetId,
             AssignmentStatus status);
 
+    List<Assignment> findByAssignmentTypeInAndTargetIdInAndStatusNotAndDeletedAtIsNull(
+            Collection<AssignmentType> assignmentTypes,
+            Collection<UUID> targetIds,
+            AssignmentStatus status);
+
     Page<Assignment> findByTeacherUidAndDeletedAtIsNull(UUID teacherUid, Pageable pageable);
 
     @Query("SELECT a FROM Assignment a WHERE a.classroom.id = :classroomId AND a.deletedAt IS NULL AND " +

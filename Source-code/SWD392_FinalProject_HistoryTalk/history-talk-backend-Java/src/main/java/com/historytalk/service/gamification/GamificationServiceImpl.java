@@ -250,6 +250,11 @@ public class GamificationServiceImpl implements GamificationService {
 
             User user = userRepository.findById(userUid).orElse(null);
             if (user == null) return;
+            // Daily quests are for learners: a Content Admin or teacher test-chatting a character is not studying.
+            if (user.getRole() != com.historytalk.entity.enums.UserRole.CUSTOMER
+                    && user.getRole() != com.historytalk.entity.enums.UserRole.SCHOOL_STUDENT) {
+                return;
+            }
 
             List<DailyQuest> matchingQuests = questRepository.findByIsActiveTrueOrderByOrderIndexAsc()
                     .stream()

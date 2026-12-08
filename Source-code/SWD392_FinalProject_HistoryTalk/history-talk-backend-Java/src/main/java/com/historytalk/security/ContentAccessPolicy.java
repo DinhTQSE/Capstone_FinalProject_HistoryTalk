@@ -88,6 +88,29 @@ public class ContentAccessPolicy {
                 character.getIsPublished(), character.getDeletedAt(), character.getCreatedBy(), Optional.ofNullable(viewer));
     }
 
+    /**
+     * Contexts the signed-in caller may see, for trimming a character's linked contexts: a school-wide character
+     * can be linked to a class-only, draft or hidden context, whose name and description must not reach others.
+     * Results are cached per context for the life of the predicate.
+     */
+    public Predicate<HistoricalContext> contextFilter(String role) {
+        if (isStaff(role)) return ctx -> ctx != null;
+        return cachedContextFilter(currentUser());
+    }
+
+    /** Same as {@link #contextFilter(String)} for a known user, e.g. the owner of a chat session. */
+    public Predicate<HistoricalContext> contextFilter(User viewer) {
+        if (viewer != null && viewer.getRole() != null && isStaff(viewer.getRole().name())) return ctx -> ctx != null;
+        return cachedContextFilter(Optional.ofNullable(viewer));
+    }
+
+    private Predicate<HistoricalContext> cachedContextFilter(Optional<User> viewer) {
+        Map<UUID, Boolean> visible = new HashMap<>();
+        return ctx -> ctx != null && visible.computeIfAbsent(ctx.getContextId(), id -> canViewOwned(
+                ctx.getSchool(), ctx.getContentScope(), id, EntityType.CONTEXT,
+                ctx.getIsPublished(), ctx.getDeletedAt(), ctx.getCreatedBy(), viewer));
+    }
+
     /** A document is visible when it is not deleted and its parent context / character is visible. */
     public boolean canView(Document doc, String role) {
         return documentFilter(role).test(doc);

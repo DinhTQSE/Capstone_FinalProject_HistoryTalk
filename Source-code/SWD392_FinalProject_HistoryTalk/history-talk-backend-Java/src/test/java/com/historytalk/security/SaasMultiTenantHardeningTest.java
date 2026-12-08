@@ -352,7 +352,8 @@ class SaasMultiTenantHardeningTest {
                 aiServiceClient, contextRepository, characterRepository, userRepository,
                 objectMapper, new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 mock(com.historytalk.service.school.token.DailyTokenAllowanceService.class),
-                mock(com.historytalk.service.chat.ChatTokenCharger.class));
+                mock(com.historytalk.service.chat.ChatTokenCharger.class),
+                new ContentAccessPolicy(userRepository, contextRepository, characterRepository));
 
         loginAs(teacherA.getUid(), "TEACHER");
         when(contextRepository.findById(ctxA.getContextId())).thenReturn(Optional.of(ctxA));

@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -39,6 +40,17 @@ public class SchoolAdminQuotaController {
         UUID schoolId = resolveSchoolId(principal);
         SchoolResponse response = schoolManagementService.getSchoolById(schoolId);
         return ResponseEntity.ok(ApiResponse.success(response, "Lấy hồ sơ trường học thành công"));
+    }
+
+    @PostMapping("/my-school/local-history-policy")
+    @PreAuthorize("hasRole('SCHOOL_ADMIN')")
+    @Operation(summary = "School Admin accepts the local-history content policy for their school (first sign-in)")
+    public ResponseEntity<ApiResponse<SchoolResponse>> acceptLocalHistoryPolicy(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        UUID schoolId = resolveSchoolId(principal);
+        UUID uid = UUID.fromString(SecurityUtils.getUserId());
+        SchoolResponse response = schoolManagementService.acceptLocalHistoryPolicy(schoolId, uid);
+        return ResponseEntity.ok(ApiResponse.success(response, "Trường đã xác nhận cam kết nội dung do giáo viên soạn"));
     }
 
     @GetMapping("/token-quota")

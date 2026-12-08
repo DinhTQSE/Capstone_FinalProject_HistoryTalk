@@ -31,6 +31,7 @@ public class TrashServiceImpl implements TrashService {
     private static final String HARD_DELETED = "HARD_DELETED";
     private static final String NOT_FOUND = "NOT_FOUND";
     private static final String NOT_TRASHED = "NOT_TRASHED";
+    private static final String TITLE_CONFLICT = "TITLE_CONFLICT";
 
     private final CharacterRepository characterRepository;
     private final HistoricalContextRepository contextRepository;
@@ -116,7 +117,13 @@ public class TrashServiceImpl implements TrashService {
                     context.setDeletedAt(null);
                     documentRepository.findByEntityIdAndEntityType(context.getContextId(), EntityType.CONTEXT)
                             .forEach(doc -> doc.setDeletedAt(null));
-                    contextCascadeRestorer.restoreChildren(context.getContextId(), deletedAt);
+                    List<String> skippedQuizTitles =
+                            contextCascadeRestorer.restoreChildren(context.getContextId(), deletedAt);
+                    if (!skippedQuizTitles.isEmpty()) {
+                        return result(id, RESTORED, "Đã khôi phục bối cảnh lịch sử. Các quiz sau vẫn nằm trong thùng rác"
+                                + " vì đã có quiz khác cùng tiêu đề: " + String.join(", ", skippedQuizTitles)
+                                + ". Vui lòng đổi tiêu đề quiz đang hoạt động rồi khôi phục lại.");
+                    }
                     return result(id, RESTORED, "Đã khôi phục bối cảnh lịch sử");
                 })
                 .orElseGet(() -> result(id, NOT_FOUND, "Không tìm thấy bối cảnh lịch sử")));
@@ -130,6 +137,10 @@ public class TrashServiceImpl implements TrashService {
                 .map(quiz -> {
                     if (quiz.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Quiz không nằm trong thùng rác");
+                    }
+                    if (hasActiveTitleConflict(quiz)) {
+                        return result(id, TITLE_CONFLICT, "Đã tồn tại quiz cùng tiêu đề '" + quiz.getTitle()
+                                + "'. Vui lòng đổi tiêu đề quiz đang hoạt động rồi khôi phục lại.");
                     }
                     java.time.LocalDateTime deletedAt = quiz.getDeletedAt();
                     quiz.setDeletedAt(null);
@@ -220,6 +231,12 @@ public class TrashServiceImpl implements TrashService {
                 .forEach(chatSessionRepository::delete);
         context.getCharacters().clear();
         contextRepository.delete(context);
+    }
+
+    private boolean hasActiveTitleConflict(Quiz quiz) {
+        HistoricalContext context = quiz.getHistoricalContext();
+        UUID schoolId = (context != null && context.getSchool() != null) ? context.getSchool().getId() : null;
+        return quizRepository.existsActiveByTitleInScopeAndQuizIdNot(quiz.getTitle(), schoolId, quiz.getQuizId());
     }
 
     private TrashItemResponse trashItem(UUID id, String type, String title, java.time.LocalDateTime deletedAt) {

@@ -61,6 +61,7 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
     private final TransactionTemplate transactionTemplate;
     private final DailyTokenAllowanceService dailyTokenAllowanceService;
     private final ChatTokenCharger chatTokenCharger;
+    private final com.historytalk.security.ContentAccessPolicy contentAccessPolicy;
     private final ConcurrentHashMap<String, String> jobOwners = new ConcurrentHashMap<>();
     /** Jobs already charged, so polling a finished job again never charges twice. */
     private final Set<String> chargedJobs = ConcurrentHashMap.newKeySet();
@@ -261,9 +262,11 @@ public class AiAuthoringServiceImpl implements AiAuthoringService {
                     isContentAdmin);
             ArrayNode characterIds = body.putArray("characterIds");
             ArrayNode characterData = body.putArray("characterData");
+            java.util.function.Predicate<HistoricalContext> visibleContext =
+                    contentAccessPolicy.contextFilter(SecurityUtils.getRoleName());
             for (Character character : characters) {
                 characterIds.add(character.getCharacterId().toString());
-                characterData.add(objectMapper.valueToTree(AiServiceClient.buildCharacterPayload(character)));
+                characterData.add(objectMapper.valueToTree(AiServiceClient.buildCharacterPayload(character, visibleContext)));
             }
             body.set("contextData", objectMapper.valueToTree(contextData(context)));
             return body;

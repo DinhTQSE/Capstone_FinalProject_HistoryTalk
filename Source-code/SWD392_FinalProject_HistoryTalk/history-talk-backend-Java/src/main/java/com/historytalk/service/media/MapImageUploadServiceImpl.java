@@ -30,8 +30,8 @@ import java.util.UUID;
 @Slf4j
 public class MapImageUploadServiceImpl implements MapImageUploadService {
 
-    /** Maximum allowed file size: 2 MB (matches FE base64 limit). */
-    private static final long MAX_SIZE_BYTES = 2L * 1024 * 1024;
+    /** Maximum allowed file size: 10 MB. */
+    private static final long MAX_SIZE_BYTES = 10L * 1024 * 1024;
 
     private static final Set<String> ALLOWED_MIME_TYPES =
             Set.of("image/png", "image/jpeg", "image/webp");
@@ -84,7 +84,7 @@ public class MapImageUploadServiceImpl implements MapImageUploadService {
             throw new InvalidRequestException("File ảnh lược đồ không được để trống");
         }
         if (file.getSize() > MAX_SIZE_BYTES) {
-            throw new InvalidRequestException("Kích thước file vượt quá giới hạn 2 MB");
+            throw new InvalidRequestException("Kích thước file vượt quá giới hạn 10 MB");
         }
 
         String originalName = file.getOriginalFilename();

@@ -77,6 +77,8 @@ public class ChatHistoryServiceImpl implements ChatHistoryService {
                     return ChatHistoryGroupResponse.builder()
                             .contextId(characterId) // we hijack this field so FE doesn't break
                             .contextName(characterName) // we hijack this field so FE doesn't break
+                            .schoolContent(groupSessions.get(0).getCharacter() != null
+                                    && groupSessions.get(0).getCharacter().getSchool() != null)
                             .sessions(items)
                             .build();
                 })

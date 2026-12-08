@@ -42,7 +42,7 @@ public class MapImageUploadController {
     /**
      * POST /api/v1/media/map-image
      *
-     * <p>Accepts a PNG / JPG / WebP file (max 2 MB) and stores it in the
+     * <p>Accepts a PNG / JPG / WebP file (max 10 MB) and stores it in the
      * Supabase {@code documents} bucket under the {@code battle-maps/} prefix.
      * Returns the permanent public URL so the FE can embed it in
      * {@code battleMap.imageUrl}.
@@ -58,14 +58,14 @@ public class MapImageUploadController {
     @Operation(
             summary = "Upload a battle-map background image",
             description = """
-                    Upload a PNG, JPG, or WebP image (≤ 2 MB) to be used as the background
+                    Upload a PNG, JPG, or WebP image (≤ 10 MB) to be used as the background
                     of the interactive battle-map editor.
                     Returns a permanent public URL to embed in battleMap.imageUrl when saving
                     the battle-map overlay via PUT /historical-contexts/{id}.
                     """)
     public ResponseEntity<ApiResponse<Map<String, String>>> uploadMapImage(
             @Parameter(
-                    description = "PNG, JPG, or WebP image file. Maximum size: 2 MB.",
+                    description = "PNG, JPG, or WebP image file. Maximum size: 10 MB.",
                     required = true,
                     content = @Content(mediaType = MediaType.MULTIPART_FORM_DATA_VALUE))
             @RequestPart("file") MultipartFile file) {

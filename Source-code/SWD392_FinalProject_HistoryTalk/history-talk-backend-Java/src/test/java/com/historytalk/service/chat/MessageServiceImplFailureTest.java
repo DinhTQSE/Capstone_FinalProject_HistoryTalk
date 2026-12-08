@@ -83,7 +83,8 @@ class MessageServiceImplFailureTest {
         service = new MessageServiceImpl(messageRepository, chatSessionRepository, aiServiceClient, new ObjectMapper(),
                 userRepository, gamificationService, dailyTokenAllowanceService, examSessionService,
                 new ChatTokenCharger(userRepository, dailyTokenAllowanceService),
-                new TransactionTemplate(mock(PlatformTransactionManager.class)), featureAccessService);
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), featureAccessService,
+                new com.historytalk.security.ContentAccessPolicy(mock(com.historytalk.repository.UserRepository.class), mock(com.historytalk.repository.HistoricalContextRepository.class), mock(com.historytalk.repository.CharacterRepository.class)));
 
         User user = new User();
         user.setUid(userId);

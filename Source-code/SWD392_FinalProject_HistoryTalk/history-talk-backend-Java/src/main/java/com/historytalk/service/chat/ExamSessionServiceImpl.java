@@ -62,6 +62,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private final ObjectMapper objectMapper;
     private final GamificationService gamificationService;
     private final TransactionTemplate transactionTemplate;
+    private final com.historytalk.security.ContentAccessPolicy contentAccessPolicy;
 
     private record ExamContext(
             String characterId,
@@ -328,7 +329,7 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                 session.getHistoricalContext() != null
                         ? session.getHistoricalContext().getContextId().toString()
                         : NO_CONTEXT_ID,
-                AiServiceClient.buildCharacterPayload(session.getCharacter()),
+                AiServiceClient.buildCharacterPayload(session.getCharacter(), contentAccessPolicy.contextFilter(session.getUser())),
                 session.getHistoricalContext() != null
                         ? AiServiceClient.buildContextPayload(session.getHistoricalContext())
                         : null,
