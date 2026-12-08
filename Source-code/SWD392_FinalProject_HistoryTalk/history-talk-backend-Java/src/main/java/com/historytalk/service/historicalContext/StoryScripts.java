@@ -6,6 +6,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.historytalk.exception.InvalidRequestException;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -74,7 +79,142 @@ public final class StoryScripts {
         if (nodes.size() > MAX_NODES) {
             throw new InvalidRequestException("storyScript tối đa " + MAX_NODES + " node");
         }
+        if ("published".equals(status)) {
+            String problem = playabilityProblem(nodes, (List<?>) map.get("edges"));
+            if (problem != null) {
+                throw new InvalidRequestException("Kịch bản đang xuất bản còn lỗi: " + problem
+                        + ". Sửa hết lỗi, hoặc gỡ xuất bản để lưu bản nháp.");
+            }
+        }
         return json;
+    }
+
+    /**
+     * First reason a published story cannot be played through, or null. Mirrors the editor's errors for the
+     * steps a learner can reach: every exit wired, every step able to reach an end, and no empty step.
+     */
+    static String playabilityProblem(List<?> nodes, List<?> edges) {
+        Map<String, Map<?, ?>> byId = new LinkedHashMap<>();
+        for (Object o : nodes) {
+            if (o instanceof Map<?, ?> n && n.get("id") instanceof String id) {
+                byId.put(id, n);
+            }
+        }
+        // First edge per (source, handle) wins, like the editor.
+        Map<String, String> next = new HashMap<>();
+        for (Object o : edges) {
+            if (o instanceof Map<?, ?> e && e.get("source") instanceof String from && e.get("target") instanceof String to) {
+                String handle = e.get("sourceHandle") instanceof String h && !h.isBlank() ? h : "next";
+                next.putIfAbsent(from + "\u0000" + handle, to);
+            }
+        }
+        String startId = byId.entrySet().stream().filter(en -> "start".equals(kind(en.getValue())))
+                .map(Map.Entry::getKey).findFirst().orElse(null);
+        if (startId == null) {
+            return "thiếu nút Bắt đầu";
+        }
+
+        // Exits a learner can take from each step; required ones must be wired.
+        Map<String, List<String>> exits = new HashMap<>();
+        Set<String> reachable = new LinkedHashSet<>(List.of(startId));
+        ArrayDeque<String> queue = new ArrayDeque<>(List.of(startId));
+        while (!queue.isEmpty()) {
+            String id = queue.poll();
+            Map<?, ?> node = byId.get(id);
+            Map<?, ?> data = node.get("data") instanceof Map<?, ?> d ? d : Map.of();
+            List<String> required = new ArrayList<>();
+            List<String> optional = new ArrayList<>();
+            switch (kind(node)) {
+                case "start" -> required.add("next");
+                case "line" -> {
+                    if (!(data.get("text") instanceof String t) || t.isBlank()) {
+                        return "có lời thoại đang trống";
+                    }
+                    required.add("next");
+                }
+                case "choice" -> {
+                    List<?> options = data.get("options") instanceof List<?> l ? l : List.of();
+                    if (options.size() < 2) {
+                        return "có câu lựa chọn chưa đủ 2 phương án";
+                    }
+                    for (Object opt : options) {
+                        if (!(opt instanceof Map<?, ?> m) || !(m.get("id") instanceof String oid)
+                                || !(m.get("label") instanceof String label) || label.isBlank()) {
+                            return "có phương án lựa chọn chưa có nội dung";
+                        }
+                        required.add(oid);
+                    }
+                }
+                case "quiz" -> {
+                    if (!(data.get("question") instanceof String q) || q.isBlank()) {
+                        return "có câu hỏi đang trống";
+                    }
+                    List<?> answers = data.get("answers") instanceof List<?> l ? l : List.of();
+                    long filled = answers.stream().filter(a -> a instanceof Map<?, ?> m
+                            && m.get("label") instanceof String s && !s.isBlank()).count();
+                    boolean correctKnown = data.get("correctId") instanceof String cid && answers.stream()
+                            .anyMatch(a -> a instanceof Map<?, ?> m && cid.equals(m.get("id")));
+                    if (filled < 2 || !correctKnown) {
+                        return "có câu hỏi chưa đủ 2 đáp án hoặc chưa chọn đáp án đúng";
+                    }
+                    required.add("correct");
+                    optional.add("wrong");
+                }
+                case "end" -> { }
+                default -> required.add("next");
+            }
+            List<String> targets = new ArrayList<>();
+            for (String handle : required) {
+                String to = next.get(id + "\u0000" + handle);
+                if (to == null || !byId.containsKey(to)) {
+                    return "có bước chưa nối tới bước tiếp theo";
+                }
+                targets.add(to);
+            }
+            for (String handle : optional) {
+                String to = next.get(id + "\u0000" + handle);
+                if (to != null && byId.containsKey(to)) {
+                    targets.add(to);
+                }
+            }
+            exits.put(id, targets);
+            for (String to : targets) {
+                if (reachable.add(to)) {
+                    queue.add(to);
+                }
+            }
+        }
+
+        // Steps from which an end can still be reached (walking the exits backwards).
+        Map<String, List<String>> incoming = new HashMap<>();
+        exits.forEach((from, tos) -> tos.forEach(to -> incoming.computeIfAbsent(to, k -> new ArrayList<>()).add(from)));
+        Set<String> canFinish = new HashSet<>();
+        for (String id : reachable) {
+            if ("end".equals(kind(byId.get(id)))) {
+                canFinish.add(id);
+            }
+        }
+        // Every exit is wired by now, so a step that cannot reach an end is going round in a loop.
+        ArrayDeque<String> back = new ArrayDeque<>(canFinish);
+        while (!back.isEmpty()) {
+            for (String from : incoming.getOrDefault(back.poll(), List.of())) {
+                if (canFinish.add(from)) {
+                    back.add(from);
+                }
+            }
+        }
+        if (!canFinish.containsAll(reachable)) {
+            return "có bước bị kẹt trong vòng lặp, không có đường nào tới Kết thúc";
+        }
+        return null;
+    }
+
+    /** The node's kind: data.kind, else its React Flow type. */
+    private static String kind(Map<?, ?> node) {
+        if (node.get("data") instanceof Map<?, ?> d && d.get("kind") instanceof String k) {
+            return k;
+        }
+        return node.get("type") instanceof String t ? t : "";
     }
 
     /** True when the stored script JSON is a published one. */
