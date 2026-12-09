@@ -6,6 +6,7 @@ import com.historytalk.dto.assignment.CreateAssignmentRequest;
 import com.historytalk.dto.assignment.InvalidateSubmissionRequest;
 import com.historytalk.dto.assignment.SubmissionItemResponse;
 import com.historytalk.dto.assignment.TeacherAssignmentResponse;
+import com.historytalk.dto.assignment.UpdateAssignmentRequest;
 import com.historytalk.entity.assignment.Assignment;
 import com.historytalk.entity.assignment.AssignmentAntiCheatLog;
 import com.historytalk.entity.assignment.AssignmentSubmission;
@@ -833,5 +834,67 @@ class TeacherAssignmentServiceImplTest {
                 .build();
         when(historicalContextRepository.findById(ctxId)).thenReturn(Optional.of(draftCtx));
         assertThrows(InvalidRequestException.class, () -> teacherAssignmentService.createAssignment(req, teacherPrincipal));
+    }
+
+    @Test
+    @DisplayName("Tạo & cập nhật bài tập QUIZ_TEST với timeLimitSeconds (hợp lệ, xóa giới hạn bằng 0, chặn ngoài khoảng)")
+    void testQuizAssignment_TimeLimitSeconds_CreateUpdateAndValidation() {
+        UUID quizId = UUID.randomUUID();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").isPublished(true).build();
+
+        CreateAssignmentRequest validReq = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Kiểm tra 15 phút Chiến dịch Điện Biên Phủ")
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(quizId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
+                .timeLimitSeconds(900)
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
+        when(quizRepository.findById(quizId)).thenReturn(Optional.of(quiz));
+        when(userRepository.findById(teacherUid)).thenReturn(Optional.of(teacher));
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(inv -> {
+            Assignment a = inv.getArgument(0);
+            if (a.getId() == null) a.setId(UUID.randomUUID());
+            return a;
+        });
+        when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
+
+        TeacherAssignmentResponse created = teacherAssignmentService.createAssignment(validReq, teacherPrincipal);
+        assertEquals(900, created.getTimeLimitSeconds());
+
+        // Chặn thời gian < 60 giây
+        CreateAssignmentRequest tooShortReq = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Kiểm tra quá ngắn")
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(quizId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
+                .timeLimitSeconds(30)
+                .build();
+        assertThrows(InvalidRequestException.class, () -> teacherAssignmentService.createAssignment(tooShortReq, teacherPrincipal));
+
+        // Cập nhật: đổi sang 1800s rồi gửi 0 để bỏ giới hạn
+        UUID assignmentId = created.getAssignmentId();
+        Assignment existing = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .title(created.getTitle())
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(quizId)
+                .deadline(validReq.getDeadline())
+                .timeLimitSeconds(900)
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(existing));
+
+        TeacherAssignmentResponse updated = teacherAssignmentService.updateAssignment(
+                assignmentId, UpdateAssignmentRequest.builder().timeLimitSeconds(1800).build(), teacherPrincipal);
+        assertEquals(1800, updated.getTimeLimitSeconds());
+
+        TeacherAssignmentResponse cleared = teacherAssignmentService.updateAssignment(
+                assignmentId, UpdateAssignmentRequest.builder().timeLimitSeconds(0).build(), teacherPrincipal);
+        assertNull(cleared.getTimeLimitSeconds());
     }
 }

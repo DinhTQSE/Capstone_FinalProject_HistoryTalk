@@ -48,6 +48,9 @@ public class TeacherAssignmentResponse {
     @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10)")
     private Integer examQuestionCount;
 
+    @Schema(description = "Giới hạn thời gian làm bài cho QUIZ_TEST tính bằng giây (null = không giới hạn)")
+    private Integer timeLimitSeconds;
+
     @Schema(description = "Trạng thái bài tập")
     private AssignmentStatus status;
 
