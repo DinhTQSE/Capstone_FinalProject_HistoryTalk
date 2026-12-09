@@ -160,11 +160,12 @@ public class QuizServiceImpl implements QuizService {
         UUID userSchoolId = user.getSchool() != null ? user.getSchool().getId() : null;
         assertCanReadQuizForCustomer(quiz, userSchoolId, user, quizId);
 
+        Integer effectiveLimitedTime = limitedTime != null ? limitedTime : quiz.getTimeLimitSeconds();
         QuizSession session = QuizSession.builder()
                 .quiz(quiz)
                 .user(user)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC))
-                .limitedTime(limitedTime)
+                .limitedTime(effectiveLimitedTime)
                 .build();
         session = quizSessionRepository.save(session);
 
@@ -429,11 +430,17 @@ public class QuizServiceImpl implements QuizService {
             throw new DataConflictException("Quiz với tiêu đề này đã tồn tại: " + request.getTitle());
         }
 
+        Integer timeLimitSeconds = request.getTimeLimitSeconds();
+        if (timeLimitSeconds != null) {
+            validateTimeLimitSeconds(timeLimitSeconds);
+        }
+
         Quiz quiz = Quiz.builder()
                 .title(request.getTitle())
                 .historicalContext(context)
                 .createdBy(user)
                 .isPublished(Boolean.TRUE.equals(request.getIsPublished()))
+                .timeLimitSeconds(timeLimitSeconds)
                 .build();
         quiz = quizRepository.save(quiz);
 
@@ -479,6 +486,15 @@ public class QuizServiceImpl implements QuizService {
 
         if (request.getIsPublished() != null) {
             quiz.setIsPublished(request.getIsPublished());
+        }
+
+        if (request.getTimeLimitSeconds() != null) {
+            if (request.getTimeLimitSeconds() == 0) {
+                quiz.setTimeLimitSeconds(null);
+            } else {
+                validateTimeLimitSeconds(request.getTimeLimitSeconds());
+                quiz.setTimeLimitSeconds(request.getTimeLimitSeconds());
+            }
         }
 
         quiz = quizRepository.save(quiz);
@@ -724,6 +740,7 @@ public class QuizServiceImpl implements QuizService {
                 .era(ctx != null && ctx.getEra() != null ? ctx.getEra().name() : null)
                 .playCount((int) playCount)
                 .contextTitle(ctx != null ? ctx.getName() : null)
+                .timeLimitSeconds(quiz.getTimeLimitSeconds())
                 .build();
     }
 
@@ -769,6 +786,7 @@ public class QuizServiceImpl implements QuizService {
                 .createdDate(quiz.getCreatedAt())
                 .updatedDate(quiz.getUpdatedAt())
                 .isPublished(quiz.getIsPublished())
+                .timeLimitSeconds(quiz.getTimeLimitSeconds())
                 .status(buildStatus(quiz.getIsPublished(), quiz.getDeletedAt()))
                 .questions(questions.stream().map(this::mapToStaffQuestionDetail).collect(Collectors.toList()))
                 .build();
@@ -782,6 +800,15 @@ public class QuizServiceImpl implements QuizService {
             return ContentStatus.DRAFT;
         }
         return ContentStatus.ACTIVE;
+    }
+
+    private void validateTimeLimitSeconds(int seconds) {
+        if (seconds < 60) {
+            throw new InvalidRequestException("Thời gian làm bài tối thiểu là 60 giây (1 phút)");
+        }
+        if (seconds > 10_800) {
+            throw new InvalidRequestException("Thời gian làm bài tối đa là 10800 giây (3 giờ)");
+        }
     }
 
     private boolean isContentManager(String role) {

@@ -26,4 +26,7 @@ public class QuizCustomerResponse {
     private int playCount;
 
     private String contextTitle;
+
+    /** Giới hạn thời gian làm bài của bộ đề tính bằng giây (null = không giới hạn). */
+    private Integer timeLimitSeconds;
 }

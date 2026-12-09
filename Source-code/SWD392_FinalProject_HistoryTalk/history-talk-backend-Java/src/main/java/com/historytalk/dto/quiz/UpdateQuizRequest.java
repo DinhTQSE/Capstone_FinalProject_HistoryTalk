@@ -1,5 +1,7 @@
 package com.historytalk.dto.quiz;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -25,4 +27,9 @@ public class UpdateQuizRequest {
 
     /** null = no change */
     private Boolean isPublished;
+
+    /** null = no change; 0 = clear limit (unlimited); 60..10800 = set limit in seconds */
+    @Min(value = 0, message = "Thời gian làm bài không được âm (0 để bỏ giới hạn, hoặc 60–10800 giây)")
+    @Max(value = 10800, message = "Thời gian làm bài tối đa là 10800 giây (3 giờ)")
+    private Integer timeLimitSeconds;
 }

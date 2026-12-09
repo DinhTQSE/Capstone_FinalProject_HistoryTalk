@@ -1099,7 +1099,7 @@ class StudentAssignmentServiceImplTest {
         UUID badSessionId = UUID.randomUUID();
         UUID goodSessionId = UUID.randomUUID();
 
-        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").build();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").timeLimitSeconds(900).build();
         Question q1 = Question.builder().questionId(UUID.randomUUID()).build();
         Question q2 = Question.builder().questionId(UUID.randomUUID()).build();
 
@@ -1107,7 +1107,6 @@ class StudentAssignmentServiceImplTest {
                 .id(assignmentId)
                 .assignmentType(AssignmentType.QUIZ_TEST)
                 .targetId(quizId)
-                .timeLimitSeconds(900)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();

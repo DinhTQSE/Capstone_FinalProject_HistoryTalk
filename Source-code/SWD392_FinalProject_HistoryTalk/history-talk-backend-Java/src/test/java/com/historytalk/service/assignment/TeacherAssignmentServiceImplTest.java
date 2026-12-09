@@ -837,10 +837,10 @@ class TeacherAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Tạo & cập nhật bài tập QUIZ_TEST với timeLimitSeconds (hợp lệ, xóa giới hạn bằng 0, chặn ngoài khoảng)")
-    void testQuizAssignment_TimeLimitSeconds_CreateUpdateAndValidation() {
+    @DisplayName("Tạo bài tập QUIZ_TEST: response tự đọc timeLimitSeconds từ bộ đề Quiz")
+    void testQuizAssignment_ReturnsTimeLimitSecondsFromQuiz() {
         UUID quizId = UUID.randomUUID();
-        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").isPublished(true).build();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").isPublished(true).timeLimitSeconds(900).build();
 
         CreateAssignmentRequest validReq = CreateAssignmentRequest.builder()
                 .classId(classroomId)
@@ -848,7 +848,6 @@ class TeacherAssignmentServiceImplTest {
                 .assignmentType(AssignmentType.QUIZ_TEST)
                 .targetId(quizId)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
-                .timeLimitSeconds(900)
                 .build();
 
         when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
@@ -863,38 +862,5 @@ class TeacherAssignmentServiceImplTest {
 
         TeacherAssignmentResponse created = teacherAssignmentService.createAssignment(validReq, teacherPrincipal);
         assertEquals(900, created.getTimeLimitSeconds());
-
-        // Chặn thời gian < 60 giây
-        CreateAssignmentRequest tooShortReq = CreateAssignmentRequest.builder()
-                .classId(classroomId)
-                .title("Kiểm tra quá ngắn")
-                .assignmentType(AssignmentType.QUIZ_TEST)
-                .targetId(quizId)
-                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
-                .timeLimitSeconds(30)
-                .build();
-        assertThrows(InvalidRequestException.class, () -> teacherAssignmentService.createAssignment(tooShortReq, teacherPrincipal));
-
-        // Cập nhật: đổi sang 1800s rồi gửi 0 để bỏ giới hạn
-        UUID assignmentId = created.getAssignmentId();
-        Assignment existing = Assignment.builder()
-                .id(assignmentId)
-                .classroom(classroom)
-                .title(created.getTitle())
-                .assignmentType(AssignmentType.QUIZ_TEST)
-                .targetId(quizId)
-                .deadline(validReq.getDeadline())
-                .timeLimitSeconds(900)
-                .status(AssignmentStatus.ACTIVE)
-                .build();
-        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)).thenReturn(Optional.of(existing));
-
-        TeacherAssignmentResponse updated = teacherAssignmentService.updateAssignment(
-                assignmentId, UpdateAssignmentRequest.builder().timeLimitSeconds(1800).build(), teacherPrincipal);
-        assertEquals(1800, updated.getTimeLimitSeconds());
-
-        TeacherAssignmentResponse cleared = teacherAssignmentService.updateAssignment(
-                assignmentId, UpdateAssignmentRequest.builder().timeLimitSeconds(0).build(), teacherPrincipal);
-        assertNull(cleared.getTimeLimitSeconds());
     }
 }
