@@ -56,8 +56,6 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int MIN_EXAM_QUESTION_COUNT = 3;
     private static final int MAX_EXAM_QUESTION_COUNT = 10;
-    private static final int MIN_QUIZ_TIME_LIMIT_SECONDS = 60;
-    private static final int MAX_QUIZ_TIME_LIMIT_SECONDS = 10_800;
     private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
 
     private final AssignmentRepository assignmentRepository;
@@ -118,12 +116,6 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             validateExamQuestionCount(examQuestionCount);
         }
 
-        Integer timeLimitSeconds = null;
-        if (request.getAssignmentType() == AssignmentType.QUIZ_TEST && request.getTimeLimitSeconds() != null) {
-            validateQuizTimeLimitSeconds(request.getTimeLimitSeconds());
-            timeLimitSeconds = request.getTimeLimitSeconds();
-        }
-
         User teacher = userRepository.findById(teacherUid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin Giáo viên"));
 
@@ -138,7 +130,6 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(request.getDeadline())
                 .minRequirement(minRequirement)
                 .examQuestionCount(examQuestionCount)
-                .timeLimitSeconds(timeLimitSeconds)
                 .status(AssignmentStatus.ACTIVE)
                 .build();
 
@@ -176,7 +167,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(savedAssignment.getDeadline())
                 .minRequirement(savedAssignment.getMinRequirement())
                 .examQuestionCount(savedAssignment.getExamQuestionCount())
-                .timeLimitSeconds(savedAssignment.getTimeLimitSeconds())
+                .timeLimitSeconds(getQuizTimeLimitSafely(savedAssignment.getAssignmentType(), savedAssignment.getTargetId()))
                 .status(savedAssignment.getStatus())
                 .totalStudents(submissions.size())
                 .submittedCount(0)
@@ -232,9 +223,9 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                     .filter(a -> a.getAssignmentType() == AssignmentType.QUIZ_TEST && a.getTargetId() != null)
                     .map(Assignment::getTargetId)
                     .collect(Collectors.toSet());
-            Map<UUID, String> quizMap = quizIds.isEmpty() ? Collections.emptyMap() :
+            Map<UUID, Quiz> quizEntityMap = quizIds.isEmpty() ? Collections.emptyMap() :
                     quizRepository.findAllById(quizIds).stream()
-                            .collect(Collectors.toMap(Quiz::getQuizId, Quiz::getTitle, (k1, k2) -> k1));
+                            .collect(Collectors.toMap(Quiz::getQuizId, Function.identity(), (k1, k2) -> k1));
 
             content = assignments.stream().map(a -> {
                 AssignmentSubmissionBatchStatsProjection stats = statsMap.get(a.getId());
@@ -250,9 +241,15 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         case CONTEXT_READING, BATTLE_MAP_MEMORY, VISUAL_NOVEL_READING ->
                                 targetTitle = contextMap.getOrDefault(a.getTargetId(), "Unknown Context");
                         case AI_CHAT_ROLEPLAY -> targetTitle = charMap.getOrDefault(a.getTargetId(), "Unknown Character");
-                        case QUIZ_TEST -> targetTitle = quizMap.getOrDefault(a.getTargetId(), "Unknown Quiz");
+                        case QUIZ_TEST -> {
+                            Quiz q = quizEntityMap.get(a.getTargetId());
+                            targetTitle = q != null ? q.getTitle() : "Unknown Quiz";
+                        }
                     }
                 }
+                Integer quizTimeLimit = (a.getAssignmentType() == AssignmentType.QUIZ_TEST && a.getTargetId() != null)
+                        ? Optional.ofNullable(quizEntityMap.get(a.getTargetId())).map(Quiz::getTimeLimitSeconds).orElse(null)
+                        : null;
 
                 return TeacherAssignmentResponse.builder()
                         .assignmentId(a.getId())
@@ -266,7 +263,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         .deadline(a.getDeadline())
                         .minRequirement(a.getMinRequirement())
                         .examQuestionCount(a.getExamQuestionCount())
-                        .timeLimitSeconds(a.getTimeLimitSeconds())
+                        .timeLimitSeconds(quizTimeLimit)
                         .status(a.getStatus())
                         .totalStudents(total)
                         .submittedCount(submitted)
@@ -327,7 +324,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(assignment.getDeadline())
                 .minRequirement(assignment.getMinRequirement())
                 .examQuestionCount(assignment.getExamQuestionCount())
-                .timeLimitSeconds(assignment.getTimeLimitSeconds())
+                .timeLimitSeconds(getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId()))
                 .status(assignment.getStatus())
                 .totalAssignedStudents(submissions.size())
                 .totalSubmittedStudents(submittedCount)
@@ -366,14 +363,6 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         if (request.getExamQuestionCount() != null && assignment.getAssignmentType() == AssignmentType.AI_CHAT_ROLEPLAY) {
             validateExamQuestionCount(request.getExamQuestionCount());
             assignment.setExamQuestionCount(request.getExamQuestionCount());
-        }
-        if (request.getTimeLimitSeconds() != null && assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
-            if (request.getTimeLimitSeconds() == 0) {
-                assignment.setTimeLimitSeconds(null);
-            } else {
-                validateQuizTimeLimitSeconds(request.getTimeLimitSeconds());
-                assignment.setTimeLimitSeconds(request.getTimeLimitSeconds());
-            }
         }
         if (request.getStatus() != null) {
             if (request.getStatus() == AssignmentStatus.ACTIVE && assignment.getAssignmentType() != null) {
@@ -733,7 +722,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
                 .examQuestionCount(a.getExamQuestionCount())
-                .timeLimitSeconds(a.getTimeLimitSeconds())
+                .timeLimitSeconds(getQuizTimeLimitSafely(a.getAssignmentType(), a.getTargetId()))
                 .status(a.getStatus())
                 .totalStudents(total)
                 .submittedCount(submitted)
@@ -770,12 +759,15 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         }
     }
 
-    private void validateQuizTimeLimitSeconds(int seconds) {
-        if (seconds < MIN_QUIZ_TIME_LIMIT_SECONDS) {
-            throw new InvalidRequestException("Thời gian làm bài tối thiểu là " + MIN_QUIZ_TIME_LIMIT_SECONDS + " giây (1 phút)");
+    private Integer getQuizTimeLimitSafely(AssignmentType type, UUID targetId) {
+        if (type != AssignmentType.QUIZ_TEST || targetId == null) {
+            return null;
         }
-        if (seconds > MAX_QUIZ_TIME_LIMIT_SECONDS) {
-            throw new InvalidRequestException("Thời gian làm bài tối đa là " + MAX_QUIZ_TIME_LIMIT_SECONDS + " giây (180 phút)");
+        try {
+            return quizRepository.findById(targetId).map(Quiz::getTimeLimitSeconds).orElse(null);
+        } catch (Exception e) {
+            log.warn("Could not resolve quiz timeLimitSeconds for id {}", targetId, e);
+            return null;
         }
     }
 

@@ -60,10 +60,6 @@ public class Assignment {
     @Column(name = "exam_question_count")
     private Integer examQuestionCount;
 
-    /** Giới hạn thời gian làm bài cho bài tập QUIZ_TEST (tính bằng giây, null = không giới hạn). */
-    @Column(name = "time_limit_seconds")
-    private Integer timeLimitSeconds;
-
     @Enumerated(EnumType.STRING)
     @Builder.Default
     @Column(name = "status", length = 20, nullable = false)

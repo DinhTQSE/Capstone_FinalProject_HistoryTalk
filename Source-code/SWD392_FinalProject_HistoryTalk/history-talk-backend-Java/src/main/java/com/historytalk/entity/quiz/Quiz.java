@@ -47,6 +47,10 @@ public class Quiz {
     @Column(name = "is_published", nullable = false)
     private Boolean isPublished = false;
 
+    /** Giới hạn thời gian làm bài của bộ đề tính bằng giây (null = không giới hạn). */
+    @Column(name = "time_limit_seconds")
+    private Integer timeLimitSeconds;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = true, updatable = false)
     private LocalDateTime createdAt;

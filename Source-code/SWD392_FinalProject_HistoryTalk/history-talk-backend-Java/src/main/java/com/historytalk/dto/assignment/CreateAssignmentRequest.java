@@ -54,9 +54,4 @@ public class CreateAssignmentRequest {
     @Max(value = 10, message = "Số câu vấn đáp tối đa là 10")
     @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10, mặc định 5)", example = "5")
     private Integer examQuestionCount;
-
-    @Min(value = 60, message = "Thời gian làm bài tối thiểu là 60 giây (1 phút)")
-    @Max(value = 10800, message = "Thời gian làm bài tối đa là 10800 giây (180 phút)")
-    @Schema(description = "Giới hạn thời gian làm bài cho QUIZ_TEST tính bằng giây (60–10800, để trống = không giới hạn)", example = "900")
-    private Integer timeLimitSeconds;
 }

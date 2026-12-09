@@ -209,23 +209,27 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                         throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
                     }
 
-                    if (assignment.getTimeLimitSeconds() != null
+                    Integer quizTimeLimit = quizSession.getQuiz() != null
+                            ? quizSession.getQuiz().getTimeLimitSeconds()
+                            : null;
+                    if (quizTimeLimit != null
                             && (quizSession.getLimitedTime() == null
-                                || quizSession.getLimitedTime() > assignment.getTimeLimitSeconds())) {
+                                || quizSession.getLimitedTime() > quizTimeLimit)) {
                         throw new InvalidRequestException(
-                                "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bài tập ("
-                                        + Math.max(1, assignment.getTimeLimitSeconds() / 60) + " phút)");
+                                "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bộ đề ("
+                                        + Math.max(1, quizTimeLimit / 60) + " phút)");
                     }
                 } else {
+                    Integer quizTimeLimit = getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
                     List<QuizSession> completedSessions = quizSessionRepository.findCompletedByQuizAndUser(assignment.getTargetId(), studentUid);
-                    if (assignment.getTimeLimitSeconds() != null) {
+                    if (quizTimeLimit != null) {
                         completedSessions = completedSessions.stream()
-                                .filter(s -> s.getLimitedTime() != null && s.getLimitedTime() <= assignment.getTimeLimitSeconds())
+                                .filter(s -> s.getLimitedTime() != null && s.getLimitedTime() <= quizTimeLimit)
                                 .toList();
                     }
                     if (completedSessions.isEmpty()) {
-                        String msg = assignment.getTimeLimitSeconds() != null
-                                ? "Bạn chưa hoàn thành bài làm trắc nghiệm nào tuân thủ giới hạn thời gian của bài tập"
+                        String msg = quizTimeLimit != null
+                                ? "Bạn chưa hoàn thành bài làm trắc nghiệm nào tuân thủ giới hạn thời gian của bộ đề"
                                 : "Bạn chưa hoàn thành bài làm trắc nghiệm nào cho bộ câu hỏi được giao";
                         throw new InvalidRequestException(msg);
                     }
@@ -471,7 +475,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
                 .examQuestionCount(a.getExamQuestionCount())
-                .timeLimitSeconds(a.getTimeLimitSeconds())
+                .timeLimitSeconds(getQuizTimeLimitSafely(a.getAssignmentType(), a.getTargetId()))
                 .submissionStatus(s.getStatus())
                 .score(s.getScore())
                 .messageCount(s.getMessageCount())
@@ -559,6 +563,20 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .vnQuizTotalCount(s.getVnQuizTotalCount())
                 .vnEndNodeId(s.getVnEndNodeId())
                 .build();
+    }
+
+    private Integer getQuizTimeLimitSafely(AssignmentType type, UUID targetId) {
+        if (type != AssignmentType.QUIZ_TEST || targetId == null || quizRepository == null) {
+            return null;
+        }
+        try {
+            return quizRepository.findById(targetId)
+                    .map(com.historytalk.entity.quiz.Quiz::getTimeLimitSeconds)
+                    .orElse(null);
+        } catch (Exception e) {
+            log.warn("Could not resolve quiz timeLimitSeconds for targetId={}: {}", targetId, e.getMessage());
+            return null;
+        }
     }
 
     private String getTargetTitleSafely(AssignmentType type, UUID targetId) {

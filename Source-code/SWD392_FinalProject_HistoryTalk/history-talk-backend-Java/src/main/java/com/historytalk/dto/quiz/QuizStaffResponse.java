@@ -42,6 +42,8 @@ public class QuizStaffResponse {
 
     private Boolean isPublished;
 
+    private Integer timeLimitSeconds;
+
     private ContentStatus status;
 
     private List<QuestionResponse> questions;
