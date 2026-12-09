@@ -12,6 +12,9 @@ import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MapPinRepository;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.security.ContentAccessPolicy;
+import com.historytalk.entity.enums.ContentScope;
+import com.historytalk.entity.school.School;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -43,6 +46,9 @@ class MapPinServiceImplTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private ContentAccessPolicy contentAccessPolicy;
 
     @InjectMocks
     private MapPinServiceImpl mapPinService;
@@ -367,6 +373,75 @@ class MapPinServiceImplTest {
 
         assertThat(response.getPinOwnerType()).isEqualTo("USER");
         verify(mapPinRepository).save(any(MapPin.class));
+    }
+
+    // ── Class-only local contexts: only their classes (and the school's teachers / admins) reach the pins ──
+
+    @Test
+    void getPins_studentOfAnotherClassOnClassOnlyContext_throwsNotFound() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        HistoricalContext classOnly = classOnlyContext(school);
+        User student = User.builder().uid(UUID.randomUUID()).school(school).build();
+        when(contextRepository.findById(classOnly.getContextId())).thenReturn(Optional.of(classOnly));
+        when(userRepository.findById(student.getUid())).thenReturn(Optional.of(student));
+        when(contentAccessPolicy.canView(classOnly, student, "SCHOOL_STUDENT")).thenReturn(false);
+
+        assertThatThrownBy(() -> mapPinService.getPins(
+                classOnly.getContextId().toString(), null, student.getUid().toString(), "SCHOOL_STUDENT"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).findVisiblePinsForUser(any(), any(), any());
+    }
+
+    @Test
+    void createPin_studentOfAnotherClassOnClassOnlyContext_throwsNotFound() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        HistoricalContext classOnly = classOnlyContext(school);
+        User student = User.builder().uid(UUID.randomUUID()).school(school).build();
+        when(contextRepository.findById(classOnly.getContextId())).thenReturn(Optional.of(classOnly));
+        when(userRepository.findById(student.getUid())).thenReturn(Optional.of(student));
+        when(contentAccessPolicy.canView(classOnly, student, "SCHOOL_STUDENT")).thenReturn(false);
+
+        assertThatThrownBy(() -> mapPinService.createPin(
+                classOnly.getContextId().toString(), createRequest(), student.getUid().toString(), "SCHOOL_STUDENT"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(mapPinRepository, never()).save(any());
+    }
+
+    @Test
+    void getPins_studentOfAssignedClassOnClassOnlyContext_returnsPins() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        HistoricalContext classOnly = classOnlyContext(school);
+        User student = User.builder().uid(UUID.randomUUID()).school(school).build();
+        when(contextRepository.findById(classOnly.getContextId())).thenReturn(Optional.of(classOnly));
+        when(userRepository.findById(student.getUid())).thenReturn(Optional.of(student));
+        when(contentAccessPolicy.canView(classOnly, student, "SCHOOL_STUDENT")).thenReturn(true);
+        when(mapPinRepository.findVisiblePinsForUser(classOnly.getContextId(), null, student.getUid())).thenReturn(List.of());
+
+        assertThat(mapPinService.getPins(
+                classOnly.getContextId().toString(), null, student.getUid().toString(), "SCHOOL_STUDENT")).isEmpty();
+    }
+
+    @Test
+    void getPins_teacherOfSchoolOnClassOnlyContext_skipsClassCheck() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        HistoricalContext classOnly = classOnlyContext(school);
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        when(contextRepository.findById(classOnly.getContextId())).thenReturn(Optional.of(classOnly));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+        when(mapPinRepository.findAdminPinsByContextAndYear(classOnly.getContextId(), null)).thenReturn(List.of());
+
+        assertThat(mapPinService.getPins(
+                classOnly.getContextId().toString(), null, teacher.getUid().toString(), "TEACHER")).isEmpty();
+        verify(contentAccessPolicy, never()).canView(any(HistoricalContext.class), any(User.class), any());
+    }
+
+    private HistoricalContext classOnlyContext(School school) {
+        return HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .isPublished(true)
+                .school(school)
+                .contentScope(ContentScope.CLASS_ONLY)
+                .build();
     }
 
     private HistoricalContext context(boolean published, LocalDateTime deletedAt) {
