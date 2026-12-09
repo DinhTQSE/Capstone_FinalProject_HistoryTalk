@@ -1,4 +1,4 @@
-# 📚 History Talk Backend - Historical Context API
+# 📚 History Talk Backend - Historical Context API.
 
 > Status note, verified 2026-05-28: this README is historical and partially stale.
 > Use `docs/PROJECT_HANDOFF.md`, `docs/API_CONTRACT.md`, and
