@@ -43,9 +43,10 @@ _NOT_IMAGE_PHRASES_RE = re.compile(
 )
 # "Ảnh này là sao?", "ảnh có ý nghĩa gì?" ask about the picture just shown; "có ảnh nào khác?" asks for new ones.
 _SHOWN_IMAGE_HINT_RE = re.compile(
-    r"(?<!\w)(?:này|đó|ấy|kia|trên|vừa rồi|vừa xong|ý nghĩa|là sao|là gì|nói gì|thể hiện|mô tả|miêu tả|giải thích)(?!\w)"
+    r"(?<!\w)(?:này|đó|ấy|kia|trên|dưới|đầu|cuối|thứ nhất|thứ hai|thứ ba|thứ \d|cả hai|cả ba|hai ảnh|\d ảnh|"
+    r"liên quan|giống|khác nhau|vừa rồi|vừa xong|ý nghĩa|là sao|là gì|nói gì|nói về|thể hiện|mô tả|miêu tả|giải thích)(?!\w)"
 )
-_MORE_IMAGES_RE = re.compile(r"(?<!\w)(?:ảnh nào|tranh nào|ảnh khác|tranh khác|thêm ảnh|có ảnh|những ảnh|các ảnh)(?!\w)")
+_MORE_IMAGES_RE = re.compile(r"(?<!\w)(?:ảnh nào|tranh nào|ảnh khác|tranh khác|thêm ảnh|có ảnh)(?!\w)")
 # A picture's chunk holds little more than its caption, so it scores low against "có ảnh nào không?":
 # when pictures are asked for, chunks with one are read straight from the vector search instead of the reranker.
 _IMAGE_SCAN_LIMIT = 40
@@ -330,17 +331,20 @@ def _asks_for_images(question: str) -> bool:
     return bool(_IMAGE_WORDS_RE.search(_NOT_IMAGE_PHRASES_RE.sub(" ", text)))
 
 
-def _shown_image_asked_about(question: str, message_history: List[MessageHistoryItem]) -> tuple[str, str] | None:
-    """(caption, url) of the picture the character showed last, when the question is about that picture."""
+def _shown_images_asked_about(question: str, message_history: List[MessageHistoryItem]) -> List[tuple[str, str]]:
+    """
+    (caption, url) of the pictures in the character's last reply that had any, top to bottom, when the question
+    is about them ("ảnh này", "ảnh dưới", "2 ảnh này"). Which of them is meant is left to the model.
+    """
     text = unicodedata.normalize("NFC", question.lower())
     if not _asks_for_images(question) or not _SHOWN_IMAGE_HINT_RE.search(text) or _MORE_IMAGES_RE.search(text):
-        return None
+        return []
     for item in reversed(message_history):
         if item.role.lower() == "assistant":
             shown = _COMPLETE_MD_IMG_RE.findall(item.content or "")
             if shown:
-                return shown[-1]
-    return None
+                return list(dict.fromkeys(shown))
+    return []
 
 
 def _contains_cjk(text: str) -> bool:
@@ -600,7 +604,7 @@ async def get_embeddings_batch(
     return results
 
 async def retrieve_history_context(
-    user_question: str, entity_ids: List[str], shown_image_url: str | None = None
+    user_question: str, entity_ids: List[str], shown_image_urls: List[str] | None = None
 ) -> tuple[str, List[str]]:
     """Retrieve history context from Supabase VectorChunk and rerank via the LLM server."""
     query_vector = await get_embedding_from_ollama(user_question)
@@ -642,7 +646,7 @@ async def retrieve_history_context(
             top_docs = texts[:2]
 
         if _asks_for_images(user_question):
-            image_docs = _image_chunks(query_vector, entity_ids, shown_image_url)
+            image_docs = _image_chunks(query_vector, entity_ids, shown_image_urls or [])
             top_docs = image_docs + [doc for doc in top_docs if doc not in image_docs]
 
         context_str = "\n\n".join(top_docs)
@@ -652,9 +656,9 @@ async def retrieve_history_context(
         raise RagUnavailableError("Không tra cứu được tư liệu lịch sử. Vui lòng thử lại sau.") from e
 
 
-def _image_chunks(query_vector: List[float], entity_ids: List[str], shown_image_url: str | None = None) -> List[str]:
+def _image_chunks(query_vector: List[float], entity_ids: List[str], shown_image_urls: List[str]) -> List[str]:
     """
-    Closest chunks that hold a picture, the one of the picture asked about first.
+    Closest chunks that hold a picture, those of the pictures asked about first.
     Pictures only add to an answer, so a failed lookup leaves them out.
     """
     try:
@@ -667,8 +671,7 @@ def _image_chunks(query_vector: List[float], entity_ids: List[str], shown_image_
         return []
     contents = [row.get("content") or "" for row in response.data or []]
     with_image = [content for content in contents if _RAG_IMAGE_URL_RE.search(content)]
-    if shown_image_url:
-        with_image.sort(key=lambda content: shown_image_url not in content)
+    with_image.sort(key=lambda content: not any(url in content for url in shown_image_urls))
     return with_image[:_MAX_IMAGE_CHUNKS]
 
 
@@ -851,7 +854,7 @@ def _expand_and_clean_reply_images(text: str, tag_to_url: dict[str, str], *, str
 
 
 def _build_final_user_content(
-    user_message: str, rag_context: str, self_pronoun: str = "ta", shown_image: str | None = None
+    user_message: str, rag_context: str, self_pronoun: str = "ta", shown_images: List[str] | None = None
 ) -> str:
     """Put the grounding rules next to the question, where the model follows them most closely."""
     if not rag_context:
@@ -868,9 +871,12 @@ def _build_final_user_content(
         else ""
     )
     shown_image_rule = (
-        f'6. Người dùng đang hỏi về ảnh {self_pronoun} vừa đưa ra: "{shown_image}". Trừ khi câu hỏi nêu tên ảnh khác, '
-        "chỉ nói về ảnh đó, không chèn ảnh khác.\n"
-        if shown_image
+        f"6. Người dùng đang hỏi về ảnh {self_pronoun} vừa đưa ra, theo thứ tự từ trên xuống:\n"
+        + "".join(f'   ({i}) "{caption}"\n' for i, caption in enumerate(shown_images, 1))
+        + '   "Ảnh này/ảnh trên/ảnh đầu" là ảnh (1); "ảnh dưới/ảnh cuối" là ảnh cuối cùng; "ảnh thứ n" là ảnh (n); '
+        '"2 ảnh/cả hai/các ảnh này" là tất cả các ảnh trên. Chỉ trả lời bằng lời về đúng (những) ảnh đó, '
+        "KHÔNG chèn lại ảnh và KHÔNG đưa ảnh khác.\n"
+        if shown_images
         else ""
     )
     return (
@@ -994,9 +1000,9 @@ async def generate_reply(
                 
     rag_context = ""
     quotes_used = []
-    shown_image = _shown_image_asked_about(user_message, message_history)
+    shown_images = _shown_images_asked_about(user_message, message_history)
     rag_context, quotes_used = await retrieve_history_context(
-        user_message, entity_ids, shown_image[1] if shown_image else None
+        user_message, entity_ids, [url for _, url in shown_images]
     )
     compressed_rag_context, img_tag_map = _compress_rag_images(rag_context)
     
@@ -1010,7 +1016,7 @@ async def generate_reply(
         
     # Inject RAG context vào câu hỏi cuối cùng để AI tập trung nhất
     final_user_content = _build_final_user_content(
-        user_message, compressed_rag_context, character_pronouns(character)[0], shown_image[0] if shown_image else None
+        user_message, compressed_rag_context, character_pronouns(character)[0], [caption for caption, _ in shown_images]
     )
 
     messages.append({"role": "user", "content": final_user_content})
@@ -1057,9 +1063,9 @@ async def generate_reply_stream(
     rag_context = ""
     quotes_used = []
     started_at = time.perf_counter()
-    shown_image = _shown_image_asked_about(user_message, message_history)
+    shown_images = _shown_images_asked_about(user_message, message_history)
     rag_context, quotes_used = await retrieve_history_context(
-        user_message, entity_ids, shown_image[1] if shown_image else None
+        user_message, entity_ids, [url for _, url in shown_images]
     )
     compressed_rag_context, img_tag_map = _compress_rag_images(rag_context)
     rag_seconds = time.perf_counter() - started_at
@@ -1072,7 +1078,7 @@ async def generate_reply_stream(
         
     # Inject RAG context vào câu hỏi cuối cùng để AI tập trung nhất
     final_user_content = _build_final_user_content(
-        user_message, compressed_rag_context, character_pronouns(character)[0], shown_image[0] if shown_image else None
+        user_message, compressed_rag_context, character_pronouns(character)[0], [caption for caption, _ in shown_images]
     )
 
     messages.append({"role": "user", "content": final_user_content})

@@ -775,38 +775,47 @@ def _history(*pairs):
     return [SimpleNamespace(role=role, content=content) for role, content in pairs]
 
 
-_SHOWN_STATUE = _history(
-    ("user", "có ảnh về ngài ko"),
-    ("assistant", "![Hình 5. Tượng đài Ngô Quyền - Hải Phòng](/historical-images/published/b.png)\nĐây là tượng đài ta."),
+_SHOWN_TWO = _history(
+    ("user", "có ảnh gì nổi bật về ngài ko"),
+    ("assistant", "![Hình 5. Tượng đài Ngô Quyền - Hải Phòng](/historical-images/published/b.png)\nĐây là tượng đài ta.\n"
+                  "![Hình 1. Bạch Đằng dậy sóng](/historical-images/published/a.jpg)\nTranh này vẽ sông Bạch Đằng."),
 )
+_BOTH = [("Hình 5. Tượng đài Ngô Quyền - Hải Phòng", "/historical-images/published/b.png"),
+         ("Hình 1. Bạch Đằng dậy sóng", "/historical-images/published/a.jpg")]
 
 
-@pytest.mark.parametrize("question", ["ảnh này là sao", "ý tôi là ảnh có ý nghĩa gì", "Bức tranh đó thể hiện điều gì?"])
-def test_follow_up_about_a_picture_points_at_the_one_just_shown(question):
-    assert service._shown_image_asked_about(question, _SHOWN_STATUE) == (
-        "Hình 5. Tượng đài Ngô Quyền - Hải Phòng", "/historical-images/published/b.png")
+@pytest.mark.parametrize(
+    "question",
+    ["ảnh này là sao", "ý tôi là ảnh có ý nghĩa gì", "2 ảnh này có liên quan gì với nhau ko", "ảnh dưới nói về gì",
+     "Bức tranh đó thể hiện điều gì?", "ảnh thứ hai là gì", "các ảnh trên giống nhau không"],
+)
+def test_follow_up_about_pictures_points_at_all_pictures_just_shown_in_order(question):
+    assert service._shown_images_asked_about(question, _SHOWN_TWO) == _BOTH
 
 
 @pytest.mark.parametrize("question", ["Có ảnh nào khác không?", "Cho ta xem thêm ảnh", "Tướng địch là ai?"])
 def test_asking_for_more_pictures_or_other_things_points_at_none(question):
-    assert service._shown_image_asked_about(question, _SHOWN_STATUE) is None
+    assert service._shown_images_asked_about(question, _SHOWN_TWO) == []
 
 
 def test_no_picture_shown_yet_points_at_none():
-    assert service._shown_image_asked_about("ảnh này là sao", _history(("assistant", "Ta là Ngô Quyền."))) is None
+    assert service._shown_images_asked_about("ảnh này là sao", _history(("assistant", "Ta là Ngô Quyền."))) == []
 
 
-def test_picture_asked_about_comes_first_among_picture_chunks(monkeypatch):
+def test_pictures_asked_about_come_first_among_picture_chunks(monkeypatch):
     _stub_chunks_with_pictures(monkeypatch)
 
     _, top_docs = asyncio.run(service.retrieve_history_context(
-        "ảnh này là sao", ["char-1"], "/historical-images/published/b.png"))
+        "ảnh này là sao", ["char-1"], ["/historical-images/published/b.png"]))
 
     assert "Tượng đài Ngô Quyền" in top_docs[0]
 
 
-def test_rag_rules_name_the_picture_asked_about_and_require_words_with_pictures():
-    content = service._build_final_user_content("ảnh này là sao", "![Hình 5]({{IMG_1}})", "ta", "Hình 5. Tượng đài")
-    assert 'vừa đưa ra: "Hình 5. Tượng đài"' in content
+def test_rag_rules_number_the_pictures_asked_about_and_forbid_showing_them_again():
+    content = service._build_final_user_content(
+        "ảnh dưới nói về gì", "![Hình 5]({{IMG_1}})", "ta", ["Hình 5. Tượng đài", "Hình 1. Bạch Đằng dậy sóng"])
+    assert '(1) "Hình 5. Tượng đài"' in content and '(2) "Hình 1. Bạch Đằng dậy sóng"' in content
+    assert '"ảnh dưới/ảnh cuối" là ảnh cuối cùng' in content
+    assert "KHÔNG chèn lại ảnh" in content
     assert "KHÔNG trả lời chỉ có ảnh" in content
-    assert "vừa đưa ra" not in service._build_final_user_content("Có ảnh nào không?", "![Hình 5]({{IMG_1}})")
+    assert "chèn lại ảnh" not in service._build_final_user_content("Có ảnh nào không?", "![Hình 5]({{IMG_1}})")
