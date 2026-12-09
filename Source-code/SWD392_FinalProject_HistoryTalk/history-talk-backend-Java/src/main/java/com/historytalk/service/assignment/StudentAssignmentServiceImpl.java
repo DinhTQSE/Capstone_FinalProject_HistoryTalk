@@ -208,10 +208,26 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                     if (quizSession.getEndTime() == null) {
                         throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
                     }
+
+                    if (assignment.getTimeLimitSeconds() != null
+                            && (quizSession.getLimitedTime() == null
+                                || quizSession.getLimitedTime() > assignment.getTimeLimitSeconds())) {
+                        throw new InvalidRequestException(
+                                "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bài tập ("
+                                        + Math.max(1, assignment.getTimeLimitSeconds() / 60) + " phút)");
+                    }
                 } else {
                     List<QuizSession> completedSessions = quizSessionRepository.findCompletedByQuizAndUser(assignment.getTargetId(), studentUid);
+                    if (assignment.getTimeLimitSeconds() != null) {
+                        completedSessions = completedSessions.stream()
+                                .filter(s -> s.getLimitedTime() != null && s.getLimitedTime() <= assignment.getTimeLimitSeconds())
+                                .toList();
+                    }
                     if (completedSessions.isEmpty()) {
-                        throw new InvalidRequestException("Bạn chưa hoàn thành bài làm trắc nghiệm nào cho bộ câu hỏi được giao");
+                        String msg = assignment.getTimeLimitSeconds() != null
+                                ? "Bạn chưa hoàn thành bài làm trắc nghiệm nào tuân thủ giới hạn thời gian của bài tập"
+                                : "Bạn chưa hoàn thành bài làm trắc nghiệm nào cho bộ câu hỏi được giao";
+                        throw new InvalidRequestException(msg);
                     }
                     quizSession = completedSessions.get(0);
                 }
@@ -455,6 +471,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
                 .examQuestionCount(a.getExamQuestionCount())
+                .timeLimitSeconds(a.getTimeLimitSeconds())
                 .submissionStatus(s.getStatus())
                 .score(s.getScore())
                 .messageCount(s.getMessageCount())

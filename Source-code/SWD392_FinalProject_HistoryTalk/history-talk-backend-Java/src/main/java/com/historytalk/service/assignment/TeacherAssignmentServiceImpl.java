@@ -56,6 +56,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int MIN_EXAM_QUESTION_COUNT = 3;
     private static final int MAX_EXAM_QUESTION_COUNT = 10;
+    private static final int MIN_QUIZ_TIME_LIMIT_SECONDS = 60;
+    private static final int MAX_QUIZ_TIME_LIMIT_SECONDS = 10_800;
     private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
 
     private final AssignmentRepository assignmentRepository;
@@ -90,7 +92,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         ensureClassCanView(request.getAssignmentType(), request.getTargetId(), classroom);
 
         // 3. Validate Deadline
-        if (!request.getDeadline().isAfter(LocalDateTime.now())) {
+        if (!request.getDeadline().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
             throw new InvalidRequestException("Hạn nộp bài phải ở thời điểm tương lai");
         }
 
@@ -116,6 +118,12 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             validateExamQuestionCount(examQuestionCount);
         }
 
+        Integer timeLimitSeconds = null;
+        if (request.getAssignmentType() == AssignmentType.QUIZ_TEST && request.getTimeLimitSeconds() != null) {
+            validateQuizTimeLimitSeconds(request.getTimeLimitSeconds());
+            timeLimitSeconds = request.getTimeLimitSeconds();
+        }
+
         User teacher = userRepository.findById(teacherUid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin Giáo viên"));
 
@@ -130,6 +138,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(request.getDeadline())
                 .minRequirement(minRequirement)
                 .examQuestionCount(examQuestionCount)
+                .timeLimitSeconds(timeLimitSeconds)
                 .status(AssignmentStatus.ACTIVE)
                 .build();
 
@@ -167,6 +176,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(savedAssignment.getDeadline())
                 .minRequirement(savedAssignment.getMinRequirement())
                 .examQuestionCount(savedAssignment.getExamQuestionCount())
+                .timeLimitSeconds(savedAssignment.getTimeLimitSeconds())
                 .status(savedAssignment.getStatus())
                 .totalStudents(submissions.size())
                 .submittedCount(0)
@@ -256,6 +266,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         .deadline(a.getDeadline())
                         .minRequirement(a.getMinRequirement())
                         .examQuestionCount(a.getExamQuestionCount())
+                        .timeLimitSeconds(a.getTimeLimitSeconds())
                         .status(a.getStatus())
                         .totalStudents(total)
                         .submittedCount(submitted)
@@ -316,6 +327,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(assignment.getDeadline())
                 .minRequirement(assignment.getMinRequirement())
                 .examQuestionCount(assignment.getExamQuestionCount())
+                .timeLimitSeconds(assignment.getTimeLimitSeconds())
                 .status(assignment.getStatus())
                 .totalAssignedStudents(submissions.size())
                 .totalSubmittedStudents(submittedCount)
@@ -355,6 +367,14 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             validateExamQuestionCount(request.getExamQuestionCount());
             assignment.setExamQuestionCount(request.getExamQuestionCount());
         }
+        if (request.getTimeLimitSeconds() != null && assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
+            if (request.getTimeLimitSeconds() == 0) {
+                assignment.setTimeLimitSeconds(null);
+            } else {
+                validateQuizTimeLimitSeconds(request.getTimeLimitSeconds());
+                assignment.setTimeLimitSeconds(request.getTimeLimitSeconds());
+            }
+        }
         if (request.getStatus() != null) {
             if (request.getStatus() == AssignmentStatus.ACTIVE && assignment.getAssignmentType() != null) {
                 validateAndGetTargetTitle(assignment.getAssignmentType(), assignment.getTargetId(), schoolId);
@@ -367,7 +387,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         if (request.getDeadline() != null) {
             LocalDateTime oldDeadline = assignment.getDeadline();
             LocalDateTime newDeadline = request.getDeadline();
-            if (!newDeadline.isAfter(LocalDateTime.now())) {
+            if (!newDeadline.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
                 throw new InvalidRequestException("Hạn nộp mới phải ở tương lai");
             }
             assignment.setDeadline(newDeadline);
@@ -713,6 +733,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
                 .examQuestionCount(a.getExamQuestionCount())
+                .timeLimitSeconds(a.getTimeLimitSeconds())
                 .status(a.getStatus())
                 .totalStudents(total)
                 .submittedCount(submitted)
@@ -746,6 +767,15 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         }
         if (count > MAX_EXAM_QUESTION_COUNT) {
             throw new InvalidRequestException("Số câu vấn đáp tối đa là " + MAX_EXAM_QUESTION_COUNT);
+        }
+    }
+
+    private void validateQuizTimeLimitSeconds(int seconds) {
+        if (seconds < MIN_QUIZ_TIME_LIMIT_SECONDS) {
+            throw new InvalidRequestException("Thời gian làm bài tối thiểu là " + MIN_QUIZ_TIME_LIMIT_SECONDS + " giây (1 phút)");
+        }
+        if (seconds > MAX_QUIZ_TIME_LIMIT_SECONDS) {
+            throw new InvalidRequestException("Thời gian làm bài tối đa là " + MAX_QUIZ_TIME_LIMIT_SECONDS + " giây (180 phút)");
         }
     }
 
