@@ -35,6 +35,17 @@ _BROAD_QUESTION_KEYWORDS = (
     "ke lai", "dien bien", "trinh bay", "phan tich", "so sanh", "ca tran", "ca cuoc",
 )
 
+# Words of a question about pictures, and compounds that only look like them ("chiến tranh", "tình hình").
+_IMAGE_WORDS_RE = re.compile(r"(?<!\w)(?:ảnh|hình|tranh|lược đồ|bản đồ|tượng|chân dung|minh họa|minh hoạ)(?!\w)")
+_NOT_IMAGE_PHRASES_RE = re.compile(
+    r"(?<!\w)(?:chiến tranh|đấu tranh|cạnh tranh|tranh giành|tranh chấp|tranh luận|tình hình|địa hình|hình thức|"
+    r"hình thành|hình phạt|hình như|hiện tượng|tượng trưng|biểu tượng|ấn tượng|đối tượng)(?!\w)"
+)
+# A picture's chunk holds little more than its caption, so it scores low against "có ảnh nào không?":
+# when pictures are asked for, chunks with one are read straight from the vector search instead of the reranker.
+_IMAGE_SCAN_LIMIT = 40
+_MAX_IMAGE_CHUNKS = 5
+
 
 class SpeechUnavailableError(Exception):
     """The TTS server could not produce audio."""
@@ -307,6 +318,11 @@ def _is_broad_question(question: str) -> bool:
     decomposed = unicodedata.normalize("NFD", question.lower().replace("đ", "d"))
     plain = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
     return any(keyword in plain for keyword in _BROAD_QUESTION_KEYWORDS)
+
+
+def _asks_for_images(question: str) -> bool:
+    text = unicodedata.normalize("NFC", question.lower())
+    return bool(_IMAGE_WORDS_RE.search(_NOT_IMAGE_PHRASES_RE.sub(" ", text)))
 
 
 def _contains_cjk(text: str) -> bool:
@@ -604,12 +620,30 @@ async def retrieve_history_context(user_question: str, entity_ids: List[str]) ->
         except Exception as e:
             logger.error(f"Rerank API failed: {e}. Fallback to top 2.")
             top_docs = texts[:2]
-            
+
+        if _asks_for_images(user_question):
+            image_docs = _image_chunks(query_vector, entity_ids)
+            top_docs = image_docs + [doc for doc in top_docs if doc not in image_docs]
+
         context_str = "\n\n".join(top_docs)
         return context_str, top_docs
     except Exception as e:
         logger.error(f"Supabase RPC error: {e}")
         raise RagUnavailableError("Không tra cứu được tư liệu lịch sử. Vui lòng thử lại sau.") from e
+
+
+def _image_chunks(query_vector: List[float], entity_ids: List[str]) -> List[str]:
+    """Closest chunks that hold a picture. Pictures only add to an answer, so a failed lookup leaves them out."""
+    try:
+        response = supabase.schema(settings.SUPABASE_SCHEMA).rpc(
+            "match_history_chunks",
+            {"query_embedding": query_vector, "match_limit": _IMAGE_SCAN_LIMIT, "filter_entity_ids": entity_ids},
+        ).execute()
+    except Exception as e:
+        logger.warning(f"Could not look up picture chunks: {e}")
+        return []
+    contents = [row.get("content") or "" for row in response.data or []]
+    return [content for content in contents if _RAG_IMAGE_URL_RE.search(content)][:_MAX_IMAGE_CHUNKS]
 
 
 _RAG_IMAGE_URL_RE = re.compile(
@@ -817,6 +851,9 @@ def _build_final_user_content(user_message: str, rag_context: str, self_pronoun:
         f"'{self_pronoun} không còn nhớ rõ chi tiết', hoặc nói 'Sử sách không ghi chép rõ'.\n"
         "3. Không lặp lại y hệt câu trả lời trước đó.\n"
         "4. Nếu người dùng hỏi xem ảnh/bản đồ và trong DỮ LIỆU THAM KHẢO có mã ảnh dạng {{IMG_1}}, {{IMG_2}}..., HÃY chèn đúng mã đó trên cùng 1 dòng: ![Tên ảnh]({{IMG_1}}). KHÔNG tự bịa URL ngoài.\n"
+        "   Hỏi có ảnh/tranh/lược đồ nào thì chọn những ảnh trong dữ liệu hợp với câu hỏi nhất và chèn chúng. "
+        "Hỏi một ảnh có ý nghĩa gì thì giải thích từ tên ảnh, phần [TƯ LIỆU HÌNH ẢNH] nếu có và đoạn văn ngay cạnh ảnh. "
+        "Ảnh có trong dữ liệu thì KHÔNG được trả lời 'Sử sách không ghi chép rõ' về ảnh đó.\n"
         f"{broad_rule}\n"
         f"CÂU HỎI CỦA NGƯỜI DÙNG: {user_message}"
     )

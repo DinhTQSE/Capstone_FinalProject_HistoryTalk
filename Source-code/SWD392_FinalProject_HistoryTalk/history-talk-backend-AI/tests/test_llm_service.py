@@ -356,6 +356,57 @@ def test_fact_question_stays_empty_when_reranker_keeps_nothing(monkeypatch):
     assert top_docs == []
 
 
+@pytest.mark.parametrize(
+    "question",
+    ["Có ảnh nào nổi bật về trận đánh này không?", "Có ảnh của ông không, cho ta xem với",
+     "Bức tranh Bạch Đằng dậy sóng có ý nghĩa gì?", "Cho xem lược đồ trận này", "Tượng đài của ngài ở đâu?"],
+)
+def test_questions_about_pictures_are_recognized(question):
+    assert service._asks_for_images(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Chiến tranh kéo dài bao lâu?", "Tình hình quân Nam Hán ra sao?", "Địa hình sông Bạch Đằng thế nào?",
+     "Hình như ông là con rể Dương Đình Nghệ?", "Ông là anh hùng dân tộc phải không?"],
+)
+def test_questions_that_only_look_like_picture_questions_are_not(question):
+    assert not service._asks_for_images(question)
+
+
+def _stub_chunks_with_pictures(monkeypatch):
+    rows = [{"content": "Đoạn 1"},
+            {"content": "Mở bài ![Hình 1. Bạch Đằng dậy sóng](/historical-images/published/a.jpg) tiếp"},
+            {"content": "Đoạn 3"},
+            {"content": "![Hình 5. Tượng đài Ngô Quyền](/historical-images/published/b.png)"}]
+    _stub_rerank(monkeypatch, [])
+    fake_rpc = lambda name, params: SimpleNamespace(execute=lambda: SimpleNamespace(data=rows))
+    monkeypatch.setattr(service, "supabase", SimpleNamespace(schema=lambda name: SimpleNamespace(rpc=fake_rpc)))
+
+
+def test_picture_question_gets_the_picture_chunks_the_reranker_dropped(monkeypatch):
+    _stub_chunks_with_pictures(monkeypatch)
+
+    context, top_docs = asyncio.run(service.retrieve_history_context("Có ảnh nào nổi bật không?", ["char-1"]))
+
+    assert len(top_docs) == 2
+    assert all("/historical-images/" in doc for doc in top_docs)
+    assert "Hình 5. Tượng đài Ngô Quyền" in context
+
+
+def test_other_questions_do_not_get_picture_chunks(monkeypatch):
+    _stub_chunks_with_pictures(monkeypatch)
+
+    _, top_docs = asyncio.run(service.retrieve_history_context("Tướng địch là ai?", ["char-1"]))
+
+    assert top_docs == []
+
+
+def test_rag_rules_forbid_denying_a_picture_in_the_documents():
+    content = service._build_final_user_content("Bức tranh này có ý nghĩa gì?", "![Hình 1]({{IMG_1}})")
+    assert "KHÔNG được trả lời 'Sử sách không ghi chép rõ' về ảnh đó" in content
+
+
 def test_broad_question_may_answer_longer():
     assert "200 từ" in service._build_final_user_content("Tóm tắt cả trận đánh", "Tư liệu")
     assert "200 từ" not in service._build_final_user_content("Tướng địch là ai?", "Tư liệu")
