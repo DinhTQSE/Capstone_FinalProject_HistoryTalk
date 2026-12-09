@@ -39,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 /**
  * LLM calls take seconds and the connection pool is small, so no transaction stays open across them:
@@ -54,6 +55,12 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     private static final String NO_CONTEXT_ID = "00000000-0000-0000-0000-000000000000";
     private static final long TURN_TIMEOUT_SECONDS = 180;
     private static final int MAX_CONVERSATION_SOURCES = 30;
+    private static final int MIN_CONVERSATION_SOURCE_CHARS = 80;
+    /** A picture in a reply keeps only its caption, e.g. "(Hình 5. Tượng đài Ngô Quyền)". */
+    private static final Pattern MARKDOWN_IMAGE = Pattern.compile("!\\[([^\\]]*)\\]\\([^)]*\\)");
+    /** Replies that only say the documents do not tell, which leave nothing to ask about. */
+    private static final Pattern NOTHING_RECORDED = Pattern.compile(
+            "không ghi chép rõ|không còn nhớ rõ|không nhớ rõ", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private final MessageRepository messageRepository;
     private final ChatSessionRepository chatSessionRepository;
@@ -340,8 +347,10 @@ public class ExamSessionServiceImpl implements ExamSessionService {
     }
 
     /**
-     * The document excerpts the character answered with in the chat an exam was started from, so the questions
-     * are about what the learner just heard while still coming from the documents.
+     * What the character actually told the learner in the chat an exam was started from, so every question is about
+     * something the learner heard. A document excerpt the reply was drawn from often holds more than was said, so
+     * the reply itself is the source. Only replies grounded in documents count, and not those that only admit the
+     * documents say nothing; when too few are left, the AI service asks about the rest of the documents.
      */
     private List<String> conversationSources(UUID sourceSessionId) {
         if (sourceSessionId == null) {
@@ -349,20 +358,30 @@ public class ExamSessionServiceImpl implements ExamSessionService {
         }
         Set<String> sources = new LinkedHashSet<>();
         for (Message message : messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(sourceSessionId, false)) {
-            if (!Boolean.TRUE.equals(message.getIsFromAi()) || message.getQuotes() == null) {
+            if (!Boolean.TRUE.equals(message.getIsFromAi()) || !hasQuotes(message)) {
                 continue;
             }
-            try {
-                for (String quote : objectMapper.readValue(message.getQuotes(), new TypeReference<List<String>>() {})) {
-                    if (quote != null && !quote.isBlank()) {
-                        sources.add(quote.trim());
-                    }
-                }
-            } catch (JsonProcessingException e) {
-                log.warn("Skipping unreadable quotes of message {}: {}", message.getMessageId(), e.getMessage());
+            String said = MARKDOWN_IMAGE.matcher(message.getContent() == null ? "" : message.getContent())
+                    .replaceAll("($1)")
+                    .trim();
+            if (said.length() >= MIN_CONVERSATION_SOURCE_CHARS && !NOTHING_RECORDED.matcher(said).find()) {
+                sources.add(said);
             }
         }
         return sources.stream().limit(MAX_CONVERSATION_SOURCES).toList();
+    }
+
+    private boolean hasQuotes(Message message) {
+        if (message.getQuotes() == null) {
+            return false;
+        }
+        try {
+            return objectMapper.readValue(message.getQuotes(), new TypeReference<List<String>>() {}).stream()
+                    .anyMatch(quote -> quote != null && !quote.isBlank());
+        } catch (JsonProcessingException e) {
+            log.warn("Skipping unreadable quotes of message {}: {}", message.getMessageId(), e.getMessage());
+            return false;
+        }
     }
 
     private ChatSession loadSession(UUID sessionId) {

@@ -119,22 +119,47 @@ class ExamSessionServiceImplTest {
         assertThat(message.getQuotes()).isNull();
     }
 
+    private static final String STAKES = "Ta sai người đóng cọc gỗ đầu nhọn bịt sắt ngầm dưới lòng sông Bạch Đằng, "
+            + "đợi nước triều rút thì thuyền giặc mắc cọc.";
+    private static final String STATUE = "Đây là tượng đài ta tại Hải Phòng, ghi nhớ công đức người đánh tan quân "
+            + "Nam Hán trên sông Bạch Đằng.";
+
     @Test
-    void examFromAChatAsksAboutTheExcerptsThatChatQuoted() {
+    void examFromAChatAsksAboutWhatTheCharacterActuallySaid() {
         UUID chatId = UUID.randomUUID();
         session.setSourceSessionId(chatId);
         when(messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(chatId, false)).thenReturn(List.of(
+                Message.builder().isFromAi(true).content("Ta là Ngô Quyền, người đã đánh tan quân Nam Hán trên sông "
+                        + "Bạch Đằng năm 938, mở ra nền độc lập lâu dài cho dân tộc.").build(),
                 Message.builder().isFromAi(false).content("Hỏi").build(),
-                Message.builder().isFromAi(true).quotes("[\"Tư liệu A\",\"Tư liệu B\"]").build(),
-                Message.builder().isFromAi(true).quotes("[\"Tư liệu B\",\" \"]").build(),
-                Message.builder().isFromAi(true).build()));
+                Message.builder().isFromAi(true).content(STAKES).quotes("[\"Tư liệu A\"]").build(),
+                Message.builder().isFromAi(true).content(STAKES).quotes("[\"Tư liệu B\"]").build(),
+                Message.builder().isFromAi(true).content("![Hình 5. Tượng đài Ngô Quyền](/historical-images/published/b.png)\n"
+                        + STATUE).quotes("[\"Tư liệu C\"]").build()));
         when(aiServiceClient.generateExamQuestion(anyString(), anyString(), any(), any(), any(), any(),
-                eq(List.of("Tư liệu A", "Tư liệu B"))))
-                .thenReturn(new ExamQuestionResult("Ta dùng kế gì?", "Cọc gỗ", "Tư liệu A", USAGE));
+                eq(List.of(STAKES, "(Hình 5. Tượng đài Ngô Quyền)\n" + STATUE))))
+                .thenReturn(new ExamQuestionResult("Ta dùng kế gì?", "Cọc gỗ", STAKES, USAGE));
 
         Message message = service.startExam(session.getSessionId());
 
         assertThat(message.getContent()).contains("về những điều chúng ta vừa trò chuyện");
+    }
+
+    @Test
+    void repliesThatAdmitTheDocumentsSayNothingOrAreTooShortAreNotAskedAbout() {
+        UUID chatId = UUID.randomUUID();
+        session.setSourceSessionId(chatId);
+        when(messageRepository.findByChatSessionSessionIdOrderByTimestampAsc(chatId, false)).thenReturn(List.of(
+                Message.builder().isFromAi(true).content("Sử sách không ghi chép rõ về thanh gươm ấy, ta cũng không "
+                        + "còn nhớ rõ chi tiết của trận đánh năm xưa trên sông.").quotes("[\"Tư liệu A\"]").build(),
+                Message.builder().isFromAi(true).content("Đúng vậy.").quotes("[\"Tư liệu B\"]").build(),
+                Message.builder().isFromAi(true).content(STAKES).quotes("[\" \"]").build()));
+        when(aiServiceClient.generateExamQuestion(anyString(), anyString(), any(), any(), any(), any(), eq(List.of())))
+                .thenReturn(new ExamQuestionResult("Ta dùng kế gì?", "Cọc gỗ", "Tư liệu", USAGE));
+
+        service.startExam(session.getSessionId());
+
+        verify(aiServiceClient).generateExamQuestion(anyString(), anyString(), any(), any(), any(), any(), eq(List.of()));
     }
 
     @Test
