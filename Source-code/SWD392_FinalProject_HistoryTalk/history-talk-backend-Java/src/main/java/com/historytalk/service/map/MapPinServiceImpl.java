@@ -1,5 +1,7 @@
 package com.historytalk.service.map;
 
+import com.historytalk.entity.enums.ContentScope;
+import com.historytalk.security.ContentAccessPolicy;
 import com.historytalk.dto.map.CreateMapPinRequest;
 import com.historytalk.dto.map.MapPinResponse;
 import com.historytalk.dto.map.UpdateMapPinRequest;
@@ -32,6 +34,7 @@ public class MapPinServiceImpl implements MapPinService {
     private final MapPinRepository    mapPinRepository;
     private final HistoricalContextRepository contextRepository;
     private final UserRepository      userRepository;
+    private final ContentAccessPolicy contentAccessPolicy;
 
     // ─────────────────────────────────────────────────────────────────────────
     // GET – role-aware pin loading
@@ -298,17 +301,24 @@ public class MapPinServiceImpl implements MapPinService {
         if (context == null || context.getSchool() == null || isAdminRole(role)) {
             return;
         }
-        UUID userSchoolId = null;
+        User caller = null;
         if (callerId != null) {
             try {
-                userSchoolId = userRepository.findById(UUID.fromString(callerId))
-                        .map(User::getSchool)
-                        .map(com.historytalk.entity.school.School::getId)
-                        .orElse(null);
+                caller = userRepository.findById(UUID.fromString(callerId)).orElse(null);
             } catch (Exception ignored) {
             }
         }
+        UUID userSchoolId = caller != null && caller.getSchool() != null ? caller.getSchool().getId() : null;
         if (userSchoolId == null || !userSchoolId.equals(context.getSchool().getId())) {
+            throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
+        }
+        // A class-only context belongs to its classes: students of the school's other classes must not read its
+        // pins (titles, narration) or pin on it either. Same rule as the context itself (ContentAccessPolicy).
+        // Teachers and School Admins manage pins and keep their access.
+        if (context.getContentScope() == ContentScope.CLASS_ONLY
+                && !"TEACHER".equalsIgnoreCase(role)
+                && !"SCHOOL_ADMIN".equalsIgnoreCase(role)
+                && !contentAccessPolicy.canView(context, caller, role)) {
             throw new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId);
         }
     }
