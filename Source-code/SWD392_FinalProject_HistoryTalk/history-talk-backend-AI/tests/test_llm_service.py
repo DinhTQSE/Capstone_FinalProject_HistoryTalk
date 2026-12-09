@@ -134,7 +134,7 @@ def test_only_the_best_reranked_chunks_reach_the_prompt(monkeypatch):
 def test_chat_prompt_is_sent_as_a_system_message(monkeypatch):
     captured = {}
 
-    async def fake_retrieve(question, entity_ids):
+    async def fake_retrieve(question, entity_ids, shown_image_url=None):
         return "", []
 
     async def fake_llm(messages, expect_json=True, temperature=None):
@@ -154,7 +154,7 @@ def test_chat_prompt_is_sent_as_a_system_message(monkeypatch):
 
 
 def test_stream_forwards_chunks_without_artificial_delay(monkeypatch):
-    async def fake_retrieve(question, entity_ids):
+    async def fake_retrieve(question, entity_ids, shown_image_url=None):
         return "", []
 
     async def fake_stream(messages, temperature=None):
@@ -189,7 +189,7 @@ def _character():
 def test_answer_without_documents_is_still_told_not_to_invent(monkeypatch):
     captured = {}
 
-    async def fake_retrieve(question, entity_ids):
+    async def fake_retrieve(question, entity_ids, shown_image_url=None):
         return "", []
 
     async def fake_llm(messages, expect_json=True, temperature=None):
@@ -242,7 +242,7 @@ def test_unreachable_llm_server_is_not_retried(monkeypatch):
 
 
 def test_reply_survives_when_suggestions_fail(monkeypatch):
-    async def fake_retrieve(question, entity_ids):
+    async def fake_retrieve(question, entity_ids, shown_image_url=None):
         return "", []
 
     async def fake_llm(messages, expect_json=True, temperature=None):
@@ -282,7 +282,7 @@ def test_suggestions_are_cleaned_of_numbering(monkeypatch):
 
 
 def test_stream_stops_with_an_error_when_documents_cannot_be_searched(monkeypatch):
-    async def fake_retrieve(question, entity_ids):
+    async def fake_retrieve(question, entity_ids, shown_image_url=None):
         raise service.RagUnavailableError("Không tra cứu được tư liệu")
 
     monkeypatch.setattr(service, "retrieve_history_context", fake_retrieve)
@@ -652,7 +652,7 @@ def test_short_lines_ending_like_sentences_are_not_headings():
 
 
 def _run_stream_with_chunks(monkeypatch, rag_context: str, llm_chunks: list[str]) -> list[str]:
-    async def fake_retrieve(query, entity_ids):
+    async def fake_retrieve(query, entity_ids, shown_image_url=None):
         return rag_context, [rag_context] if rag_context else []
 
     async def fake_stream(messages, temperature):
@@ -769,3 +769,44 @@ def test_stream_strips_hallucinated_image_url_mid_stream(monkeypatch):
     assert not any("evil.example" in c or "![" in c for c in emitted)
     assert "".join(emitted) == "Ta kể ngươi nghe  về trận đánh."
 
+
+
+def _history(*pairs):
+    return [SimpleNamespace(role=role, content=content) for role, content in pairs]
+
+
+_SHOWN_STATUE = _history(
+    ("user", "có ảnh về ngài ko"),
+    ("assistant", "![Hình 5. Tượng đài Ngô Quyền - Hải Phòng](/historical-images/published/b.png)\nĐây là tượng đài ta."),
+)
+
+
+@pytest.mark.parametrize("question", ["ảnh này là sao", "ý tôi là ảnh có ý nghĩa gì", "Bức tranh đó thể hiện điều gì?"])
+def test_follow_up_about_a_picture_points_at_the_one_just_shown(question):
+    assert service._shown_image_asked_about(question, _SHOWN_STATUE) == (
+        "Hình 5. Tượng đài Ngô Quyền - Hải Phòng", "/historical-images/published/b.png")
+
+
+@pytest.mark.parametrize("question", ["Có ảnh nào khác không?", "Cho ta xem thêm ảnh", "Tướng địch là ai?"])
+def test_asking_for_more_pictures_or_other_things_points_at_none(question):
+    assert service._shown_image_asked_about(question, _SHOWN_STATUE) is None
+
+
+def test_no_picture_shown_yet_points_at_none():
+    assert service._shown_image_asked_about("ảnh này là sao", _history(("assistant", "Ta là Ngô Quyền."))) is None
+
+
+def test_picture_asked_about_comes_first_among_picture_chunks(monkeypatch):
+    _stub_chunks_with_pictures(monkeypatch)
+
+    _, top_docs = asyncio.run(service.retrieve_history_context(
+        "ảnh này là sao", ["char-1"], "/historical-images/published/b.png"))
+
+    assert "Tượng đài Ngô Quyền" in top_docs[0]
+
+
+def test_rag_rules_name_the_picture_asked_about_and_require_words_with_pictures():
+    content = service._build_final_user_content("ảnh này là sao", "![Hình 5]({{IMG_1}})", "ta", "Hình 5. Tượng đài")
+    assert 'vừa đưa ra: "Hình 5. Tượng đài"' in content
+    assert "KHÔNG trả lời chỉ có ảnh" in content
+    assert "vừa đưa ra" not in service._build_final_user_content("Có ảnh nào không?", "![Hình 5]({{IMG_1}})")
