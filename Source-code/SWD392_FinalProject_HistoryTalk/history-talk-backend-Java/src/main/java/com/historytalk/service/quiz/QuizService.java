@@ -18,6 +18,9 @@ public interface QuizService {
 
     QuizStartResponse startQuiz(String quizId, UUID userId, Integer limitedTime);
 
+    /** The questions of a session the user already started (same shape as {@link #startQuiz}). */
+    QuizStartResponse resumeQuiz(UUID sessionId, UUID userId);
+
     QuizSubmitResponse submitQuiz(QuizSubmitRequest request, UUID userId);
 
     PaginatedResponse<QuizHistoryResponse> getQuizHistory(UUID userId, Pageable pageable);

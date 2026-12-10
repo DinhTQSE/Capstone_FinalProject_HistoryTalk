@@ -33,6 +33,9 @@ import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.QuestionRepository;
 import com.historytalk.repository.QuizRepository;
 import com.historytalk.repository.QuizSessionRepository;
+import com.historytalk.service.quiz.QuizService;
+import com.historytalk.dto.assignment.AssignmentQuizSessionResponse;
+import com.historytalk.dto.quiz.QuizStartResponse;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.assignment.AssignmentAntiCheatLogRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
@@ -67,6 +70,8 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     private static final int HEARTBEAT_JITTER_BUFFER_SECONDS = 2;
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int DEFAULT_VN_MIN_SECONDS = 30;
+    /** Same grace as QuizServiceImpl.submitQuiz: a session is over 60 s after its time limit. */
+    private static final int QUIZ_SUBMIT_GRACE_SECONDS = 60;
     private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
 
     private final AssignmentRepository assignmentRepository;
@@ -78,6 +83,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     private final QuizRepository quizRepository;
     private final QuestionRepository questionRepository;
     private final QuizSessionRepository quizSessionRepository;
+    private final QuizService quizService;
     private final MessageRepository messageRepository;
     private final ChatSessionRepository chatSessionRepository;
 
@@ -159,6 +165,79 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
 
     @Override
     @Transactional
+    public AssignmentQuizSessionResponse openQuizSession(UUID assignmentId, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID studentUid = UUID.fromString(userPrincipal.getUid());
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ARCHIVED) {
+            throw new InvalidRequestException("Bài tập này đã đóng, không thể bắt đầu làm bài nữa");
+        }
+        if (assignment.getAssignmentType() != AssignmentType.QUIZ_TEST || assignment.getTargetId() == null) {
+            throw new InvalidRequestException("Bài tập này không phải bài kiểm tra trắc nghiệm");
+        }
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
+        }
+        if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
+            throw new InvalidRequestException("Bạn đã nộp bài tập này rồi");
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        QuizSession session = submission.getQuizSession();
+        boolean resumed = session != null;
+        QuizStartResponse quiz;
+        if (resumed) {
+            if (session.getEndTime() != null) {
+                throw new InvalidRequestException(
+                        "Bạn đã làm xong lượt làm bài của bài tập này. Hãy bấm “Nộp lần làm trước” để nộp bài.");
+            }
+            if (isQuizSessionOver(session, now)) {
+                throw new InvalidRequestException("Đã hết thời gian làm bài tập này.");
+            }
+            quiz = quizService.resumeQuiz(session.getSessionId(), studentUid);
+        } else {
+            Integer timeLimit = getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
+            quiz = quizService.startQuiz(assignment.getTargetId().toString(), studentUid, timeLimit);
+            session = quizSessionRepository.findBySessionId(UUID.fromString(quiz.getSessionId()))
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tạo được phiên làm bài"));
+            submission.setQuizSession(session);
+            if (submission.getStatus() == SubmissionStatus.NOT_STARTED) {
+                submission.setStatus(SubmissionStatus.IN_PROGRESS);
+            }
+            if (submission.getStartedAt() == null) {
+                submission.setStartedAt(now);
+            }
+            assignmentSubmissionRepository.save(submission);
+            log.info("Student {} opened the quiz session {} of assignment {}", studentUid, session.getSessionId(), assignmentId);
+        }
+
+        LocalDateTime startedAt = session.getStartTime() != null ? session.getStartTime() : now;
+        return AssignmentQuizSessionResponse.builder()
+                .sessionId(quiz.getSessionId())
+                .quizId(quiz.getQuizId())
+                .title(quiz.getTitle())
+                .questions(quiz.getQuestions())
+                .startedAtMs(startedAt.toInstant(ZoneOffset.UTC).toEpochMilli())
+                .limitedTime(session.getLimitedTime())
+                .serverTimeMs(now.toInstant(ZoneOffset.UTC).toEpochMilli())
+                .resumed(resumed)
+                .build();
+    }
+
+    /** Past the time limit and its grace: the quiz can no longer be submitted (see QuizServiceImpl.submitQuiz). */
+    private static boolean isQuizSessionOver(QuizSession session, LocalDateTime now) {
+        return session.getLimitedTime() != null && session.getStartTime() != null
+                && !now.isBefore(session.getStartTime().plusSeconds(session.getLimitedTime()).plusSeconds(QUIZ_SUBMIT_GRACE_SECONDS));
+    }
+
+    @Override
+    @Transactional
     public StudentSubmissionResponse submitAssignment(UUID assignmentId, SubmitAssignmentRequest request, UserPrincipal principal) {
         UserPrincipal userPrincipal = resolvePrincipal(principal);
         UUID studentUid = UUID.fromString(userPrincipal.getUid());
@@ -205,6 +284,13 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                         throw new InvalidRequestException("Phiên làm bài Quiz không khớp với bài quiz được giao trong bài tập");
                     }
 
+                    // The assignment's own session (opened through /quiz-session) is the only one it accepts: a
+                    // fresh session started elsewhere would give the student the whole time limit again.
+                    if (submission.getQuizSession() != null
+                            && !submission.getQuizSession().getSessionId().equals(quizSession.getSessionId())) {
+                        throw new InvalidRequestException("Phiên làm bài Quiz này không phải lượt làm của bài tập");
+                    }
+
                     if (quizSession.getEndTime() == null) {
                         throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
                     }
@@ -218,6 +304,12 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                         throw new InvalidRequestException(
                                 "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bộ đề ("
                                         + Math.max(1, quizTimeLimit / 60) + " phút)");
+                    }
+                } else if (submission.getQuizSession() != null) {
+                    // "Nộp lần làm trước": the assignment's own session, once its quiz was submitted.
+                    quizSession = submission.getQuizSession();
+                    if (quizSession.getEndTime() == null) {
+                        throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
                     }
                 } else {
                     Integer quizTimeLimit = getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());

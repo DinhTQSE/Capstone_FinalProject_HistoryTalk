@@ -23,6 +23,12 @@ public interface StudentAssignmentService {
 
     StudentSubmissionResponse startAssignment(UUID assignmentId, UserPrincipal principal);
 
+    /**
+     * The one quiz session of a QUIZ_TEST assignment: created on first open, the same one afterwards, so its time
+     * limit runs from the first start however often the student leaves and comes back.
+     */
+    com.historytalk.dto.assignment.AssignmentQuizSessionResponse openQuizSession(UUID assignmentId, UserPrincipal principal);
+
     StudentSubmissionResponse submitAssignment(UUID assignmentId, SubmitAssignmentRequest request, UserPrincipal principal);
 
     AntiCheatSummaryResponse logAntiCheatEvent(UUID assignmentId, LogAntiCheatEventRequest request, UserPrincipal principal);

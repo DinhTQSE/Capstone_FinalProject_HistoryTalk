@@ -50,6 +50,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -71,6 +72,9 @@ class StudentAssignmentServiceImplTest {
     private com.historytalk.repository.QuestionRepository questionRepository;
     @Mock
     private com.historytalk.repository.UserRepository userRepository;
+
+    @Mock
+    private com.historytalk.service.quiz.QuizService quizService;
 
     @InjectMocks
     private StudentAssignmentServiceImpl studentAssignmentService;
@@ -1159,5 +1163,112 @@ class StudentAssignmentServiceImplTest {
                 studentPrincipal);
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
         assertEquals(new BigDecimal("10.00"), resp.getScore());
+    }
+
+    // ── One quiz session per QUIZ_TEST assignment: leaving and coming back keeps the clock running ──
+
+    private AssignmentSubmission quizSubmission(UUID quizId, QuizSession linked) {
+        Assignment assignment = Assignment.builder()
+                .id(assignmentId)
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(quizId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+        return AssignmentSubmission.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .student(student)
+                .status(linked == null ? SubmissionStatus.NOT_STARTED : SubmissionStatus.IN_PROGRESS)
+                .quizSession(linked)
+                .build();
+    }
+
+    @Test
+    @DisplayName("Mở bài kiểm tra lần đầu: tạo phiên mới, gắn vào bài nộp và chuyển sang IN_PROGRESS")
+    void testOpenQuizSession_FirstOpen_CreatesAndLinksSession() {
+        UUID quizId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        AssignmentSubmission submission = quizSubmission(quizId, null);
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra").build();
+        QuizSession created = QuizSession.builder().sessionId(sessionId).quiz(quiz).user(student)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC)).limitedTime(900).build();
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+        when(quizService.startQuiz(eq(quizId.toString()), eq(studentUid), any()))
+                .thenReturn(com.historytalk.dto.quiz.QuizStartResponse.builder()
+                        .sessionId(sessionId.toString()).quizId(quizId.toString()).title("Kiểm tra").questions(List.of()).build());
+        when(quizSessionRepository.findBySessionId(sessionId)).thenReturn(Optional.of(created));
+
+        var resp = studentAssignmentService.openQuizSession(assignmentId, studentPrincipal);
+
+        assertEquals(sessionId.toString(), resp.getSessionId());
+        assertFalse(resp.isResumed());
+        assertEquals(900, resp.getLimitedTime());
+        assertEquals(created, submission.getQuizSession());
+        assertEquals(SubmissionStatus.IN_PROGRESS, submission.getStatus());
+        assertNotNull(submission.getStartedAt());
+        verify(assignmentSubmissionRepository).save(submission);
+    }
+
+    @Test
+    @DisplayName("Mở lại bài kiểm tra: trả lại đúng phiên cũ với giờ bắt đầu cũ, không tạo phiên mới")
+    void testOpenQuizSession_Reopen_ReturnsSameSessionAndStartTime() {
+        UUID quizId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra").build();
+        LocalDateTime startedAt = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(4);
+        QuizSession open = QuizSession.builder().sessionId(sessionId).quiz(quiz).user(student)
+                .startTime(startedAt).limitedTime(900).build();
+        AssignmentSubmission submission = quizSubmission(quizId, open);
+
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+        when(quizService.resumeQuiz(sessionId, studentUid))
+                .thenReturn(com.historytalk.dto.quiz.QuizStartResponse.builder()
+                        .sessionId(sessionId.toString()).quizId(quizId.toString()).title("Kiểm tra").questions(List.of()).build());
+
+        var resp = studentAssignmentService.openQuizSession(assignmentId, studentPrincipal);
+
+        assertTrue(resp.isResumed());
+        assertEquals(sessionId.toString(), resp.getSessionId());
+        assertEquals(startedAt.toInstant(ZoneOffset.UTC).toEpochMilli(), resp.getStartedAtMs());
+        verify(quizService, never()).startQuiz(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Mở lại khi đã quá giờ làm bài: báo hết thời gian, không cho làm lại")
+    void testOpenQuizSession_TimeIsUp_Throws() {
+        UUID quizId = UUID.randomUUID();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra").build();
+        QuizSession expired = QuizSession.builder().sessionId(UUID.randomUUID()).quiz(quiz).user(student)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(20)).limitedTime(900).build();
+        AssignmentSubmission submission = quizSubmission(quizId, expired);
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class,
+                () -> studentAssignmentService.openQuizSession(assignmentId, studentPrincipal));
+        assertTrue(ex.getMessage().contains("hết thời gian"));
+        verify(quizService, never()).startQuiz(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Nộp bài tập bằng một phiên quiz khác phiên đã gắn với bài tập: bị chặn")
+    void testSubmitAssignment_QuizTest_OtherSessionThanLinked_Throws() {
+        UUID quizId = UUID.randomUUID();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra").build();
+        QuizSession linked = QuizSession.builder().sessionId(UUID.randomUUID()).quiz(quiz).user(student)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(30)).limitedTime(900).build();
+        QuizSession fresh = QuizSession.builder().sessionId(UUID.randomUUID()).quiz(quiz).user(student)
+                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(2)).endTime(LocalDateTime.now(ZoneOffset.UTC))
+                .limitedTime(900).score(1.0f).build();
+        AssignmentSubmission submission = quizSubmission(quizId, linked);
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+        when(quizSessionRepository.findBySessionId(fresh.getSessionId())).thenReturn(Optional.of(fresh));
+
+        InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
+                studentAssignmentService.submitAssignment(
+                        assignmentId, SubmitAssignmentRequest.builder().quizSessionId(fresh.getSessionId()).build(), studentPrincipal));
+        assertTrue(ex.getMessage().contains("không phải lượt làm"));
+        verify(assignmentSubmissionRepository, never()).save(any());
     }
 }
