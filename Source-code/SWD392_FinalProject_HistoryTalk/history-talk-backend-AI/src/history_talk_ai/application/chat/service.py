@@ -873,6 +873,12 @@ def _build_final_user_content(
     asks_for_images: bool = False,
 ) -> str:
     """Put the grounding rules next to the question, where the model follows them most closely."""
+    no_picture_rule = (
+        f"Người dùng muốn xem ảnh nhưng không có ảnh nào: nói ngắn gọn rằng {self_pronoun} hiện chưa có tranh ảnh nào "
+        "về việc này để cho xem (KHÔNG nói 'Sử sách không ghi chép rõ'). KHÔNG chèn ảnh."
+    )
+    if not rag_context and asks_for_images:
+        return f"[KHÔNG TÌM THẤY TƯ LIỆU CHO CÂU NÀY]\nLỆNH: {no_picture_rule}\n\nCÂU HỎI CỦA NGƯỜI DÙNG: {user_message}"
     if not rag_context:
         return (
             "[KHÔNG TÌM THẤY TƯ LIỆU CHO CÂU NÀY]\n"
@@ -898,7 +904,9 @@ def _build_final_user_content(
     # Picture rules only for questions about pictures: told to always explain a picture, the model added pictures
     # (and words about them) to answers about anything else.
     picture_rule = (
-        "4. Nếu người dùng hỏi xem ảnh/bản đồ và trong DỮ LIỆU THAM KHẢO có mã ảnh dạng {{IMG_1}}, {{IMG_2}}..., HÃY chèn đúng mã đó trên cùng 1 dòng: ![Tên ảnh]({{IMG_1}}). KHÔNG tự bịa URL ngoài.\n"
+        f"4. {no_picture_rule} Có thể kể bằng lời điều DỮ LIỆU THAM KHẢO có.\n"
+        if asks_for_images and not shown_images and "{{IMG_" not in rag_context
+        else "4. Nếu người dùng hỏi xem ảnh/bản đồ và trong DỮ LIỆU THAM KHẢO có mã ảnh dạng {{IMG_1}}, {{IMG_2}}..., HÃY chèn đúng mã đó trên cùng 1 dòng: ![Tên ảnh]({{IMG_1}}). KHÔNG tự bịa URL ngoài.\n"
         "   Hỏi có ảnh/tranh/lược đồ nào thì chọn những ảnh trong dữ liệu hợp với câu hỏi nhất và chèn chúng. "
         "Hỏi một ảnh có ý nghĩa gì thì giải thích từ tên ảnh, phần [TƯ LIỆU HÌNH ẢNH] nếu có và đoạn văn ngay cạnh ảnh. "
         "Ảnh có trong dữ liệu thì KHÔNG được trả lời 'Sử sách không ghi chép rõ' về ảnh đó.\n"

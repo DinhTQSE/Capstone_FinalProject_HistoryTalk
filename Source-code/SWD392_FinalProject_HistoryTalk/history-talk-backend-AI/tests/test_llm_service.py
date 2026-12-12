@@ -414,6 +414,14 @@ def test_rag_rules_forbid_pictures_when_none_was_asked_for():
     assert "BẮT BUỘC viết thêm 1–3 câu ngay dưới ảnh" not in content
 
 
+@pytest.mark.parametrize("rag_context", ["", "Lược đồ trận Bạch Đằng năm 938 Chiến thắng Bạch Đằng..."])
+def test_asking_for_a_picture_the_documents_lack_says_there_is_none(rag_context):
+    content = service._build_final_user_content("Cho ta xem lược đồ trận đánh", rag_context, asks_for_images=True)
+    assert "hiện chưa có tranh ảnh nào" in content
+    assert "KHÔNG chèn ảnh" in content
+    assert "HÃY chèn đúng mã đó" not in content
+
+
 def test_pictures_already_shown_reach_the_model_as_words():
     content = service._history_content("![Hình 7. Lược đồ trận Bạch Đằng](/historical-images/published/a.jpg)\nĐây là lược đồ.")
     assert content == "(đã cho xem ảnh: Hình 7. Lược đồ trận Bạch Đằng)\nĐây là lược đồ."
