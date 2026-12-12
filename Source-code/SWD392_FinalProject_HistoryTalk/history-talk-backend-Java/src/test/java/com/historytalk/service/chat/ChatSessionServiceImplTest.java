@@ -122,6 +122,9 @@ class ChatSessionServiceImplTest {
         assertThat(response.getId()).isEqualTo(sessionId.toString());
         assertThat(response.getCharacterId()).isEqualTo(characterId.toString());
         assertThat(response.getContextId()).isEqualTo(contextId.toString());
+        // The greeting asks for suggestions, which the AI service checks against the documents
+        org.mockito.Mockito.verify(aiServiceClient).chat(anyString(), anyString(), anyString(), anyList(), any(), any(),
+                org.mockito.ArgumentMatchers.eq(false));
     }
 
     @Test

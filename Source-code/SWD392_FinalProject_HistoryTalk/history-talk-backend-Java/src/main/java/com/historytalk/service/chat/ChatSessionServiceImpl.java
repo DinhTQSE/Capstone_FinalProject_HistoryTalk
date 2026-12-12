@@ -133,7 +133,8 @@ public class ChatSessionServiceImpl implements ChatSessionService {
             }
         }
 
-        // Send greeting message via AI
+        // Send greeting message via AI. Its suggestions are checked against the documents like any reply's,
+        // so the first questions offered are ones the character can answer with sources.
         String greetingText = null;
         List<String> suggestedQuestionsList = null;
 
@@ -145,7 +146,7 @@ public class ChatSessionServiceImpl implements ChatSessionService {
                     Collections.emptyList(),
                     prepared.characterData(),
                     prepared.contextData(),
-                    true);
+                    false);
 
             if (greeting != null && greeting.message() != null && !greeting.message().isBlank()) {
                 greetingText = greeting.message();
@@ -162,10 +163,11 @@ public class ChatSessionServiceImpl implements ChatSessionService {
         }
 
         if (suggestedQuestionsList == null || suggestedQuestionsList.isEmpty()) {
+            // Concrete questions find documents; "kể về cuộc đời ngài" matched none and was answered without sources
             suggestedQuestionsList = List.of(
-                    "Ngài có thể kể cho ta nghe về cuộc đời của ngài không?",
-                    "Chiến công hoặc sự kiện đáng nhớ nhất của ngài là gì?",
-                    "Ngài có thể chia sẻ thêm về bối cảnh lịch sử thời đó không?");
+                    "Ngài sinh năm nào, quê ở đâu?",
+                    "Chiến công lớn nhất của ngài là gì?",
+                    "Ngài kể lại diễn biến trận đánh nổi tiếng nhất của mình được không?");
         }
 
         String suggestedQuestionsJson = null;

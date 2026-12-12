@@ -201,7 +201,9 @@ def test_answer_without_documents_is_still_told_not_to_invent(monkeypatch):
 
     asyncio.run(service.generate_reply(_character(), None, "Năm nào?", [], skip_suggestions=True))
 
-    assert "Sử sách không ghi chép rõ" in captured["last"]
+    assert "KHÔNG bịa" in captured["last"]
+    # Refusing in one fixed sentence every time made the character sound broken
+    assert "đừng lặp câu đã dùng" in captured["last"]
 
 
 def test_failed_embedding_is_reported_instead_of_treated_as_no_documents(monkeypatch):
@@ -622,7 +624,13 @@ def test_short_documents_are_not_embellished():
     content = service._build_final_user_content("Gươm ấy làm được gì?", "Ông có một thanh gươm.", "ta")
 
     assert "KHÔNG thêm chi tiết, hình ảnh ví von" in content
-    assert "ta không còn nhớ rõ chi tiết" in content
+    assert "ta không nhớ rõ phần ấy" in content
+
+
+def test_what_the_documents_do_say_comes_before_any_refusal():
+    content = service._build_final_user_content("Gươm ấy làm được gì?", "Ông có một thanh gươm.", "ta")
+
+    assert "PHẢI kể điều đó trước, KHÔNG trả lời chỉ bằng một câu từ chối" in content
 
 
 _FAMILY_DOC = (

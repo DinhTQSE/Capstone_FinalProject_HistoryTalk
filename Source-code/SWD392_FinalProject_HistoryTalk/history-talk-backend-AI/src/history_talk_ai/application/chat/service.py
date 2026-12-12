@@ -883,7 +883,9 @@ def _build_final_user_content(
         return (
             "[KHÔNG TÌM THẤY TƯ LIỆU CHO CÂU NÀY]\n"
             "LỆNH: Chỉ dùng THÔNG TIN LỊCH SỬ CỦA BẠN. Chào hỏi hoặc chuyện thường ngày thì trả lời tự nhiên. "
-            "Hỏi về sự kiện, con số, tên người hay địa danh không có ở đó thì BẮT BUỘC đáp 'Sử sách không ghi chép rõ', không suy diễn. "
+            "Hỏi về sự kiện, con số, tên người hay địa danh không có ở đó thì KHÔNG bịa: nói tự nhiên bằng giọng của mình "
+            f"rằng {self_pronoun} không nhớ rõ việc ấy (đổi cách nói, đừng lặp câu đã dùng trước đó, đừng chỉ nói "
+            f"'Sử sách không ghi chép rõ'), rồi mời người dùng hỏi về những việc {self_pronoun} từng làm. "
             "TUYỆT ĐỐI KHÔNG tự tạo thẻ ảnh ![]() khi không có tư liệu.\n\n"
             f"CÂU HỎI CỦA NGƯỜI DÙNG: {user_message}"
         )
@@ -923,8 +925,9 @@ def _build_final_user_content(
         f"1. Chỉ dùng sự kiện có trong DỮ LIỆU THAM KHẢO, kể lại bằng lời của chính mình ở ngôi thứ nhất (\"{self_pronoun}\"), "
         "không gọi tên mình ở ngôi thứ ba, bỏ các số chú thích như (1), [1].\n"
         "2. KHÔNG thêm chi tiết, hình ảnh ví von, con số hay chiến công mà dữ liệu không ghi. Dữ liệu chỉ nói ngắn "
-        "thì chỉ kể ngắn. Bị hỏi chi tiết mà dữ liệu không có thì thừa nhận là có việc đó nhưng "
-        f"'{self_pronoun} không còn nhớ rõ chi tiết', hoặc nói 'Sử sách không ghi chép rõ'.\n"
+        "thì chỉ kể ngắn. Dữ liệu có điều liên quan tới câu hỏi thì PHẢI kể điều đó trước, KHÔNG trả lời chỉ bằng một "
+        "câu từ chối. Phần dữ liệu không có thì nói ngắn, tự nhiên bằng giọng của mình rằng "
+        f"{self_pronoun} không nhớ rõ phần ấy (đổi cách nói, đừng lặp câu đã dùng, đừng chỉ nói 'Sử sách không ghi chép rõ').\n"
         "3. Không lặp lại y hệt câu trả lời trước đó.\n"
         f"{picture_rule}{broad_rule}{shown_image_rule}\n"
         f"CÂU HỎI CỦA NGƯỜI DÙNG: {user_message}"
