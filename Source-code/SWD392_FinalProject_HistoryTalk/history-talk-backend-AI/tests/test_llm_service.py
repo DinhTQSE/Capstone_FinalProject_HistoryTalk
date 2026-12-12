@@ -201,7 +201,8 @@ def test_answer_without_documents_is_still_told_not_to_invent(monkeypatch):
 
     asyncio.run(service.generate_reply(_character(), None, "Năm nào?", [], skip_suggestions=True))
 
-    assert "KHÔNG bịa" in captured["last"]
+    assert "KHÔNG bịa chi tiết" in captured["last"]
+    assert "đời tư (sở thích, món ăn, ngoại hình, thói quen)" in captured["last"]
     # Refusing in one fixed sentence every time made the character sound broken
     assert "đừng lặp câu đã dùng" in captured["last"]
 
@@ -631,6 +632,12 @@ def test_what_the_documents_do_say_comes_before_any_refusal():
     content = service._build_final_user_content("Gươm ấy làm được gì?", "Ông có một thanh gươm.", "ta")
 
     assert "PHẢI kể điều đó trước, KHÔNG trả lời chỉ bằng một câu từ chối" in content
+
+
+def test_deeds_of_other_people_in_the_documents_are_not_claimed():
+    content = service._build_final_user_content("Sau chiến thắng ông làm gì?", "Đinh Bộ Lĩnh đặt tên nước là Đại Cồ Việt.")
+
+    assert "chỉ nhận là việc của mình những gì dữ liệu ghi rõ là của bạn" in content
 
 
 _FAMILY_DOC = (
