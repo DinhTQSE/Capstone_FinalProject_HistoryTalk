@@ -46,6 +46,7 @@ _SHOWN_IMAGE_HINT_RE = re.compile(
     r"(?<!\w)(?:này|đó|ấy|kia|trên|dưới|đầu|cuối|thứ nhất|thứ hai|thứ ba|thứ \d|cả hai|cả ba|hai ảnh|\d ảnh|"
     r"liên quan|giống|khác nhau|vừa rồi|vừa xong|ý nghĩa|là sao|là gì|nói gì|nói về|thể hiện|mô tả|miêu tả|giải thích)(?!\w)"
 )
+_SECOND_PERSON_RE = re.compile(r"(?<!\w)(?:ông|ngài|bà|anh|chị|bác|cụ|bạn|ngươi)(?!\w)")
 _MORE_IMAGES_RE = re.compile(r"(?<!\w)(?:ảnh nào|tranh nào|ảnh khác|tranh khác|thêm ảnh|có ảnh)(?!\w)")
 # A picture's chunk holds little more than its caption, so it scores low against "có ảnh nào không?":
 # when pictures are asked for, chunks with one are read straight from the vector search instead of the reranker.
@@ -347,6 +348,11 @@ def _shown_images_asked_about(question: str, message_history: List[MessageHistor
     return []
 
 
+def _history_content(content: str) -> str:
+    """Earlier pictures as words: a URL left in the history gets copied into answers that never asked for one."""
+    return _COMPLETE_MD_IMG_RE.sub(r"(đã cho xem ảnh: \1)", content or "")
+
+
 def _contains_cjk(text: str) -> bool:
     return _CJK_PATTERN.search(text) is not None
 
@@ -604,10 +610,16 @@ async def get_embeddings_batch(
     return results
 
 async def retrieve_history_context(
-    user_question: str, entity_ids: List[str], shown_image_urls: List[str] | None = None
+    user_question: str, entity_ids: List[str], shown_image_urls: List[str] | None = None, subject: str | None = None
 ) -> tuple[str, List[str]]:
-    """Retrieve history context from Supabase VectorChunk and rerank via the LLM server."""
-    query_vector = await get_embedding_from_ollama(user_question)
+    """
+    Retrieve history context from Supabase VectorChunk and rerank via the LLM server.
+    "Quê ông ở đâu?" says nothing of who "ông" is, so the character's name (subject) is added to such a search.
+    """
+    search_query = user_question
+    if subject and _SECOND_PERSON_RE.search(user_question.lower()) and subject.lower() not in user_question.lower():
+        search_query = f"{subject}: {user_question}"
+    query_vector = await get_embedding_from_ollama(search_query)
     if not query_vector:
         raise RagUnavailableError("Không kết nối được máy chủ AI để tra cứu tư liệu. Vui lòng thử lại sau.")
 
@@ -631,7 +643,7 @@ async def retrieve_history_context(
             auth = (settings.OLLAMA_USERNAME, settings.OLLAMA_PASSWORD) if settings.OLLAMA_USERNAME else None
             rerank_res = await ollama_client.post(
                 _ollama_url("/api/rerank"),
-                json={"query": user_question, "documents": texts},
+                json={"query": search_query, "documents": texts},
                 auth=auth,
             )
             rerank_res.raise_for_status()
@@ -854,7 +866,11 @@ def _expand_and_clean_reply_images(text: str, tag_to_url: dict[str, str], *, str
 
 
 def _build_final_user_content(
-    user_message: str, rag_context: str, self_pronoun: str = "ta", shown_images: List[str] | None = None
+    user_message: str,
+    rag_context: str,
+    self_pronoun: str = "ta",
+    shown_images: List[str] | None = None,
+    asks_for_images: bool = False,
 ) -> str:
     """Put the grounding rules next to the question, where the model follows them most closely."""
     if not rag_context:
@@ -879,6 +895,18 @@ def _build_final_user_content(
         if shown_images
         else ""
     )
+    # Picture rules only for questions about pictures: told to always explain a picture, the model added pictures
+    # (and words about them) to answers about anything else.
+    picture_rule = (
+        "4. Nếu người dùng hỏi xem ảnh/bản đồ và trong DỮ LIỆU THAM KHẢO có mã ảnh dạng {{IMG_1}}, {{IMG_2}}..., HÃY chèn đúng mã đó trên cùng 1 dòng: ![Tên ảnh]({{IMG_1}}). KHÔNG tự bịa URL ngoài.\n"
+        "   Hỏi có ảnh/tranh/lược đồ nào thì chọn những ảnh trong dữ liệu hợp với câu hỏi nhất và chèn chúng. "
+        "Hỏi một ảnh có ý nghĩa gì thì giải thích từ tên ảnh, phần [TƯ LIỆU HÌNH ẢNH] nếu có và đoạn văn ngay cạnh ảnh. "
+        "Ảnh có trong dữ liệu thì KHÔNG được trả lời 'Sử sách không ghi chép rõ' về ảnh đó.\n"
+        "   Mỗi lần chèn ảnh, BẮT BUỘC viết thêm 1–3 câu ngay dưới ảnh: ảnh là gì và liên quan thế nào tới sự việc. "
+        "KHÔNG trả lời chỉ có ảnh.\n"
+        if asks_for_images or shown_images
+        else "4. Người dùng KHÔNG hỏi về ảnh: KHÔNG chèn ảnh và KHÔNG nhắc tới ảnh, tranh hay lược đồ nào.\n"
+    )
     return (
         f"[DỮ LIỆU THAM KHẢO CHO CÂU HỎI NÀY]:\n{rag_context}\n\n"
         "LỆNH:\n"
@@ -890,13 +918,7 @@ def _build_final_user_content(
         "thì chỉ kể ngắn. Bị hỏi chi tiết mà dữ liệu không có thì thừa nhận là có việc đó nhưng "
         f"'{self_pronoun} không còn nhớ rõ chi tiết', hoặc nói 'Sử sách không ghi chép rõ'.\n"
         "3. Không lặp lại y hệt câu trả lời trước đó.\n"
-        "4. Nếu người dùng hỏi xem ảnh/bản đồ và trong DỮ LIỆU THAM KHẢO có mã ảnh dạng {{IMG_1}}, {{IMG_2}}..., HÃY chèn đúng mã đó trên cùng 1 dòng: ![Tên ảnh]({{IMG_1}}). KHÔNG tự bịa URL ngoài.\n"
-        "   Hỏi có ảnh/tranh/lược đồ nào thì chọn những ảnh trong dữ liệu hợp với câu hỏi nhất và chèn chúng. "
-        "Hỏi một ảnh có ý nghĩa gì thì giải thích từ tên ảnh, phần [TƯ LIỆU HÌNH ẢNH] nếu có và đoạn văn ngay cạnh ảnh. "
-        "Ảnh có trong dữ liệu thì KHÔNG được trả lời 'Sử sách không ghi chép rõ' về ảnh đó.\n"
-        "   Mỗi lần chèn ảnh, BẮT BUỘC viết thêm 1–3 câu ngay dưới ảnh: ảnh là gì và liên quan thế nào tới sự việc. "
-        "KHÔNG trả lời chỉ có ảnh.\n"
-        f"{broad_rule}{shown_image_rule}\n"
+        f"{picture_rule}{broad_rule}{shown_image_rule}\n"
         f"CÂU HỎI CỦA NGƯỜI DÙNG: {user_message}"
     )
 
@@ -1001,10 +1023,13 @@ async def generate_reply(
     rag_context = ""
     quotes_used = []
     shown_images = _shown_images_asked_about(user_message, message_history)
+    asks_for_images = _asks_for_images(user_message)
     rag_context, quotes_used = await retrieve_history_context(
-        user_message, entity_ids, [url for _, url in shown_images]
+        user_message, entity_ids, [url for _, url in shown_images], character.name
     )
-    compressed_rag_context, img_tag_map = _compress_rag_images(rag_context)
+    # Only a question about pictures gets them; elsewhere they are left out, so none is shown by mistake
+    prompt_rag_context = rag_context if asks_for_images else _COMPLETE_MD_IMG_RE.sub("", rag_context)
+    compressed_rag_context, img_tag_map = _compress_rag_images(prompt_rag_context)
     
     system_prompt = build_chat_system_prompt(character, context)
     
@@ -1012,11 +1037,15 @@ async def generate_reply(
     
     # Inject conversation history
     for item in message_history:
-        messages.append({"role": item.role, "content": item.content})
+        messages.append({"role": item.role, "content": _history_content(item.content)})
         
     # Inject RAG context vào câu hỏi cuối cùng để AI tập trung nhất
     final_user_content = _build_final_user_content(
-        user_message, compressed_rag_context, character_pronouns(character)[0], [caption for caption, _ in shown_images]
+        user_message,
+        compressed_rag_context,
+        character_pronouns(character)[0],
+        [caption for caption, _ in shown_images],
+        asks_for_images,
     )
 
     messages.append({"role": "user", "content": final_user_content})
@@ -1064,21 +1093,28 @@ async def generate_reply_stream(
     quotes_used = []
     started_at = time.perf_counter()
     shown_images = _shown_images_asked_about(user_message, message_history)
+    asks_for_images = _asks_for_images(user_message)
     rag_context, quotes_used = await retrieve_history_context(
-        user_message, entity_ids, [url for _, url in shown_images]
+        user_message, entity_ids, [url for _, url in shown_images], character.name
     )
-    compressed_rag_context, img_tag_map = _compress_rag_images(rag_context)
+    # Only a question about pictures gets them; elsewhere they are left out, so none is shown by mistake
+    prompt_rag_context = rag_context if asks_for_images else _COMPLETE_MD_IMG_RE.sub("", rag_context)
+    compressed_rag_context, img_tag_map = _compress_rag_images(prompt_rag_context)
     rag_seconds = time.perf_counter() - started_at
     
     system_prompt = build_chat_system_prompt(character, context)
     
     messages = [{"role": "system", "content": system_prompt}]
     for item in message_history:
-        messages.append({"role": item.role, "content": item.content})
+        messages.append({"role": item.role, "content": _history_content(item.content)})
         
     # Inject RAG context vào câu hỏi cuối cùng để AI tập trung nhất
     final_user_content = _build_final_user_content(
-        user_message, compressed_rag_context, character_pronouns(character)[0], [caption for caption, _ in shown_images]
+        user_message,
+        compressed_rag_context,
+        character_pronouns(character)[0],
+        [caption for caption, _ in shown_images],
+        asks_for_images,
     )
 
     messages.append({"role": "user", "content": final_user_content})

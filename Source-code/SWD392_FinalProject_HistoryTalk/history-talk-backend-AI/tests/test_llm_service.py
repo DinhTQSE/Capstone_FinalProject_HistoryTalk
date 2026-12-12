@@ -134,7 +134,7 @@ def test_only_the_best_reranked_chunks_reach_the_prompt(monkeypatch):
 def test_chat_prompt_is_sent_as_a_system_message(monkeypatch):
     captured = {}
 
-    async def fake_retrieve(question, entity_ids, shown_image_url=None):
+    async def fake_retrieve(question, entity_ids, *args):
         return "", []
 
     async def fake_llm(messages, expect_json=True, temperature=None):
@@ -154,7 +154,7 @@ def test_chat_prompt_is_sent_as_a_system_message(monkeypatch):
 
 
 def test_stream_forwards_chunks_without_artificial_delay(monkeypatch):
-    async def fake_retrieve(question, entity_ids, shown_image_url=None):
+    async def fake_retrieve(question, entity_ids, *args):
         return "", []
 
     async def fake_stream(messages, temperature=None):
@@ -189,7 +189,7 @@ def _character():
 def test_answer_without_documents_is_still_told_not_to_invent(monkeypatch):
     captured = {}
 
-    async def fake_retrieve(question, entity_ids, shown_image_url=None):
+    async def fake_retrieve(question, entity_ids, *args):
         return "", []
 
     async def fake_llm(messages, expect_json=True, temperature=None):
@@ -242,7 +242,7 @@ def test_unreachable_llm_server_is_not_retried(monkeypatch):
 
 
 def test_reply_survives_when_suggestions_fail(monkeypatch):
-    async def fake_retrieve(question, entity_ids, shown_image_url=None):
+    async def fake_retrieve(question, entity_ids, *args):
         return "", []
 
     async def fake_llm(messages, expect_json=True, temperature=None):
@@ -282,7 +282,7 @@ def test_suggestions_are_cleaned_of_numbering(monkeypatch):
 
 
 def test_stream_stops_with_an_error_when_documents_cannot_be_searched(monkeypatch):
-    async def fake_retrieve(question, entity_ids, shown_image_url=None):
+    async def fake_retrieve(question, entity_ids, *args):
         raise service.RagUnavailableError("Không tra cứu được tư liệu")
 
     monkeypatch.setattr(service, "retrieve_history_context", fake_retrieve)
@@ -403,8 +403,41 @@ def test_other_questions_do_not_get_picture_chunks(monkeypatch):
 
 
 def test_rag_rules_forbid_denying_a_picture_in_the_documents():
-    content = service._build_final_user_content("Bức tranh này có ý nghĩa gì?", "![Hình 1]({{IMG_1}})")
+    content = service._build_final_user_content(
+        "Bức tranh này có ý nghĩa gì?", "![Hình 1]({{IMG_1}})", asks_for_images=True)
     assert "KHÔNG được trả lời 'Sử sách không ghi chép rõ' về ảnh đó" in content
+
+
+def test_rag_rules_forbid_pictures_when_none_was_asked_for():
+    content = service._build_final_user_content("Tướng địch là ai?", "Tư liệu về Hoằng Tháo")
+    assert "KHÔNG chèn ảnh và KHÔNG nhắc tới ảnh" in content
+    assert "BẮT BUỘC viết thêm 1–3 câu ngay dưới ảnh" not in content
+
+
+def test_pictures_already_shown_reach_the_model_as_words():
+    content = service._history_content("![Hình 7. Lược đồ trận Bạch Đằng](/historical-images/published/a.jpg)\nĐây là lược đồ.")
+    assert content == "(đã cho xem ảnh: Hình 7. Lược đồ trận Bạch Đằng)\nĐây là lược đồ."
+
+
+@pytest.mark.parametrize(
+    ("question", "searched"),
+    [("quê ông ở đâu", "Ngô Quyền: quê ông ở đâu"),
+     ("Ngô Quyền quê ở đâu?", "Ngô Quyền quê ở đâu?"),
+     ("Tướng địch là ai?", "Tướng địch là ai?")],
+)
+def test_questions_to_the_character_search_with_its_name(monkeypatch, question, searched):
+    _stub_rerank(monkeypatch, ["Đoạn 1"])
+    embedded = []
+
+    async def fake_embedding(text):
+        embedded.append(text)
+        return [0.1]
+
+    monkeypatch.setattr(service, "get_embedding_from_ollama", fake_embedding)
+
+    asyncio.run(service.retrieve_history_context(question, ["char-1"], None, "Ngô Quyền"))
+
+    assert embedded == [searched]
 
 
 def test_broad_question_may_answer_longer():
@@ -652,7 +685,7 @@ def test_short_lines_ending_like_sentences_are_not_headings():
 
 
 def _run_stream_with_chunks(monkeypatch, rag_context: str, llm_chunks: list[str]) -> list[str]:
-    async def fake_retrieve(query, entity_ids, shown_image_url=None):
+    async def fake_retrieve(query, entity_ids, *args):
         return rag_context, [rag_context] if rag_context else []
 
     async def fake_stream(messages, temperature):
