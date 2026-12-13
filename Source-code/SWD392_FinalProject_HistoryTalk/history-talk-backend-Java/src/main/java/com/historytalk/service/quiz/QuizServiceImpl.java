@@ -180,6 +180,24 @@ public class QuizServiceImpl implements QuizService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public QuizStartResponse resumeQuiz(UUID sessionId, UUID userId) {
+        QuizSession session = quizSessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lượt làm quiz: " + sessionId));
+        if (session.getUser() == null || !session.getUser().getUid().equals(userId)) {
+            throw new InvalidRequestException("Bạn không có quyền mở phiên làm bài này");
+        }
+        Quiz quiz = session.getQuiz();
+        List<Question> questions = questionRepository.findActiveByQuizId(quiz.getQuizId());
+        return QuizStartResponse.builder()
+                .sessionId(session.getSessionId().toString())
+                .quizId(quiz.getQuizId().toString())
+                .title(quiz.getTitle())
+                .questions(questions.stream().map(this::mapToQuestionResponse).collect(Collectors.toList()))
+                .build();
+    }
+
+    @Override
     @Transactional
     public QuizSubmitResponse submitQuiz(QuizSubmitRequest request, UUID userId) {
         log.info("submitQuiz: sessionId={}, userId={}", request.getSessionId(), userId);

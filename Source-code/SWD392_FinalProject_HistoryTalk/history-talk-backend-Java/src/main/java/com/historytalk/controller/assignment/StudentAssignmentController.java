@@ -69,6 +69,16 @@ public class StudentAssignmentController {
         return ResponseEntity.ok(ApiResponse.success(response, "Bắt đầu làm bài tập thành công"));
     }
 
+    @PostMapping("/{assignmentId}/quiz-session")
+    @PreAuthorize("hasRole('SCHOOL_STUDENT')")
+    @Operation(summary = "Mở phiên làm bài trắc nghiệm của bài tập: lần đầu tạo mới, các lần sau trả lại đúng phiên đó (thời gian tính từ lần mở đầu)")
+    public ResponseEntity<ApiResponse<com.historytalk.dto.assignment.AssignmentQuizSessionResponse>> openQuizSession(
+            @PathVariable UUID assignmentId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        var response = studentAssignmentService.openQuizSession(assignmentId, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Mở phiên làm bài thành công"));
+    }
+
     @PostMapping("/{assignmentId}/submit")
     @PreAuthorize("hasRole('SCHOOL_STUDENT')")
     @Operation(summary = "Nộp bài tập và tự động chấm điểm trên Server (AI Chat+Exam 2 bước, Quiz, Reading, Battle Map Memory, Visual Novel)")
