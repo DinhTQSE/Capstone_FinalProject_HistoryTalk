@@ -19,7 +19,7 @@ Local Content là nội dung lịch sử **do Giáo viên tự soạn**, gắn v
 - **Dynamic Character-Context Linking:** Liên kết động giữa nhân vật và bối cảnh của trường (`POST/DELETE/GET /characters/{id}/contexts`).
 - **School Trash & Restore:** Quản lý thùng rác riêng của trường (`/trash/contexts`, `/trash/characters`), hỗ trợ khôi phục (`restore`) và xóa vĩnh viễn (`permanent`).
 - **School Quiz & Question Bank:** Giáo viên tạo, sửa, xóa, duyệt xuất bản Quiz và ngân hàng câu hỏi gắn liền với bối cảnh lịch sử trường.
-- **Map Pins & Focuses:** Giáo viên và School Admin có toàn quyền tạo Map Pins giáo dục và điều chỉnh Map Camera Focuses trên bối cảnh trường mình.
+- **Map Pins:** Giáo viên và School Admin có toàn quyền tạo Map Pins giáo dục trên bối cảnh trường mình.
 - **Chat Security Isolation:** Học sinh và giáo viên chỉ có thể chat với bối cảnh/nhân vật của trường mình (hoặc nội dung toàn cầu). Không thể chat chéo sang trường khác.
 
 | Role | Quyền |
@@ -1353,14 +1353,12 @@ Authorization: Bearer {TEACHER_TOKEN}
 
 ---
 
-### 54. Quản lý Map Pins & Camera Focuses (Bản đồ số tương tác)
+### 54. Quản lý Map Pins (Bản đồ số tương tác)
 
 Giáo viên (`TEACHER`) và `SCHOOL_ADMIN` được cấp quyền quản lý bản đồ trên các bối cảnh thuộc trường mình:
 - **Map Pins (`/api/v1/map-pins`):**
   - Giáo viên có thể tạo pin loại `EDUCATIONAL` (`pinType: "EDUCATIONAL"`) trên bối cảnh trường mình qua `POST /api/v1/map-pins`.
   - Giáo viên có thể cập nhật và xóa các pin mà mình hoặc trường mình đã tạo (`PUT /api/v1/map-pins/{id}`, `DELETE /api/v1/map-pins/{id}`).
-- **Camera Focuses (`/api/v1/historical-contexts/{contextId}/map-focuses`):**
-  - Giáo viên và School Admin có toàn quyền tạo mới (`POST`), sắp xếp thứ tự (`PUT /reorder`), sửa (`PUT /{id}`), xóa (`DELETE /{id}`) các góc camera định vị điểm nhấn chiến sự trên bản đồ bối cảnh của trường.
 
 ---
 
@@ -1384,7 +1382,7 @@ Giáo viên (`TEACHER`) và `SCHOOL_ADMIN` được cấp quyền quản lý b�
 - **Kịch bản hội thoại (`/api/v1/chat/scenarios`):**
   - **Customer / Người dùng tự do:** Chỉ xem và chat các kịch bản toàn cầu (`c.school IS NULL AND hc.school IS NULL`).
   - **Người dùng trường học (`SCHOOL_STUDENT`, `TEACHER`):** Xem kịch bản toàn cầu CỘNG THÊM các kịch bản của trường mình nếu nội dung đó có phạm vi chia sẻ toàn trường (`contentScope = 'SCHOOL_WIDE'`). Các nội dung riêng tư `CLASS_ONLY` không hiển thị tự do trong danh sách kịch bản chung của trường.
-- **Xem chi tiết theo ID & Bản đồ số (`GET /historical-contexts/{id}`, `GET /characters/{id}`, `GET /map-pins`, `GET /map-focuses`):**
+- **Xem chi tiết theo ID & Bản đồ số (`GET /historical-contexts/{id}`, `GET /characters/{id}`, `GET /map-pins`):**
   - Nếu tài nguyên có `school != null`, hệ thống kiểm tra trường học của người gọi: nếu không cùng trường học (và không phải Content/System Admin), hệ thống sẽ trả về mã lỗi `404 NOT_FOUND` (để bảo mật tuyệt đối, không lộ sự tồn tại của ID).
 
 ---
