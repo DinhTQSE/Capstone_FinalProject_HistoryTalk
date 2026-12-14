@@ -1,7 +1,0 @@
--- =============================================================================
--- HistoryTalk AI Service - RAG vector storage
--- The live schema is managed by Flyway. See, in history-talk-backend-Java:
---   V1__seed_roles.sql                        creates historical_schema.vector_chunk
---   V20261105110000__vector_chunk_search.sql  vector(1024) column and match_history_chunks
--- Search is exact (no HNSW index) so that filtering by entity cannot drop chunks.
--- =============================================================================
