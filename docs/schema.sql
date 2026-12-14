@@ -241,26 +241,6 @@ CREATE TABLE IF NOT EXISTS historical_schema.map_pin (
 );
 
 -- =============================================================================
--- 12. TABLE: map_focus (Historical Context Camera Viewpoints - V29)
--- =============================================================================
-CREATE TABLE IF NOT EXISTS historical_schema.map_focus (
-    focus_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    context_id      UUID NOT NULL REFERENCES historical_schema.historical_context(context_id) ON DELETE CASCADE,
-    created_by      UUID NOT NULL REFERENCES historical_schema."user"(uid),
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    latitude        FLOAT8 NOT NULL,
-    longitude       FLOAT8 NOT NULL,
-    zoom_level      FLOAT8 NOT NULL DEFAULT 8.0,
-    order_index     INT4 NOT NULL DEFAULT 0,
-    is_default      BOOLEAN NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMP,
-    deleted_at      TIMESTAMP
-);
-
--- =============================================================================
 -- 13. TABLE: document (Uploaded RAG Source Documents - V1..V25)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS historical_schema.document (
@@ -614,7 +594,6 @@ CREATE INDEX IF NOT EXISTS idx_context_publish_filter ON historical_schema.histo
 CREATE INDEX IF NOT EXISTS idx_character_deleted_at ON historical_schema."character" (deleted_at);
 CREATE INDEX IF NOT EXISTS idx_character_publish_filter ON historical_schema."character" (deleted_at, is_published, name);
 CREATE INDEX IF NOT EXISTS idx_map_pin_context_year ON historical_schema.map_pin (context_id, pin_year);
-CREATE INDEX IF NOT EXISTS idx_map_focus_context ON historical_schema.map_focus (context_id, order_index);
 CREATE INDEX IF NOT EXISTS idx_document_deleted_at ON historical_schema.document (deleted_at);
 CREATE INDEX IF NOT EXISTS idx_document_entity ON historical_schema.document (entity_type, entity_id, uploaded_at);
 CREATE INDEX IF NOT EXISTS idx_vector_chunk_doc ON historical_schema.vector_chunk (doc_id, sequence_number);
