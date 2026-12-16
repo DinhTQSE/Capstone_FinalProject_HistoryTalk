@@ -68,3 +68,9 @@ def test_grading_does_not_ask_the_learner_to_repeat_what_the_question_already_sa
     from history_talk_ai.application.prompting import prompt_builder
 
     assert "những gì câu hỏi đã nêu sẵn" in prompt_builder._EXAM_GRADING_TEMPLATE
+
+
+def test_grading_accepts_one_of_several_equivalent_forms_of_the_answer():
+    from history_talk_ai.application.prompting import prompt_builder
+
+    assert "nêu đúng một cách là đủ" in prompt_builder._EXAM_GRADING_TEMPLATE
