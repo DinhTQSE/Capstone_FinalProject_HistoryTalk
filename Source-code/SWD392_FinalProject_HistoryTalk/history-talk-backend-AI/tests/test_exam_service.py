@@ -1,3 +1,4 @@
+import json
 import asyncio
 import os
 import sys
@@ -170,38 +171,6 @@ def test_turn_streams_feedback_then_a_follow_up_without_its_answer(monkeypatch):
     assert "ĐÚNG" in calls[1]["messages"][0]["content"]
 
 
-def test_a_repeated_question_is_asked_again_from_another_excerpt(monkeypatch):
-    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
-    calls = _stub_stream(
-        monkeypatch,
-        ["KẾT QUẢ: PARTIAL\nNHẬN XÉT: Gần đúng."],
-        ["CÂU HỎI: Ta dùng kế gì?\nĐÁP ÁN: Cọc gỗ"],
-        ["CÂU HỎI: Sau trận ấy ta đóng đô ở đâu?\nĐÁP ÁN: Cổ Loa"],
-    )
-
-    text, metadata = _run_turn()
-
-    assert text == "Gần đúng.\n---\nSau trận ấy ta đóng đô ở đâu?"
-    assert "Ta dùng kế gì?" not in text
-    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
-    assert metadata["promptTokens"] == 30 and len(calls) == 3
-
-
-def test_a_new_question_with_the_same_answer_is_asked_again(monkeypatch):
-    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
-    _stub_stream(
-        monkeypatch,
-        ["KẾT QUẢ: CORRECT\nNHẬN XÉT: Đúng."],
-        ["CÂU HỎI: Thứ ta cắm dưới lòng sông là gì?\nĐÁP ÁN: Cọc gỗ"],
-        ["CÂU HỎI: Sau trận ấy ta đóng đô ở đâu?\nĐÁP ÁN: Cổ Loa"],
-    )
-
-    text, metadata = _run_turn()
-
-    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
-    assert "Thứ ta cắm" not in text
-
-
 def test_answer_marker_on_the_same_line_is_never_streamed(monkeypatch):
     _stub_chunks(monkeypatch, [CHUNK_B])
     _stub_stream(
@@ -252,14 +221,65 @@ def test_grading_prompt_keeps_answers_with_braces_and_marks_them_as_data():
     assert prompt.index("[CÂU TRẢ LỜI CỦA NGƯỜI HỌC]") < prompt.index(answer) < prompt.index("[HẾT CÂU TRẢ LỜI]")
 
 
-def test_a_question_with_the_answer_of_any_earlier_question_is_asked_again(monkeypatch):
+def test_grading_speaks_of_the_characters_own_family_in_the_first_person():
+    prompt = build_exam_grading_prompt(_character(), "Cha ta là ai?", "Ngô Mân", "Tư liệu", "Ngô Mân")
+
+    assert 'như "cha ta"' in prompt
+
+
+def _stub_fresh_questions(monkeypatch, questions):
+    """Fresh questions asked when a follow-up repeats an earlier one (non-streamed JSON calls)."""
+    pending = [json.dumps({"question": q, "expectedAnswer": a}, ensure_ascii=False) for q, a in questions]
+
+    async def fake_llm(messages, expect_json=True, temperature=None, **kwargs):
+        return pending.pop(0), 7, 3
+
+    monkeypatch.setattr(exam_service.llm_service, "_call_llm", fake_llm)
+    return pending
+
+
+def test_a_repeated_question_is_replaced_by_a_fresh_one(monkeypatch):
+    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
+    _stub_stream(
+        monkeypatch,
+        ["KẾT QUẢ: INCORRECT\nNHẬN XÉT: Chưa đúng."],
+        ["CÂU HỎI: Ta dùng kế gì?\nĐÁP ÁN: Cọc gỗ"],
+    )
+    _stub_fresh_questions(monkeypatch, [("Sau trận ấy ta đóng đô ở đâu?", "Cổ Loa")])
+
+    text, metadata = _run_turn()
+
+    assert text == "Chưa đúng.\n---\nSau trận ấy ta đóng đô ở đâu?"
+    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
+    assert metadata["expectedAnswer"] == "Cổ Loa"
+    assert metadata["promptTokens"] == 27
+
+
+def test_a_fresh_question_that_repeats_too_is_replaced_again(monkeypatch):
+    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
+    _stub_stream(
+        monkeypatch,
+        ["KẾT QUẢ: INCORRECT\nNHẬN XÉT: Chưa đúng."],
+        ["CÂU HỎI: Ta dùng kế gì?\nĐÁP ÁN: Cọc gỗ"],
+    )
+    pending = _stub_fresh_questions(
+        monkeypatch, [("Thứ ta cắm dưới lòng sông là gì?", "Cọc gỗ"), ("Sau trận ấy ta đóng đô ở đâu?", "Cổ Loa")]
+    )
+
+    _, metadata = _run_turn()
+
+    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
+    assert pending == []
+
+
+def test_a_question_with_the_answer_of_any_earlier_question_is_replaced(monkeypatch):
     _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
     _stub_stream(
         monkeypatch,
         ["KẾT QUẢ: CORRECT\nNHẬN XÉT: Đúng."],
         ["CÂU HỎI: Tướng giặc bị ta khinh là ai?\nĐÁP ÁN: Lưu Hoằng Tháo"],
-        ["CÂU HỎI: Sau trận ấy ta đóng đô ở đâu?\nĐÁP ÁN: Cổ Loa"],
     )
+    _stub_fresh_questions(monkeypatch, [("Sau trận ấy ta đóng đô ở đâu?", "Cổ Loa")])
 
     async def collect():
         return [item async for item in exam_service.stream_exam_turn(
@@ -267,12 +287,4 @@ def test_a_question_with_the_answer_of_any_earlier_question_is_asked_again(monke
             ["Ai chỉ huy quân Nam Hán?", "Ta dùng kế gì?"], [CHUNK_A], True, asked_answers=["Hoằng Tháo"],
         )]
 
-    metadata = asyncio.run(collect())[-1]
-
-    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
-
-
-def test_grading_speaks_of_the_characters_own_family_in_the_first_person():
-    prompt = build_exam_grading_prompt(_character(), "Cha ta là ai?", "Ngô Mân", "Tư liệu", "Ngô Mân")
-
-    assert 'như "cha ta"' in prompt
+    assert asyncio.run(collect())[-1]["question"] == "Sau trận ấy ta đóng đô ở đâu?"

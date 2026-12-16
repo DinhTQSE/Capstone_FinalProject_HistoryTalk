@@ -26,6 +26,8 @@ _MAX_JSON_ATTEMPTS = 2
 _SOURCE_CANDIDATES = 10
 _FOLLOW_UP_CANDIDATES = 3
 _MIN_CHUNK_CHARS = 80
+# Fresh questions tried when the follow-up repeats an earlier one
+_REPEAT_RETRIES = 2
 _MAX_FALLBACK_SOURCE_CHARS = 4000
 
 # INCORRECT comes first so it is not read as CORRECT.
@@ -373,22 +375,30 @@ async def stream_exam_turn(
         asked = await _ask_follow_up(
             character, context, next_source, asked_questions, question, answer, graded["verdict"], source_pool
         )
-        # The model sometimes asks the same question again although the prompt forbids it, so a repeat is
-        # caught here and asked once more from another excerpt, without following on from the answer.
-        # A new wording with the same answer as any earlier question ("tướng nào..." twice for Hoằng Tháo)
-        # repeats it just as much.
+        # The model sometimes asks the same question again although the prompt forbids it, above all after a
+        # wrong answer ("hỏi một ý liên quan dễ hơn"). A new wording with the same answer as any earlier question
+        # ("tướng nào..." twice for Hoằng Tháo) repeats it just as much. A repeat is replaced by a fresh question
+        # from another excerpt that does not follow on from the answer, and that one is checked again.
+        all_asked = asked_questions + [question]
         known_answers = (asked_answers or []) + [expected_answer]
-        if _repeats(asked["question"], asked_questions + [question]) or any(
-            _same_answer(asked["expectedAnswer"], known) for known in known_answers
-        ):
+
+        def repeats(candidate: dict) -> bool:
+            return _repeats(candidate["question"], all_asked) or any(
+                _same_answer(candidate["expectedAnswer"], known) for known in known_answers
+            )
+
+        tried_sources = used_sources + [source, next_source]
+        for _ in range(_REPEAT_RETRIES):
+            if not repeats(asked):
+                break
             prompt_tokens += asked["prompt_tokens"]
             completion_tokens += asked["completion_tokens"]
-            next_source = await _pick_source(
-                character, context, used_sources + [source, next_source], source_pool=source_pool
+            fresh_question, fresh_answer, next_source, pt, ct = await generate_exam_question(
+                character, context, all_asked, tried_sources, source_pool
             )
-            asked = await _ask_follow_up(
-                character, context, next_source, asked_questions, question, answer, graded["verdict"], source_pool
-            )
+            tried_sources.append(next_source)
+            asked = {"question": fresh_question, "expectedAnswer": fresh_answer or _MISSING_ANSWER_KEY,
+                     "prompt_tokens": pt, "completion_tokens": ct}
         # Held back until complete so a repeat is never shown; a question is under 40 words.
         yield BUBBLE_SEPARATOR
         yield asked["question"]
