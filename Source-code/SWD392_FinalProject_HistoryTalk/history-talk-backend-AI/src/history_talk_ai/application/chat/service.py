@@ -632,13 +632,15 @@ async def retrieve_history_context(
     A short follow-up ("Còn mất năm nào?" after "Ông sinh năm nào?") is searched together with the question before.
     """
     search_query = user_question
-    if (
+    follow_up = bool(
         previous_question
         and len(user_question.split()) <= _SHORT_FOLLOW_UP_WORDS
         and _FOLLOW_UP_START_RE.match(user_question)
-    ):
+    )
+    if follow_up:
         search_query = f"{previous_question} {user_question}"
-    if subject and _SECOND_PERSON_RE.search(search_query.lower()) and subject.lower() not in search_query.lower():
+    # A short follow-up rarely names anyone ("Vì sao lại mất?" after "Còn mất năm nào?"), so it gets the name too
+    if subject and (follow_up or _SECOND_PERSON_RE.search(search_query.lower())) and subject.lower() not in search_query.lower():
         search_query = f"{subject}: {search_query}"
     query_vector = await get_embedding_from_ollama(search_query)
     if not query_vector:

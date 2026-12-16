@@ -903,6 +903,7 @@ def test_pictures_already_shown_cannot_be_shown_again(monkeypatch):
     [("Còn mất năm nào?", "Ông sinh năm nào?", "Ngô Quyền: Ông sinh năm nào? Còn mất năm nào?"),
      ("Vì sao lại mất?", "Ông mất năm nào?", "Ngô Quyền: Ông mất năm nào? Vì sao lại mất?"),
      ("Tướng địch là ai?", "Ông sinh năm nào?", "Tướng địch là ai?"),
+     ("Vì sao lại mất?", "Còn mất năm nào?", "Ngô Quyền: Còn mất năm nào? Vì sao lại mất?"),
      ("Còn mất năm nào?", None, "Còn mất năm nào?")],
 )
 def test_short_follow_ups_are_searched_with_the_question_before(monkeypatch, question, previous, searched):
