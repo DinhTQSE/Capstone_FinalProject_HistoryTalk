@@ -76,7 +76,7 @@ Luật chấm:
 
 Trả lời đúng 2 phần sau, không thêm gì khác:
 KẾT QUẢ: CORRECT hoặc PARTIAL hoặc INCORRECT
-(dòng tiếp theo) lời nhận xét\
+NHẬN XÉT: lời nhận xét\
 """
 
 _EXAM_FOLLOW_UP_TEMPLATE = """\

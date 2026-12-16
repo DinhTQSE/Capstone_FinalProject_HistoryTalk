@@ -32,7 +32,10 @@ _MAX_FALLBACK_SOURCE_CHARS = 4000
 
 # INCORRECT comes first so it is not read as CORRECT.
 _VERDICT_RE = re.compile(r"(INCORRECT|PARTIAL|CORRECT)")
-_FEEDBACK_LABEL_RE = re.compile(r"\s*\**\s*(?:LỜI\s+)?NHẬN XÉT\s*\**\s*:\s*\**\s*", re.IGNORECASE)
+# "(dòng tiếp theo)" is how an older prompt marked the feedback line, and the model sometimes copied it.
+_FEEDBACK_LABEL_RE = re.compile(
+    r"\s*(?:\(dòng tiếp theo\)\s*)?\**\s*(?:(?:LỜI\s+)?NHẬN XÉT\s*\**\s*:\s*\**\s*)?", re.IGNORECASE
+)
 _QUESTION_LABEL_RE = re.compile(r"\s*\**\s*CÂU HỎI\s*\**\s*:\s*\**\s*", re.IGNORECASE)
 # The question is one line, so a new line or the answer marker ends it and the answer is never streamed.
 _QUESTION_END_RE = re.compile(r"\n|\**\s*ĐÁP ÁN\s*\**\s*:", re.IGNORECASE)

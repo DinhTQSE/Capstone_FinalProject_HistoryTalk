@@ -288,3 +288,13 @@ def test_a_question_with_the_answer_of_any_earlier_question_is_replaced(monkeypa
         )]
 
     assert asyncio.run(collect())[-1]["question"] == "Sau trận ấy ta đóng đô ở đâu?"
+
+
+def test_a_copied_format_hint_never_reaches_the_learner(monkeypatch):
+    _stub_chunks(monkeypatch, [CHUNK_B])
+    _stub_stream(monkeypatch, ["KẾT QUẢ: INCORRECT\n(dòng tiếp theo) Ngươi nói về thủy triều."])
+
+    text, metadata = _run_turn(ask_next=False)
+
+    assert text == "Ngươi nói về thủy triều."
+    assert metadata["feedback"] == "Ngươi nói về thủy triều."
