@@ -85,4 +85,22 @@ class MessageServiceImplTest {
                 .isInstanceOf(ResourceNotFoundException.class)
                 .hasMessageContaining("Không tìm thấy phiên trò chuyện");
     }
+
+    @Test
+    void voiceCallMessageNeedsTheVoiceFeature() {
+        UUID sessionId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        SendMessageRequest request = new SendMessageRequest();
+        ReflectionTestUtils.setField(request, "sessionId", sessionId.toString());
+        ReflectionTestUtils.setField(request, "content", "Ông sinh năm nào?");
+        ReflectionTestUtils.setField(request, "messageType", "VOICE");
+        org.mockito.Mockito.when(chatSessionRepository.findActiveBySessionIdAndUserUid(sessionId, userId))
+                .thenReturn(Optional.of(ChatSession.builder().sessionId(sessionId).build()));
+        lenient().doThrow(new com.historytalk.exception.FeatureLockedException(
+                        com.historytalk.entity.enums.FeatureCode.VOICE))
+                .when(featureAccessService).require(userId, com.historytalk.entity.enums.FeatureCode.VOICE);
+
+        assertThatThrownBy(() -> messageService.sendMessage(userId.toString(), request))
+                .hasMessageContaining("FEATURE_LOCKED:VOICE");
+    }
 }

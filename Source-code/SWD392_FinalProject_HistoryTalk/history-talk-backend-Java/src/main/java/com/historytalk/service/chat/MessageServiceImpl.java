@@ -385,6 +385,10 @@ public class MessageServiceImpl implements MessageService {
 
         featureAccessService.require(userUid,
                 session.getMode() == ChatSessionMode.EXAM ? FeatureCode.EXAM : FeatureCode.CHAT);
+        // Messages of a voice call; reading a reply aloud is open to every plan
+        if ("VOICE".equalsIgnoreCase(request.getMessageType())) {
+            featureAccessService.require(userUid, FeatureCode.VOICE);
+        }
 
         User user = userRepository != null
                 ? userRepository.findByIdForUpdate(userUid).orElse(session.getUser())

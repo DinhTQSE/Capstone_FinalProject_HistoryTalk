@@ -16,9 +16,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FeatureGateMappingTest {
 
     @Test
-    void ttsRequiresVoice() {
-        assertThat(featureOf(ChatController.class, "synthesizeSpeech")).isEqualTo(FeatureCode.VOICE);
-        assertThat(featureOf(ChatController.class, "streamSpeech")).isEqualTo(FeatureCode.VOICE);
+    void readingAloudIsOpenToEveryPlan() {
+        // VOICE is the voice call; its messages are checked in MessageServiceImpl
+        assertThat(featureOf(ChatController.class, "synthesizeSpeech")).isNull();
+        assertThat(featureOf(ChatController.class, "streamSpeech")).isNull();
     }
 
     @Test
