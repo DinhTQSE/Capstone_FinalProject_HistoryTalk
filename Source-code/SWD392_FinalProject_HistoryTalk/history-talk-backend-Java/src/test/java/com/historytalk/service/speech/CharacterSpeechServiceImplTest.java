@@ -52,6 +52,16 @@ class CharacterSpeechServiceImplTest {
     }
 
     @Test
+    void characterIsNeverMadeToSayObsceneWords() {
+        assertThatThrownBy(() -> service.synthesize(characterId.toString(), "dit me"))
+                .isInstanceOf(com.historytalk.exception.InvalidRequestException.class)
+                .hasMessageContaining("INAPPROPRIATE_CONTENT");
+        assertThatThrownBy(() -> service.openStream(characterId.toString(), "đ ị t"))
+                .isInstanceOf(com.historytalk.exception.InvalidRequestException.class);
+        org.mockito.Mockito.verifyNoInteractions(aiServiceClient);
+    }
+
+    @Test
     void streamUsesTheSameVoice() {
         stubCharacter(Character.builder().characterId(characterId).name("Hai Bà Trưng").voiceId("Ngọc Linh").build());
         SpeechStream stream = new SpeechStream(new ByteArrayInputStream(AUDIO), "pcm_s16le;rate=24000;channels=1");

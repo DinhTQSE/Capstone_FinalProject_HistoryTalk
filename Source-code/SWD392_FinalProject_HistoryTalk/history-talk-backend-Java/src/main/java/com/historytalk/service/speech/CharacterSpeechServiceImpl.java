@@ -51,14 +51,19 @@ public class CharacterSpeechServiceImpl implements CharacterSpeechService {
         return cleaned.isEmpty() ? text.trim() : cleaned;
     }
 
+    /** The text comes from the client, so a character can be made to say anything unless it is checked here too. */
     @Override
     public byte[] synthesize(String characterId, String text) {
-        return aiServiceClient.synthesizeSpeech(sanitizeForSpeech(text), voiceOf(characterId));
+        String sanitized = sanitizeForSpeech(text);
+        ChatContentPolicy.requireAppropriate(sanitized);
+        return aiServiceClient.synthesizeSpeech(sanitized, voiceOf(characterId));
     }
 
     @Override
     public SpeechStream openStream(String characterId, String text) {
-        return aiServiceClient.openSpeechStream(sanitizeForSpeech(text), voiceOf(characterId));
+        String sanitized = sanitizeForSpeech(text);
+        ChatContentPolicy.requireAppropriate(sanitized);
+        return aiServiceClient.openSpeechStream(sanitized, voiceOf(characterId));
     }
 
     @Override
