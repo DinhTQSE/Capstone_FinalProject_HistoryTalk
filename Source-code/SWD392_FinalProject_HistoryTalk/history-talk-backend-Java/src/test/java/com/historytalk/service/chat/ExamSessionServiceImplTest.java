@@ -181,6 +181,7 @@ class ExamSessionServiceImplTest {
         assertThat(sent.get().sourceExcerpt()).isEqualTo("Tư liệu 1");
         assertThat(sent.get().answer()).isEqualTo("Cắm cọc");
         assertThat(sent.get().askedQuestions()).containsExactly("Ta dùng kế gì?");
+        assertThat(sent.get().askedAnswers()).containsExactly("Cọc gỗ");
         assertThat(sent.get().usedSources()).containsExactly("Tư liệu 1");
         assertThat(sent.get().askNext()).isTrue();
         assertThat(sent.get().sourcePool()).isEmpty();

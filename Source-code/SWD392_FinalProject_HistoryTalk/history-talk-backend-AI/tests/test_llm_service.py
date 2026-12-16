@@ -873,5 +873,26 @@ def test_rag_rules_number_the_pictures_asked_about_and_forbid_showing_them_again
     assert '(1) "Hình 5. Tượng đài"' in content and '(2) "Hình 1. Bạch Đằng dậy sóng"' in content
     assert '"ảnh dưới/ảnh cuối" là ảnh cuối cùng' in content
     assert "KHÔNG chèn lại ảnh" in content
-    assert "KHÔNG trả lời chỉ có ảnh" in content
+    assert "trả lời bằng lời theo luật 6, KHÔNG chèn ảnh nào" in content
+    assert "HÃY chèn đúng mã đó" not in content
     assert "chèn lại ảnh" not in service._build_final_user_content("Có ảnh nào không?", "![Hình 5]({{IMG_1}})")
+
+
+def test_pictures_already_shown_cannot_be_shown_again(monkeypatch):
+    captured = {}
+
+    async def fake_retrieve(question, entity_ids, *args):
+        return "Đoạn ![Hình 7. Lược đồ](/historical-images/published/a.jpg) văn", ["Đoạn"]
+
+    async def fake_llm(messages, expect_json=True, temperature=None):
+        captured["last"] = messages[-1]["content"]
+        return "Lược đồ ghi lại bãi cọc.", 10, 5
+
+    monkeypatch.setattr(service, "retrieve_history_context", fake_retrieve)
+    monkeypatch.setattr(service, "_call_llm", fake_llm)
+    history = _history(("assistant", "![Hình 7. Lược đồ](/historical-images/published/a.jpg)\nĐây là lược đồ."))
+
+    asyncio.run(service.generate_reply(_character(), None, "ảnh này là sao", history, skip_suggestions=True))
+
+    assert "{{IMG_" not in captured["last"]
+    assert "KHÔNG chèn ảnh nào" in captured["last"]

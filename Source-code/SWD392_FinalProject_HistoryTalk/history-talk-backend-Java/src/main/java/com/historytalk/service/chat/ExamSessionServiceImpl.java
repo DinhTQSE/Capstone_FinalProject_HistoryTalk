@@ -182,7 +182,9 @@ public class ExamSessionServiceImpl implements ExamSessionService {
                 questionMessages.stream().map(Message::getExamQuestion).toList(),
                 questionMessages.stream().map(Message::getExamSource).filter(Objects::nonNull).toList(),
                 askNext,
-                context.sourcePool());
+                context.sourcePool(),
+                // Answer keys stay server-side; the AI service only compares them to avoid asking the same thing twice
+                questionMessages.stream().map(Message::getExamExpectedAnswer).filter(Objects::nonNull).toList());
 
         AtomicReference<JsonNode> metadata = new AtomicReference<>();
         AtomicReference<String> aiError = new AtomicReference<>();

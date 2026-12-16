@@ -907,8 +907,10 @@ def _build_final_user_content(
     # Picture rules only for questions about pictures: told to always explain a picture, the model added pictures
     # (and words about them) to answers about anything else.
     picture_rule = (
-        f"4. {no_picture_rule} Có thể kể bằng lời điều DỮ LIỆU THAM KHẢO có.\n"
-        if asks_for_images and not shown_images and "{{IMG_" not in rag_context
+        "4. Người dùng hỏi về ảnh đã cho xem: trả lời bằng lời theo luật 6, KHÔNG chèn ảnh nào.\n"
+        if shown_images
+        else f"4. {no_picture_rule} Có thể kể bằng lời điều DỮ LIỆU THAM KHẢO có.\n"
+        if asks_for_images and "{{IMG_" not in rag_context
         else "4. Nếu người dùng hỏi xem ảnh/bản đồ và trong DỮ LIỆU THAM KHẢO có mã ảnh dạng {{IMG_1}}, {{IMG_2}}..., HÃY chèn đúng mã đó trên cùng 1 dòng: ![Tên ảnh]({{IMG_1}}). KHÔNG tự bịa URL ngoài.\n"
         "   Hỏi có ảnh/tranh/lược đồ nào thì chọn những ảnh trong dữ liệu hợp với câu hỏi nhất và chèn chúng. "
         "Hỏi một ảnh có ý nghĩa gì thì giải thích từ tên ảnh, phần [TƯ LIỆU HÌNH ẢNH] nếu có và đoạn văn ngay cạnh ảnh. "
@@ -1041,7 +1043,10 @@ async def generate_reply(
         user_message, entity_ids, [url for _, url in shown_images], character.name
     )
     # Only a question about pictures gets them; elsewhere they are left out, so none is shown by mistake
-    prompt_rag_context = rag_context if asks_for_images else _COMPLETE_MD_IMG_RE.sub("", rag_context)
+    # A question about pictures already shown is answered in words, so they cannot be shown again either
+    prompt_rag_context = (
+        rag_context if asks_for_images and not shown_images else _COMPLETE_MD_IMG_RE.sub("", rag_context)
+    )
     compressed_rag_context, img_tag_map = _compress_rag_images(prompt_rag_context)
     
     system_prompt = build_chat_system_prompt(character, context)
@@ -1111,7 +1116,10 @@ async def generate_reply_stream(
         user_message, entity_ids, [url for _, url in shown_images], character.name
     )
     # Only a question about pictures gets them; elsewhere they are left out, so none is shown by mistake
-    prompt_rag_context = rag_context if asks_for_images else _COMPLETE_MD_IMG_RE.sub("", rag_context)
+    # A question about pictures already shown is answered in words, so they cannot be shown again either
+    prompt_rag_context = (
+        rag_context if asks_for_images and not shown_images else _COMPLETE_MD_IMG_RE.sub("", rag_context)
+    )
     compressed_rag_context, img_tag_map = _compress_rag_images(prompt_rag_context)
     rag_seconds = time.perf_counter() - started_at
     

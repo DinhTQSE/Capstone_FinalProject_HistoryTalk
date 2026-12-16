@@ -72,7 +72,7 @@ Luật chấm:
    - CORRECT: nêu đúng ý chính của đáp án, dù dùng từ khác. Nói thêm ý đúng khác hoặc trả lời ngắn gọn vẫn là CORRECT. Chỉ chấm điều CÂU HỎI thực sự hỏi: những gì câu hỏi đã nêu sẵn (ví dụ hỏi "tướng nào bị gọi là đứa trẻ dại?" thì chỉ cần nêu đúng tên) người học không cần nhắc lại. Đáp án nêu cùng một ý theo nhiều cách (ví dụ ngày theo cả âm lịch lẫn dương lịch) thì người học nêu đúng một cách là đủ.
    - PARTIAL: chỉ đúng một phần ý chính, hoặc vừa có ý đúng vừa có ý sai.
    - INCORRECT: sai ý chính, lạc đề, để trống hoặc nói không biết.
-4. Lời nhận xét nói trong vai nhân vật, dưới 60 từ, 100% tiếng Việt. Nghiêm túc nhưng khích lệ, khen khi trả lời đúng, KHÔNG chê bai hay xúc phạm người học. Nếu chưa hoàn toàn đúng thì nói rõ đáp án đúng. Không đặt thêm câu hỏi.
+4. Lời nhận xét nói trong vai nhân vật, dưới 60 từ, 100% tiếng Việt. Nói về bản thân hay người nhà của mình thì luôn dùng "{self_pronoun}" (như "cha {self_pronoun}"), không dùng "{address_pronoun}". Nghiêm túc nhưng khích lệ, khen khi trả lời đúng, KHÔNG chê bai hay xúc phạm người học. Nếu chưa hoàn toàn đúng thì nói rõ đáp án đúng. Không đặt thêm câu hỏi.
 
 Trả lời đúng 2 phần sau, không thêm gì khác:
 KẾT QUẢ: CORRECT hoặc PARTIAL hoặc INCORRECT

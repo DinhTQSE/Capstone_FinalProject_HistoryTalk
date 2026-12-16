@@ -323,6 +323,14 @@ def _repeats(question: str, asked_questions: List[str]) -> bool:
     return any(len(words & _words(asked)) >= 0.8 * len(words) for asked in asked_questions if asked)
 
 
+def _same_answer(answer: str, known: str) -> bool:
+    """Most words of the shorter answer appear in the other: "Lưu Hoằng Tháo" and "Hoằng Tháo, tướng Nam Hán"."""
+    words, known_words = _words(answer or ""), _words(known or "")
+    if not words or not known_words:
+        return False
+    return len(words & known_words) >= 0.5 * min(len(words), len(known_words))
+
+
 async def stream_exam_turn(
     character: CharacterData,
     context: HistoricalContextData | None,
@@ -334,6 +342,7 @@ async def stream_exam_turn(
     used_sources: List[str],
     ask_next: bool,
     source_pool: List[str] | None = None,
+    asked_answers: List[str] | None = None,
 ):
     """
     Grades the answer and, unless the exam is over, asks a follow-up question built on that answer.
@@ -366,9 +375,11 @@ async def stream_exam_turn(
         )
         # The model sometimes asks the same question again although the prompt forbids it, so a repeat is
         # caught here and asked once more from another excerpt, without following on from the answer.
-        # A new wording with the same answer ("tướng nào..." twice for Hoằng Tháo) repeats it just as much.
-        if _repeats(asked["question"], asked_questions + [question]) or _words(asked["expectedAnswer"]) == _words(
-            expected_answer
+        # A new wording with the same answer as any earlier question ("tướng nào..." twice for Hoằng Tháo)
+        # repeats it just as much.
+        known_answers = (asked_answers or []) + [expected_answer]
+        if _repeats(asked["question"], asked_questions + [question]) or any(
+            _same_answer(asked["expectedAnswer"], known) for known in known_answers
         ):
             prompt_tokens += asked["prompt_tokens"]
             completion_tokens += asked["completion_tokens"]

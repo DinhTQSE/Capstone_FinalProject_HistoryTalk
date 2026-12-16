@@ -86,6 +86,7 @@ class ExamTurnRequest(BaseModel):
     usedSources: List[str] = Field(default_factory=list, description="Source excerpts already used in this session")
     askNext: bool = Field(True, description="False on the last question, which ends the exam")
     sourcePool: List[str] = Field(default_factory=list, description="Excerpts of the chat the exam was started from")
+    askedAnswers: List[str] = Field(default_factory=list, description="Answer keys of the questions already asked")
 
 
 class SpeechRequest(BaseModel):

@@ -163,7 +163,8 @@ public class AiServiceClient {
                         @JsonProperty("askedQuestions") List<String> askedQuestions,
                         @JsonProperty("usedSources") List<String> usedSources,
                         @JsonProperty("askNext") boolean askNext,
-                        @JsonProperty("sourcePool") List<String> sourcePool) {
+                        @JsonProperty("sourcePool") List<String> sourcePool,
+                        @JsonProperty("askedAnswers") List<String> askedAnswers) {
         }
 
         // ── Internal request / response records ───────────────────────────────

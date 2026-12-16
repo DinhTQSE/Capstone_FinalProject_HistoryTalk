@@ -299,6 +299,7 @@ async def exam_turn_stream(body: ExamTurnRequest):
                 used_sources=body.usedSources,
                 ask_next=body.askNext,
                 source_pool=body.sourcePool,
+                asked_answers=body.askedAnswers,
             )
             async for chunk in stream:
                 if isinstance(chunk, dict):

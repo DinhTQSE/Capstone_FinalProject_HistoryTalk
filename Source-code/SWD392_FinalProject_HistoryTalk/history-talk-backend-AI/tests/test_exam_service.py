@@ -250,3 +250,29 @@ def test_grading_prompt_keeps_answers_with_braces_and_marks_them_as_data():
 
     assert answer in prompt
     assert prompt.index("[CÂU TRẢ LỜI CỦA NGƯỜI HỌC]") < prompt.index(answer) < prompt.index("[HẾT CÂU TRẢ LỜI]")
+
+
+def test_a_question_with_the_answer_of_any_earlier_question_is_asked_again(monkeypatch):
+    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
+    _stub_stream(
+        monkeypatch,
+        ["KẾT QUẢ: CORRECT\nNHẬN XÉT: Đúng."],
+        ["CÂU HỎI: Tướng giặc bị ta khinh là ai?\nĐÁP ÁN: Lưu Hoằng Tháo"],
+        ["CÂU HỎI: Sau trận ấy ta đóng đô ở đâu?\nĐÁP ÁN: Cổ Loa"],
+    )
+
+    async def collect():
+        return [item async for item in exam_service.stream_exam_turn(
+            _character(), None, "Ta dùng kế gì?", "Cọc gỗ", CHUNK_A, "Cọc gỗ",
+            ["Ai chỉ huy quân Nam Hán?", "Ta dùng kế gì?"], [CHUNK_A], True, asked_answers=["Hoằng Tháo"],
+        )]
+
+    metadata = asyncio.run(collect())[-1]
+
+    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
+
+
+def test_grading_speaks_of_the_characters_own_family_in_the_first_person():
+    prompt = build_exam_grading_prompt(_character(), "Cha ta là ai?", "Ngô Mân", "Tư liệu", "Ngô Mân")
+
+    assert 'như "cha ta"' in prompt
