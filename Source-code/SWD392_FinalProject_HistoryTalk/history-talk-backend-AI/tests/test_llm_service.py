@@ -896,3 +896,31 @@ def test_pictures_already_shown_cannot_be_shown_again(monkeypatch):
 
     assert "{{IMG_" not in captured["last"]
     assert "KHÔNG chèn ảnh nào" in captured["last"]
+
+
+@pytest.mark.parametrize(
+    ("question", "previous", "searched"),
+    [("Còn mất năm nào?", "Ông sinh năm nào?", "Ngô Quyền: Ông sinh năm nào? Còn mất năm nào?"),
+     ("Vì sao lại mất?", "Ông mất năm nào?", "Ngô Quyền: Ông mất năm nào? Vì sao lại mất?"),
+     ("Tướng địch là ai?", "Ông sinh năm nào?", "Tướng địch là ai?"),
+     ("Còn mất năm nào?", None, "Còn mất năm nào?")],
+)
+def test_short_follow_ups_are_searched_with_the_question_before(monkeypatch, question, previous, searched):
+    _stub_rerank(monkeypatch, ["Đoạn 1"])
+    embedded = []
+
+    async def fake_embedding(text):
+        embedded.append(text)
+        return [0.1]
+
+    monkeypatch.setattr(service, "get_embedding_from_ollama", fake_embedding)
+
+    asyncio.run(service.retrieve_history_context(question, ["char-1"], None, "Ngô Quyền", previous))
+
+    assert embedded == [searched]
+
+
+def test_previous_user_question_is_the_last_one_asked():
+    history = _history(("user", "Ông sinh năm nào?"), ("assistant", "Năm 898."))
+    assert service._previous_user_question(history) == "Ông sinh năm nào?"
+    assert service._previous_user_question([]) is None

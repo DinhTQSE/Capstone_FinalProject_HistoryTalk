@@ -46,6 +46,9 @@ _SHOWN_IMAGE_HINT_RE = re.compile(
     r"(?<!\w)(?:này|đó|ấy|kia|trên|dưới|đầu|cuối|thứ nhất|thứ hai|thứ ba|thứ \d|cả hai|cả ba|hai ảnh|\d ảnh|"
     r"liên quan|giống|khác nhau|vừa rồi|vừa xong|ý nghĩa|là sao|là gì|nói gì|nói về|thể hiện|mô tả|miêu tả|giải thích)(?!\w)"
 )
+# "Còn mất năm nào?", "Vì sao lại mất?": short questions that only make sense after the one before
+_SHORT_FOLLOW_UP_WORDS = 8
+_FOLLOW_UP_START_RE = re.compile(r"^\s*(?:còn|vậy|thế|rồi|sau đó|vì sao|tại sao|sao)(?!\w)", re.IGNORECASE)
 _SECOND_PERSON_RE = re.compile(r"(?<!\w)(?:ông|ngài|bà|anh|chị|bác|cụ|bạn|ngươi)(?!\w)")
 _MORE_IMAGES_RE = re.compile(r"(?<!\w)(?:ảnh nào|tranh nào|ảnh khác|tranh khác|thêm ảnh|có ảnh)(?!\w)")
 # A picture's chunk holds little more than its caption, so it scores low against "có ảnh nào không?":
@@ -348,6 +351,13 @@ def _shown_images_asked_about(question: str, message_history: List[MessageHistor
     return []
 
 
+def _previous_user_question(message_history: List[MessageHistoryItem]) -> str | None:
+    for item in reversed(message_history):
+        if item.role.lower() == "user" and (item.content or "").strip():
+            return item.content.strip()
+    return None
+
+
 def _history_content(content: str) -> str:
     """Earlier pictures as words: a URL left in the history gets copied into answers that never asked for one."""
     return _COMPLETE_MD_IMG_RE.sub(r"(đã cho xem ảnh: \1)", content or "")
@@ -610,15 +620,26 @@ async def get_embeddings_batch(
     return results
 
 async def retrieve_history_context(
-    user_question: str, entity_ids: List[str], shown_image_urls: List[str] | None = None, subject: str | None = None
+    user_question: str,
+    entity_ids: List[str],
+    shown_image_urls: List[str] | None = None,
+    subject: str | None = None,
+    previous_question: str | None = None,
 ) -> tuple[str, List[str]]:
     """
     Retrieve history context from Supabase VectorChunk and rerank via the LLM server.
     "Quê ông ở đâu?" says nothing of who "ông" is, so the character's name (subject) is added to such a search.
+    A short follow-up ("Còn mất năm nào?" after "Ông sinh năm nào?") is searched together with the question before.
     """
     search_query = user_question
-    if subject and _SECOND_PERSON_RE.search(user_question.lower()) and subject.lower() not in user_question.lower():
-        search_query = f"{subject}: {user_question}"
+    if (
+        previous_question
+        and len(user_question.split()) <= _SHORT_FOLLOW_UP_WORDS
+        and _FOLLOW_UP_START_RE.match(user_question)
+    ):
+        search_query = f"{previous_question} {user_question}"
+    if subject and _SECOND_PERSON_RE.search(search_query.lower()) and subject.lower() not in search_query.lower():
+        search_query = f"{subject}: {search_query}"
     query_vector = await get_embedding_from_ollama(search_query)
     if not query_vector:
         raise RagUnavailableError("Không kết nối được máy chủ AI để tra cứu tư liệu. Vui lòng thử lại sau.")
@@ -1040,7 +1061,8 @@ async def generate_reply(
     shown_images = _shown_images_asked_about(user_message, message_history)
     asks_for_images = _asks_for_images(user_message)
     rag_context, quotes_used = await retrieve_history_context(
-        user_message, entity_ids, [url for _, url in shown_images], character.name
+        user_message, entity_ids, [url for _, url in shown_images], character.name,
+        _previous_user_question(message_history),
     )
     # Only a question about pictures gets them; elsewhere they are left out, so none is shown by mistake
     # A question about pictures already shown is answered in words, so they cannot be shown again either
@@ -1113,7 +1135,8 @@ async def generate_reply_stream(
     shown_images = _shown_images_asked_about(user_message, message_history)
     asks_for_images = _asks_for_images(user_message)
     rag_context, quotes_used = await retrieve_history_context(
-        user_message, entity_ids, [url for _, url in shown_images], character.name
+        user_message, entity_ids, [url for _, url in shown_images], character.name,
+        _previous_user_question(message_history),
     )
     # Only a question about pictures gets them; elsewhere they are left out, so none is shown by mistake
     # A question about pictures already shown is answered in words, so they cannot be shown again either
