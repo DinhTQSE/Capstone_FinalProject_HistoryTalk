@@ -170,6 +170,23 @@ def test_turn_streams_feedback_then_a_follow_up_without_its_answer(monkeypatch):
     assert "ĐÚNG" in calls[1]["messages"][0]["content"]
 
 
+def test_a_repeated_question_is_asked_again_from_another_excerpt(monkeypatch):
+    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
+    calls = _stub_stream(
+        monkeypatch,
+        ["KẾT QUẢ: PARTIAL\nNHẬN XÉT: Gần đúng."],
+        ["CÂU HỎI: Ta dùng kế gì?\nĐÁP ÁN: Cọc gỗ"],
+        ["CÂU HỎI: Sau trận ấy ta đóng đô ở đâu?\nĐÁP ÁN: Cổ Loa"],
+    )
+
+    text, metadata = _run_turn()
+
+    assert text == "Gần đúng.\n---\nSau trận ấy ta đóng đô ở đâu?"
+    assert "Ta dùng kế gì?" not in text
+    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
+    assert metadata["promptTokens"] == 30 and len(calls) == 3
+
+
 def test_answer_marker_on_the_same_line_is_never_streamed(monkeypatch):
     _stub_chunks(monkeypatch, [CHUNK_B])
     _stub_stream(

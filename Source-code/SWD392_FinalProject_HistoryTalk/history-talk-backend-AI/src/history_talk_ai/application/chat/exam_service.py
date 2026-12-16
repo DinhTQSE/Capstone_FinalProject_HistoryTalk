@@ -303,6 +303,26 @@ async def _stream_follow_up_question(prompt: str):
     }
 
 
+async def _ask_follow_up(character, context, source, asked_questions, question, answer, verdict, source_pool) -> dict:
+    prompt = build_exam_follow_up_prompt(
+        character, context, source, asked_questions, question, answer, verdict,
+        from_conversation=source in (source_pool or []),
+    )
+    asked: dict = {}
+    async for chunk in _stream_follow_up_question(prompt):
+        if isinstance(chunk, dict):
+            asked = chunk
+    return asked
+
+
+def _repeats(question: str, asked_questions: List[str]) -> bool:
+    """Same question, or nearly: most of its words were already asked in one question."""
+    words = _words(question)
+    if not words:
+        return False
+    return any(len(words & _words(asked)) >= 0.8 * len(words) for asked in asked_questions if asked)
+
+
 async def stream_exam_turn(
     character: CharacterData,
     context: HistoricalContextData | None,
@@ -341,20 +361,23 @@ async def stream_exam_turn(
         next_source = await _pick_source(
             character, context, used_sources + [source], focus=f"{question} {answer}", source_pool=source_pool
         )
-        follow_up_prompt = build_exam_follow_up_prompt(
-            character, context, next_source, asked_questions, question, answer, graded["verdict"],
-            from_conversation=next_source in (source_pool or []),
+        asked = await _ask_follow_up(
+            character, context, next_source, asked_questions, question, answer, graded["verdict"], source_pool
         )
-        asked: dict = {}
-        separator_sent = False
-        async for chunk in _stream_follow_up_question(follow_up_prompt):
-            if isinstance(chunk, dict):
-                asked = chunk
-                continue
-            if not separator_sent:
-                yield BUBBLE_SEPARATOR
-                separator_sent = True
-            yield chunk
+        # The model sometimes asks the same question again although the prompt forbids it, so a repeat is
+        # caught here and asked once more from another excerpt, without following on from the answer.
+        if _repeats(asked["question"], asked_questions + [question]):
+            prompt_tokens += asked["prompt_tokens"]
+            completion_tokens += asked["completion_tokens"]
+            next_source = await _pick_source(
+                character, context, used_sources + [source, next_source], source_pool=source_pool
+            )
+            asked = await _ask_follow_up(
+                character, context, next_source, asked_questions, question, answer, graded["verdict"], source_pool
+            )
+        # Held back until complete so a repeat is never shown; a question is under 40 words.
+        yield BUBBLE_SEPARATOR
+        yield asked["question"]
         prompt_tokens += asked["prompt_tokens"]
         completion_tokens += asked["completion_tokens"]
         result.update(question=asked["question"], expectedAnswer=asked["expectedAnswer"], sourceExcerpt=next_source)
