@@ -62,3 +62,9 @@ def test_exam_questions_are_factual_and_in_the_first_person():
 
     assert "không hỏi ý kiến hay cảm nghĩ" in prompt
     assert "KHÔNG gọi tên mình là Văn Tiến Dũng" in prompt
+
+
+def test_grading_does_not_ask_the_learner_to_repeat_what_the_question_already_says():
+    from history_talk_ai.application.prompting import prompt_builder
+
+    assert "những gì câu hỏi đã nêu sẵn" in prompt_builder._EXAM_GRADING_TEMPLATE
