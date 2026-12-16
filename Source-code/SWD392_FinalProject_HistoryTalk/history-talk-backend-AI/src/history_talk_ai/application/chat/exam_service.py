@@ -366,7 +366,10 @@ async def stream_exam_turn(
         )
         # The model sometimes asks the same question again although the prompt forbids it, so a repeat is
         # caught here and asked once more from another excerpt, without following on from the answer.
-        if _repeats(asked["question"], asked_questions + [question]):
+        # A new wording with the same answer ("tướng nào..." twice for Hoằng Tháo) repeats it just as much.
+        if _repeats(asked["question"], asked_questions + [question]) or _words(asked["expectedAnswer"]) == _words(
+            expected_answer
+        ):
             prompt_tokens += asked["prompt_tokens"]
             completion_tokens += asked["completion_tokens"]
             next_source = await _pick_source(

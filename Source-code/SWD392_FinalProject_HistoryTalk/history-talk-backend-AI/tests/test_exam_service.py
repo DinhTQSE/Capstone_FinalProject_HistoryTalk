@@ -187,6 +187,21 @@ def test_a_repeated_question_is_asked_again_from_another_excerpt(monkeypatch):
     assert metadata["promptTokens"] == 30 and len(calls) == 3
 
 
+def test_a_new_question_with_the_same_answer_is_asked_again(monkeypatch):
+    _stub_chunks(monkeypatch, [CHUNK_A, CHUNK_B])
+    _stub_stream(
+        monkeypatch,
+        ["KẾT QUẢ: CORRECT\nNHẬN XÉT: Đúng."],
+        ["CÂU HỎI: Thứ ta cắm dưới lòng sông là gì?\nĐÁP ÁN: Cọc gỗ"],
+        ["CÂU HỎI: Sau trận ấy ta đóng đô ở đâu?\nĐÁP ÁN: Cổ Loa"],
+    )
+
+    text, metadata = _run_turn()
+
+    assert metadata["question"] == "Sau trận ấy ta đóng đô ở đâu?"
+    assert "Thứ ta cắm" not in text
+
+
 def test_answer_marker_on_the_same_line_is_never_streamed(monkeypatch):
     _stub_chunks(monkeypatch, [CHUNK_B])
     _stub_stream(
