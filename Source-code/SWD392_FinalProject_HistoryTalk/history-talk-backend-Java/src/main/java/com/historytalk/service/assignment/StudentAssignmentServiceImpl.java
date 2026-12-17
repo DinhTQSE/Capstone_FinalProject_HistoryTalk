@@ -70,6 +70,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     private static final int HEARTBEAT_JITTER_BUFFER_SECONDS = 2;
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int DEFAULT_VN_MIN_SECONDS = 30;
+    private static final int DEFAULT_QUIZ_TIME_LIMIT_SECONDS = 900;
     /** Same grace as QuizServiceImpl.submitQuiz: a session is over 60 s after its time limit. */
     private static final int QUIZ_SUBMIT_GRACE_SECONDS = 60;
     private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
@@ -87,6 +88,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     private final MessageRepository messageRepository;
     private final ChatSessionRepository chatSessionRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AssignmentQuizAutoFinalizeHelper quizAutoFinalizeHelper;
+
     @Override
     @Transactional(readOnly = true)
     public PaginatedResponse<StudentAssignmentResponse> getMyAssignments(
@@ -96,6 +100,10 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
 
         Page<AssignmentSubmission> page = assignmentSubmissionRepository.findStudentSubmissions(
                 studentUid, classroomId, status, pageable);
+
+        if (quizAutoFinalizeHelper != null) {
+            quizAutoFinalizeHelper.finalizeExpiredInList(page.getContent(), LocalDateTime.now(ZoneOffset.UTC));
+        }
 
         java.util.Map<UUID, String> targetTitles = resolveTargetTitlesBatch(
                 page.getContent().stream().map(AssignmentSubmission::getAssignment).toList());
@@ -127,6 +135,14 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         Assignment assignment = submission.getAssignment();
         if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
             throw new ResourceNotFoundException("Bài tập này đã bị hủy hoặc không còn tồn tại");
+        }
+
+        if (quizAutoFinalizeHelper != null) {
+            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+            if (AssignmentQuizAutoFinalizeHelper.needsAutoFinalize(submission, nowUtc)
+                    && quizAutoFinalizeHelper.finalizeExpiredSubmission(submission.getId(), nowUtc)) {
+                AssignmentQuizAutoFinalizeHelper.applyZeroScoreFinalization(submission);
+            }
         }
 
         return mapToStudentAssignmentResponse(submission);
@@ -169,7 +185,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         UserPrincipal userPrincipal = resolvePrincipal(principal);
         UUID studentUid = UUID.fromString(userPrincipal.getUid());
 
-        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
         Assignment assignment = submission.getAssignment();
         if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
@@ -198,11 +214,17 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                         "Bạn đã làm xong lượt làm bài của bài tập này. Hãy bấm “Nộp lần làm trước” để nộp bài.");
             }
             if (isQuizSessionOver(session, now)) {
-                throw new InvalidRequestException("Đã hết thời gian làm bài tập này.");
+                if (quizAutoFinalizeHelper != null) {
+                    quizAutoFinalizeHelper.finalizeExpiredSubmission(submission.getId(), now);
+                }
+                throw new InvalidRequestException("Đã hết thời gian làm bài. Hệ thống đã tự động ghi nhận kết quả (0.00 điểm).");
             }
             quiz = quizService.resumeQuiz(session.getSessionId(), studentUid);
         } else {
-            Integer timeLimit = getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
+            Integer timeLimit = resolveEffectiveTimeLimit(assignment);
+            if (timeLimit == null) {
+                timeLimit = DEFAULT_QUIZ_TIME_LIMIT_SECONDS;
+            }
             quiz = quizService.startQuiz(assignment.getTargetId().toString(), studentUid, timeLimit);
             session = quizSessionRepository.findBySessionId(UUID.fromString(quiz.getSessionId()))
                     .orElseThrow(() -> new ResourceNotFoundException("Không tạo được phiên làm bài"));
@@ -271,61 +293,50 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         switch (type) {
             case AI_CHAT_ROLEPLAY -> handleChatAndExamSubmission(assignment, submission, request, studentUid);
             case QUIZ_TEST -> {
+                QuizSession assignedSession = submission.getQuizSession();
+                if (assignedSession == null) {
+                    throw new InvalidRequestException("Bạn chưa bắt đầu lượt làm bài kiểm tra chính thức cho bài tập này");
+                }
+
                 QuizSession quizSession;
                 if (request != null && request.getQuizSessionId() != null) {
+                    if (!assignedSession.getSessionId().equals(request.getQuizSessionId())) {
+                        throw new InvalidRequestException("Phiên làm bài Quiz này không phải lượt làm của bài tập");
+                    }
                     quizSession = quizSessionRepository.findBySessionId(request.getQuizSessionId())
                             .orElseThrow(() -> new InvalidRequestException("Phiên làm bài Quiz không tồn tại"));
 
                     if (quizSession.getUser() == null || !quizSession.getUser().getUid().equals(studentUid)) {
                         throw new AccessDeniedException("Phiên làm bài Quiz không thuộc quyền sở hữu của bạn");
                     }
-
                     if (quizSession.getQuiz() == null || !quizSession.getQuiz().getQuizId().equals(assignment.getTargetId())) {
                         throw new InvalidRequestException("Phiên làm bài Quiz không khớp với bài quiz được giao trong bài tập");
                     }
-
-                    // The assignment's own session (opened through /quiz-session) is the only one it accepts: a
-                    // fresh session started elsewhere would give the student the whole time limit again.
-                    if (submission.getQuizSession() != null
-                            && !submission.getQuizSession().getSessionId().equals(quizSession.getSessionId())) {
-                        throw new InvalidRequestException("Phiên làm bài Quiz này không phải lượt làm của bài tập");
-                    }
-
-                    if (quizSession.getEndTime() == null) {
-                        throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
-                    }
-
-                    Integer quizTimeLimit = quizSession.getQuiz() != null
-                            ? quizSession.getQuiz().getTimeLimitSeconds()
-                            : null;
-                    if (quizTimeLimit != null
-                            && (quizSession.getLimitedTime() == null
-                                || quizSession.getLimitedTime() > quizTimeLimit)) {
-                        throw new InvalidRequestException(
-                                "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bộ đề ("
-                                        + Math.max(1, quizTimeLimit / 60) + " phút)");
-                    }
-                } else if (submission.getQuizSession() != null) {
-                    // "Nộp lần làm trước": the assignment's own session, once its quiz was submitted.
-                    quizSession = submission.getQuizSession();
-                    if (quizSession.getEndTime() == null) {
-                        throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
-                    }
                 } else {
-                    Integer quizTimeLimit = getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
-                    List<QuizSession> completedSessions = quizSessionRepository.findCompletedByQuizAndUser(assignment.getTargetId(), studentUid);
-                    if (quizTimeLimit != null) {
-                        completedSessions = completedSessions.stream()
-                                .filter(s -> s.getLimitedTime() != null && s.getLimitedTime() <= quizTimeLimit)
-                                .toList();
+                    quizSession = assignedSession;
+                }
+
+                if (quizSession.getEndTime() == null) {
+                    if (isQuizSessionOver(quizSession, now)) {
+                        AssignmentQuizAutoFinalizeHelper.applyZeroScoreFinalization(submission);
+                        quizSessionRepository.save(quizSession);
+                        assignmentSubmissionRepository.save(submission);
+                        return mapToStudentSubmissionResponse(submission);
                     }
-                    if (completedSessions.isEmpty()) {
-                        String msg = quizTimeLimit != null
-                                ? "Bạn chưa hoàn thành bài làm trắc nghiệm nào tuân thủ giới hạn thời gian của bộ đề"
-                                : "Bạn chưa hoàn thành bài làm trắc nghiệm nào cho bộ câu hỏi được giao";
-                        throw new InvalidRequestException(msg);
-                    }
-                    quizSession = completedSessions.get(0);
+                    throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
+                }
+
+                Integer effectiveTimeLimit = assignment.getTimeLimitSeconds() != null
+                        ? assignment.getTimeLimitSeconds()
+                        : (quizSession.getQuiz() != null && quizSession.getQuiz().getTimeLimitSeconds() != null
+                                ? quizSession.getQuiz().getTimeLimitSeconds()
+                                : getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId()));
+                if (effectiveTimeLimit != null
+                        && (quizSession.getLimitedTime() == null
+                            || quizSession.getLimitedTime() > effectiveTimeLimit)) {
+                    throw new InvalidRequestException(
+                            "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bài tập ("
+                                    + Math.max(1, effectiveTimeLimit / 60) + " phút)");
                 }
 
                 float correctAnswers = quizSession.getScore() != null ? quizSession.getScore() : 0.0f;
@@ -567,7 +578,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
                 .examQuestionCount(a.getExamQuestionCount())
-                .timeLimitSeconds(getQuizTimeLimitSafely(a.getAssignmentType(), a.getTargetId()))
+                .timeLimitSeconds(resolveEffectiveTimeLimit(a))
                 .submissionStatus(s.getStatus())
                 .score(s.getScore())
                 .messageCount(s.getMessageCount())
@@ -655,6 +666,16 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .vnQuizTotalCount(s.getVnQuizTotalCount())
                 .vnEndNodeId(s.getVnEndNodeId())
                 .build();
+    }
+
+    private Integer resolveEffectiveTimeLimit(Assignment assignment) {
+        if (assignment.getAssignmentType() != AssignmentType.QUIZ_TEST) {
+            return null;
+        }
+        if (assignment.getTimeLimitSeconds() != null) {
+            return assignment.getTimeLimitSeconds();
+        }
+        return getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
     }
 
     private Integer getQuizTimeLimitSafely(AssignmentType type, UUID targetId) {
