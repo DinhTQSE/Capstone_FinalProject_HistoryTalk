@@ -146,6 +146,36 @@ class BattleMapScorerTest {
         assertEquals(50.0, BattleMapScorer.score(answer, attempt, 2.0, objectMapper).percent());
     }
 
+    private String phasedMap(List<Map<String, Object>> symbols) throws Exception {
+        Map<String, Object> root = new java.util.HashMap<>(objectMapper.readValue(customMap(symbols), Map.class));
+        root.put("phases", List.of(
+                Map.of("id", "p1", "title", "1", "narration", "", "camera", "auto"),
+                Map.of("id", "p2", "title", "2", "narration", "", "camera", "auto")));
+        return objectMapper.writeValueAsString(root);
+    }
+
+    private Map<String, Object> inPhase(Map<String, Object> symbol, String phaseId) {
+        Map<String, Object> copy = new java.util.HashMap<>(symbol);
+        copy.put("phaseId", phaseId);
+        return copy;
+    }
+
+    @Test
+    @DisplayName("Lược đồ chia giai đoạn: vẽ đúng bước đạt 100%, sai bước hoặc vào bố trí ban đầu chỉ đạt 50%")
+    void testScore_Phases_OtherStepHalfCredit() throws Exception {
+        String answer = phasedMap(List.of(inPhase(pt("a", "infantry", 50, 50, "a"), "p1")));
+        assertEquals(100.0, BattleMapScorer.score(answer, phasedMap(List.of(inPhase(pt("u", "infantry", 50, 50, "a"), "p1"))), 1.0, objectMapper).percent());
+        assertEquals(50.0, BattleMapScorer.score(answer, phasedMap(List.of(inPhase(pt("u", "infantry", 50, 50, "a"), "p2"))), 1.0, objectMapper).percent());
+        assertEquals(50.0, BattleMapScorer.score(answer, phasedMap(List.of(pt("u", "infantry", 50, 50, "a"))), 1.0, objectMapper).percent());
+    }
+
+    @Test
+    @DisplayName("Lược đồ chia giai đoạn: phaseId không còn tồn tại tính là bố trí ban đầu")
+    void testScore_Phases_UnknownPhaseIsStartingLayer() throws Exception {
+        String answer = phasedMap(List.of(inPhase(pt("a", "fort", 50, 50, "a"), "gone")));
+        assertEquals(100.0, BattleMapScorer.score(answer, phasedMap(List.of(pt("u", "fort", 50, 50, "a"))), 1.0, objectMapper).percent());
+    }
+
     @Test
     @DisplayName("Lược đồ không chấm được ném InvalidRequestException")
     void testScore_NotGradable_Throws() throws Exception {
