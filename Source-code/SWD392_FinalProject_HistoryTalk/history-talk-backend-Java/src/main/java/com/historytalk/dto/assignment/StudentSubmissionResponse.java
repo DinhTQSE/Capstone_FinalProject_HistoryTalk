@@ -51,6 +51,9 @@ public class StudentSubmissionResponse {
     @Schema(description = "Lý do giáo viên hủy bài")
     private String invalidationReason;
 
+    @Schema(description = "ID phiên làm bài kiểm tra (QUIZ_TEST)")
+    private UUID quizSessionId;
+
     @Schema(description = "ID phiên chat Bước 1 (AI_CHAT_ROLEPLAY)")
     private UUID chatSessionId;
 
