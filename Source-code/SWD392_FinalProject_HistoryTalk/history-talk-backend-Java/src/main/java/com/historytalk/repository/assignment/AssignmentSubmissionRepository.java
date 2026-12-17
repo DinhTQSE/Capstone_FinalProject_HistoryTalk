@@ -6,9 +6,11 @@ import com.historytalk.repository.dashboard.AssignmentSubmissionStatsProjection;
 import com.historytalk.repository.dashboard.ClassroomLearningStatsProjection;
 import com.historytalk.repository.dashboard.SchoolStudentCompetitionProjection;
 import com.historytalk.repository.dashboard.StudentClassroomAssignmentStatsProjection;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -22,10 +24,14 @@ import java.util.UUID;
 @Repository
 public interface AssignmentSubmissionRepository extends JpaRepository<AssignmentSubmission, UUID> {
 
-    @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.assignment a JOIN FETCH a.classroom WHERE s.assignment.id = :assignmentId AND s.student.uid = :studentUid")
+    @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.assignment a JOIN FETCH a.classroom LEFT JOIN FETCH s.quizSession WHERE s.assignment.id = :assignmentId AND s.student.uid = :studentUid")
     Optional<AssignmentSubmission> findByAssignmentIdAndStudentUid(@Param("assignmentId") UUID assignmentId, @Param("studentUid") UUID studentUid);
 
-    @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.student WHERE s.assignment.id = :assignmentId")
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.assignment a JOIN FETCH a.classroom LEFT JOIN FETCH s.quizSession WHERE s.assignment.id = :assignmentId AND s.student.uid = :studentUid")
+    Optional<AssignmentSubmission> findByAssignmentIdAndStudentUidForUpdate(@Param("assignmentId") UUID assignmentId, @Param("studentUid") UUID studentUid);
+
+    @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.student LEFT JOIN FETCH s.quizSession WHERE s.assignment.id = :assignmentId")
     List<AssignmentSubmission> findByAssignmentId(@Param("assignmentId") UUID assignmentId);
 
     @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.student WHERE s.id = :submissionId AND s.assignment.id = :assignmentId")
@@ -44,6 +50,8 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
     boolean existsByChatSessionIdAndStatusIn(UUID chatSessionId, Collection<SubmissionStatus> statuses);
 
     boolean existsByExamSessionIdAndStatusIn(UUID examSessionId, Collection<SubmissionStatus> statuses);
+
+    boolean existsByAssignmentIdAndStatusNotIn(UUID assignmentId, Collection<SubmissionStatus> statuses);
 
     @Query(
             value = "SELECT s FROM AssignmentSubmission s " +

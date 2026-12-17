@@ -2,7 +2,6 @@ package com.historytalk.dto.assignment;
 
 import com.historytalk.entity.enums.AssignmentType;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -42,8 +41,7 @@ public class CreateAssignmentRequest {
     private UUID targetId;
 
     @NotNull(message = "deadline không được để trống")
-    @Future(message = "Hạn nộp bài phải ở tương lai")
-    @Schema(description = "Hạn chót nộp bài", example = "2026-10-25T23:59:59")
+    @Schema(description = "Hạn chót nộp bài (UTC)", example = "2026-10-25T23:59:59")
     private LocalDateTime deadline;
 
     @Positive(message = "Tiêu chuẩn tối thiểu phải lớn hơn 0")
@@ -54,4 +52,9 @@ public class CreateAssignmentRequest {
     @Max(value = 10, message = "Số câu vấn đáp tối đa là 10")
     @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10, mặc định 5)", example = "5")
     private Integer examQuestionCount;
+
+    @Min(value = 60, message = "Thời gian làm bài tối thiểu là 60 giây (1 phút)")
+    @Max(value = 10800, message = "Thời gian làm bài tối đa là 10800 giây (3 giờ)")
+    @Schema(description = "Giới hạn thời gian làm bài cho QUIZ_TEST tính bằng giây (60–10800; bỏ trống sẽ lấy từ bộ đề)", example = "900")
+    private Integer timeLimitSeconds;
 }

@@ -263,7 +263,7 @@ class StudentAssignmentServiceCoverageTest {
         AssignmentSubmission sub = AssignmentSubmission.builder().id(UUID.randomUUID()).assignment(a)
                 .student(student).status(SubmissionStatus.NOT_STARTED).build();
 
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid))
                 .thenReturn(Optional.of(sub));
 
         // Not QUIZ_TEST
@@ -330,6 +330,7 @@ class StudentAssignmentServiceCoverageTest {
         UUID sessId = UUID.randomUUID();
         QuizSession wrongQuizSession = QuizSession.builder().sessionId(sessId).user(student).quiz(otherQuiz)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC)).build();
+        sub.setQuizSession(wrongQuizSession);
         when(quizSessionRepository.findBySessionId(sessId)).thenReturn(Optional.of(wrongQuizSession));
         assertThatThrownBy(() -> service.submitAssignment(assignmentId,
                 SubmitAssignmentRequest.builder().quizSessionId(sessId).build(), principal))
@@ -337,24 +338,24 @@ class StudentAssignmentServiceCoverageTest {
 
         // 2. Unfinished provided session
         QuizSession unfinished = QuizSession.builder().sessionId(sessId).user(student).quiz(quiz).endTime(null).build();
+        sub.setQuizSession(unfinished);
         when(quizSessionRepository.findBySessionId(sessId)).thenReturn(Optional.of(unfinished));
         assertThatThrownBy(() -> service.submitAssignment(assignmentId,
                 SubmitAssignmentRequest.builder().quizSessionId(sessId).build(), principal))
                 .isInstanceOf(InvalidRequestException.class);
 
-        // 3. No request & no linked session & no completed sessions (with time limit)
-        when(quizRepository.findById(quizId)).thenReturn(Optional.of(Quiz.builder().quizId(quizId).timeLimitSeconds(600).build()));
-        when(quizSessionRepository.findCompletedByQuizAndUser(quizId, studentUid)).thenReturn(List.of());
+        // 3. No request & no linked session -> must start official session first
+        sub.setQuizSession(null);
         assertThatThrownBy(() -> service.submitAssignment(assignmentId, null, principal))
                 .isInstanceOf(InvalidRequestException.class)
-                .hasMessageContaining("giới hạn thời gian");
+                .hasMessageContaining("lượt làm bài kiểm tra chính thức");
 
         // 4. Linked session incomplete when request == null
         sub.setQuizSession(unfinished);
         assertThatThrownBy(() -> service.submitAssignment(assignmentId, null, principal))
                 .isInstanceOf(InvalidRequestException.class);
 
-        // 5. Linked session completed when request == null ("Nộp lần làm trước") with 0 questions fallback
+        // 5. Linked session completed when request == null with 0 questions fallback
         QuizSession completedLinked = QuizSession.builder().sessionId(sessId).user(student).quiz(quiz)
                 .endTime(LocalDateTime.now(ZoneOffset.UTC)).score(1.0f).build();
         sub.setQuizSession(completedLinked);

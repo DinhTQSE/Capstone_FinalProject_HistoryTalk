@@ -42,6 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
@@ -56,6 +57,9 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int MIN_EXAM_QUESTION_COUNT = 3;
     private static final int MAX_EXAM_QUESTION_COUNT = 10;
+    private static final int MIN_QUIZ_TIME_LIMIT_SECONDS = 60;
+    private static final int MAX_QUIZ_TIME_LIMIT_SECONDS = 10800;
+    private static final int DEFAULT_QUIZ_TIME_LIMIT_SECONDS = 900;
     private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
 
     private final AssignmentRepository assignmentRepository;
@@ -71,6 +75,9 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AssignmentQuizAutoFinalizeHelper quizAutoFinalizeHelper;
 
     @Override
     @Transactional
@@ -90,8 +97,22 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         ensureClassCanView(request.getAssignmentType(), request.getTargetId(), classroom);
 
         // 3. Validate Deadline
-        if (!request.getDeadline().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+        if (!request.getDeadline().isAfter(nowUtc)) {
             throw new InvalidRequestException("Hạn nộp bài phải ở thời điểm tương lai");
+        }
+
+        Integer quizTimeLimitSeconds = null;
+        if (request.getAssignmentType() == AssignmentType.QUIZ_TEST) {
+            Integer resolved = request.getTimeLimitSeconds() != null
+                    ? request.getTimeLimitSeconds()
+                    : getQuizTimeLimitSafely(request.getAssignmentType(), request.getTargetId());
+            if (resolved == null) {
+                resolved = DEFAULT_QUIZ_TIME_LIMIT_SECONDS;
+            }
+            validateQuizTimeLimitSeconds(resolved);
+            validateDeadlineFitsQuizTimeLimit(nowUtc, request.getDeadline(), resolved);
+            quizTimeLimitSeconds = resolved;
         }
 
         int minRequirement = request.getMinRequirement() != null && request.getMinRequirement() > 0
@@ -130,6 +151,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(request.getDeadline())
                 .minRequirement(minRequirement)
                 .examQuestionCount(examQuestionCount)
+                .timeLimitSeconds(quizTimeLimitSeconds)
                 .status(AssignmentStatus.ACTIVE)
                 .build();
 
@@ -167,7 +189,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(savedAssignment.getDeadline())
                 .minRequirement(savedAssignment.getMinRequirement())
                 .examQuestionCount(savedAssignment.getExamQuestionCount())
-                .timeLimitSeconds(getQuizTimeLimitSafely(savedAssignment.getAssignmentType(), savedAssignment.getTargetId()))
+                .timeLimitSeconds(resolveEffectiveTimeLimit(savedAssignment))
                 .status(savedAssignment.getStatus())
                 .totalStudents(submissions.size())
                 .submittedCount(0)
@@ -247,8 +269,12 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         }
                     }
                 }
-                Integer quizTimeLimit = (a.getAssignmentType() == AssignmentType.QUIZ_TEST && a.getTargetId() != null)
-                        ? Optional.ofNullable(quizEntityMap.get(a.getTargetId())).map(Quiz::getTimeLimitSeconds).orElse(null)
+                Integer quizTimeLimit = a.getAssignmentType() == AssignmentType.QUIZ_TEST
+                        ? (a.getTimeLimitSeconds() != null
+                                ? a.getTimeLimitSeconds()
+                                : (a.getTargetId() != null
+                                        ? Optional.ofNullable(quizEntityMap.get(a.getTargetId())).map(Quiz::getTimeLimitSeconds).orElse(null)
+                                        : null))
                         : null;
 
                 return TeacherAssignmentResponse.builder()
@@ -302,6 +328,9 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         String targetTitle = getTargetTitleSafely(assignment.getAssignmentType(), assignment.getTargetId());
 
         List<AssignmentSubmission> submissions = assignmentSubmissionRepository.findByAssignmentId(assignmentId);
+        if (quizAutoFinalizeHelper != null && assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
+            quizAutoFinalizeHelper.finalizeExpiredInList(submissions, LocalDateTime.now(ZoneOffset.UTC));
+        }
 
         List<SubmissionItemResponse> submissionItems = submissions.stream()
                 .map(this::mapToSubmissionItemResponse)
@@ -324,7 +353,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(assignment.getDeadline())
                 .minRequirement(assignment.getMinRequirement())
                 .examQuestionCount(assignment.getExamQuestionCount())
-                .timeLimitSeconds(getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId()))
+                .timeLimitSeconds(resolveEffectiveTimeLimit(assignment))
                 .status(assignment.getStatus())
                 .totalAssignedStudents(submissions.size())
                 .totalSubmittedStudents(submittedCount)
@@ -364,6 +393,18 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             validateExamQuestionCount(request.getExamQuestionCount());
             assignment.setExamQuestionCount(request.getExamQuestionCount());
         }
+        if (request.getTimeLimitSeconds() != null && assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
+            validateQuizTimeLimitSeconds(request.getTimeLimitSeconds());
+            if (!request.getTimeLimitSeconds().equals(assignment.getTimeLimitSeconds())) {
+                boolean hasStarted = assignmentSubmissionRepository.existsByAssignmentIdAndStatusNotIn(
+                        assignment.getId(),
+                        List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.EXEMPTED));
+                if (hasStarted) {
+                    throw new InvalidRequestException("Không thể thay đổi thời gian làm bài khi đã có học sinh bắt đầu làm bài");
+                }
+                assignment.setTimeLimitSeconds(request.getTimeLimitSeconds());
+            }
+        }
         if (request.getStatus() != null) {
             if (request.getStatus() == AssignmentStatus.ACTIVE && assignment.getAssignmentType() != null) {
                 validateAndGetTargetTitle(assignment.getAssignmentType(), assignment.getTargetId(), schoolId);
@@ -373,11 +414,18 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         }
 
         // Gia hạn Deadline & Auto-Revert LATE_SUBMITTED sang SUBMITTED
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         if (request.getDeadline() != null) {
             LocalDateTime oldDeadline = assignment.getDeadline();
             LocalDateTime newDeadline = request.getDeadline();
-            if (!newDeadline.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            if (!newDeadline.isAfter(nowUtc)) {
                 throw new InvalidRequestException("Hạn nộp mới phải ở tương lai");
+            }
+            if (assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
+                Integer effectiveLimit = resolveEffectiveTimeLimit(assignment);
+                if (effectiveLimit != null) {
+                    validateDeadlineFitsQuizTimeLimit(nowUtc, newDeadline, effectiveLimit);
+                }
             }
             assignment.setDeadline(newDeadline);
 
@@ -390,6 +438,11 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         assignmentSubmissionRepository.save(sub);
                     }
                 }
+            }
+        } else if (request.getTimeLimitSeconds() != null && assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
+            Integer effectiveLimit = resolveEffectiveTimeLimit(assignment);
+            if (effectiveLimit != null && assignment.getDeadline() != null) {
+                validateDeadlineFitsQuizTimeLimit(nowUtc, assignment.getDeadline(), effectiveLimit);
             }
         }
 
@@ -722,7 +775,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .deadline(a.getDeadline())
                 .minRequirement(a.getMinRequirement())
                 .examQuestionCount(a.getExamQuestionCount())
-                .timeLimitSeconds(getQuizTimeLimitSafely(a.getAssignmentType(), a.getTargetId()))
+                .timeLimitSeconds(resolveEffectiveTimeLimit(a))
                 .status(a.getStatus())
                 .totalStudents(total)
                 .submittedCount(submitted)
@@ -757,6 +810,34 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         if (count > MAX_EXAM_QUESTION_COUNT) {
             throw new InvalidRequestException("Số câu vấn đáp tối đa là " + MAX_EXAM_QUESTION_COUNT);
         }
+    }
+
+    private void validateQuizTimeLimitSeconds(int seconds) {
+        if (seconds < MIN_QUIZ_TIME_LIMIT_SECONDS) {
+            throw new InvalidRequestException("Thời gian làm bài tối thiểu là 60 giây (1 phút)");
+        }
+        if (seconds > MAX_QUIZ_TIME_LIMIT_SECONDS) {
+            throw new InvalidRequestException("Thời gian làm bài tối đa là 10800 giây (3 giờ)");
+        }
+    }
+
+    private void validateDeadlineFitsQuizTimeLimit(LocalDateTime nowUtc, LocalDateTime deadline, int timeLimitSeconds) {
+        long availableSeconds = Duration.between(nowUtc, deadline).getSeconds();
+        if (availableSeconds < timeLimitSeconds) {
+            int minutes = Math.max(1, (int) Math.ceil(timeLimitSeconds / 60.0));
+            throw new InvalidRequestException(
+                    "Hạn nộp bài phải cách thời điểm hiện tại ít nhất bằng thời gian làm bài (" + minutes + " phút)");
+        }
+    }
+
+    private Integer resolveEffectiveTimeLimit(Assignment assignment) {
+        if (assignment.getAssignmentType() != AssignmentType.QUIZ_TEST) {
+            return null;
+        }
+        if (assignment.getTimeLimitSeconds() != null) {
+            return assignment.getTimeLimitSeconds();
+        }
+        return getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
     }
 
     private Integer getQuizTimeLimitSafely(AssignmentType type, UUID targetId) {

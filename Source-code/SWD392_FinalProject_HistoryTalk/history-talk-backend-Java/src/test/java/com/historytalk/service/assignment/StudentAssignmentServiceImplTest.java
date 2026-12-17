@@ -242,6 +242,7 @@ class StudentAssignmentServiceImplTest {
                 .id(UUID.randomUUID())
                 .assignment(assignment)
                 .student(student)
+                .quizSession(quizSession)
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
@@ -370,6 +371,7 @@ class StudentAssignmentServiceImplTest {
                 .id(UUID.randomUUID())
                 .assignment(assignment)
                 .student(student)
+                .quizSession(quizSession)
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
@@ -486,13 +488,12 @@ class StudentAssignmentServiceImplTest {
                 .id(UUID.randomUUID())
                 .assignment(assignment)
                 .student(student)
+                .quizSession(quizSession)
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
-        when(quizSessionRepository.findCompletedByQuizAndUser(quizId, studentUid))
-                .thenReturn(List.of(quizSession));
 
         StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, null, studentPrincipal);
 
@@ -1141,6 +1142,7 @@ class StudentAssignmentServiceImplTest {
                 .score(2.0f)
                 .build();
 
+        submission.setQuizSession(unlimitedSession);
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
         when(quizSessionRepository.findBySessionId(badSessionId)).thenReturn(Optional.of(unlimitedSession));
@@ -1154,6 +1156,7 @@ class StudentAssignmentServiceImplTest {
         assertTrue(ex.getMessage().contains("giới hạn thời gian"));
 
         // 2. Phiên có limitedTime = 900 <= 900 -> nộp thành công
+        submission.setQuizSession(timedSession);
         when(quizSessionRepository.findBySessionId(goodSessionId)).thenReturn(Optional.of(timedSession));
         when(questionRepository.findActiveByQuizId(quizId)).thenReturn(List.of(q1, q2));
 
@@ -1194,7 +1197,7 @@ class StudentAssignmentServiceImplTest {
         QuizSession created = QuizSession.builder().sessionId(sessionId).quiz(quiz).user(student)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC)).limitedTime(900).build();
 
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid)).thenReturn(Optional.of(submission));
         when(quizService.startQuiz(eq(quizId.toString()), eq(studentUid), any()))
                 .thenReturn(com.historytalk.dto.quiz.QuizStartResponse.builder()
                         .sessionId(sessionId.toString()).quizId(quizId.toString()).title("Kiểm tra").questions(List.of()).build());
@@ -1222,7 +1225,7 @@ class StudentAssignmentServiceImplTest {
                 .startTime(startedAt).limitedTime(900).build();
         AssignmentSubmission submission = quizSubmission(quizId, open);
 
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid)).thenReturn(Optional.of(submission));
         when(quizService.resumeQuiz(sessionId, studentUid))
                 .thenReturn(com.historytalk.dto.quiz.QuizStartResponse.builder()
                         .sessionId(sessionId.toString()).quizId(quizId.toString()).title("Kiểm tra").questions(List.of()).build());
@@ -1243,7 +1246,7 @@ class StudentAssignmentServiceImplTest {
         QuizSession expired = QuizSession.builder().sessionId(UUID.randomUUID()).quiz(quiz).user(student)
                 .startTime(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(20)).limitedTime(900).build();
         AssignmentSubmission submission = quizSubmission(quizId, expired);
-        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
+        when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid)).thenReturn(Optional.of(submission));
 
         InvalidRequestException ex = assertThrows(InvalidRequestException.class,
                 () -> studentAssignmentService.openQuizSession(assignmentId, studentPrincipal));
@@ -1263,7 +1266,6 @@ class StudentAssignmentServiceImplTest {
                 .limitedTime(900).score(1.0f).build();
         AssignmentSubmission submission = quizSubmission(quizId, linked);
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid)).thenReturn(Optional.of(submission));
-        when(quizSessionRepository.findBySessionId(fresh.getSessionId())).thenReturn(Optional.of(fresh));
 
         InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
                 studentAssignmentService.submitAssignment(

@@ -1,7 +1,6 @@
 package com.historytalk.dto.quiz;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -23,7 +22,7 @@ public class QuizSubmitRequest {
     @NotNull(message = "Yêu cầu Session ID")
     private String sessionId;
 
-    @NotEmpty(message = "Danh sách câu trả lời không được để trống")
+    @NotNull(message = "Danh sách câu trả lời không được null")
     @Valid
     private List<AnswerDetailRequest> answers;
 }

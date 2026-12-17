@@ -237,6 +237,9 @@ public class QuizServiceImpl implements QuizService {
         List<Question> questions = questionRepository.findActiveByQuizId(session.getQuiz().getQuizId());
 
         // Score calculation — track by 0-based index
+        List<AnswerDetailRequest> submittedAnswers = request.getAnswers() != null
+                ? request.getAnswers()
+                : List.of();
         int score = 0;
         List<Integer> correctAnswers = new ArrayList<>();
         List<Integer> wrongAnswers = new ArrayList<>();
@@ -244,8 +247,8 @@ public class QuizServiceImpl implements QuizService {
 
         for (int i = 0; i < questions.size(); i++) {
             Question q = questions.get(i);
-            Optional<AnswerDetailRequest> answerOpt = request.getAnswers().stream()
-                    .filter(a -> a.getQuestionId().equals(q.getQuestionId().toString()))
+            Optional<AnswerDetailRequest> answerOpt = submittedAnswers.stream()
+                    .filter(a -> a.getQuestionId() != null && a.getQuestionId().equals(q.getQuestionId().toString()))
                     .findFirst();
 
             if (answerOpt.isPresent()) {

@@ -34,6 +34,11 @@ public class UpdateAssignmentRequest {
     @Schema(description = "Số câu hỏi vấn đáp Bước 2 cho bài tập AI_CHAT_ROLEPLAY (3–10)", example = "5")
     private Integer examQuestionCount;
 
+    @Min(value = 60, message = "Thời gian làm bài tối thiểu là 60 giây (1 phút)")
+    @Max(value = 10800, message = "Thời gian làm bài tối đa là 10800 giây (3 giờ)")
+    @Schema(description = "Giới hạn thời gian làm bài cho QUIZ_TEST tính bằng giây (60–10800, chỉ sửa được khi chưa có học sinh làm)", example = "900")
+    private Integer timeLimitSeconds;
+
     @Schema(description = "Trạng thái bài tập: ACTIVE, CANCELLED, ARCHIVED", example = "ACTIVE")
     private AssignmentStatus status;
 }
