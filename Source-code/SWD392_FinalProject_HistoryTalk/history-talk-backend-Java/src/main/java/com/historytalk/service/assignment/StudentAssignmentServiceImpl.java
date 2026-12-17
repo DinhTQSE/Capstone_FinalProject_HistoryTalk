@@ -1037,16 +1037,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 : 0;
         submission.setReadingDurationSeconds(durationSeconds);
 
-        int vnMinReq = resolveReadingMinRequirement(assignment);
-        double completionScore = Math.min(10.0, ((double) durationSeconds / Math.max(1, vnMinReq)) * 10.0);
-
-        double rawScore;
-        if (vnResult.quizTotalCount() > 0) {
-            double quizScore = ((double) vnResult.quizCorrectCount() / vnResult.quizTotalCount()) * 10.0;
-            rawScore = 0.5 * completionScore + 0.5 * quizScore;
-        } else {
-            rawScore = completionScore;
-        }
+        double rawScore = vnResult.quizTotalCount() > 0
+                ? ((double) vnResult.quizCorrectCount() / vnResult.quizTotalCount()) * 10.0
+                : 10.0;
 
         submission.setScore(BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP));
         submission.setVnCompletedNodesCount(vnResult.completedNodesCount());

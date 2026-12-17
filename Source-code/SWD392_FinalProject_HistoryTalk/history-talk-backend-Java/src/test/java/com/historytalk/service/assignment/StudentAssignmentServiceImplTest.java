@@ -1058,9 +1058,9 @@ class StudentAssignmentServiceImplTest {
 
         StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(assignmentId, req, studentPrincipal);
 
-        // 0.5 * 10.0 + 0.5 * 5.0 = 7.50
+        // Visual Novel có câu hỏi tương tác -> chấm 100% theo câu hỏi: 1/2 = 5.00
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
-        assertEquals(new BigDecimal("7.50"), resp.getScore());
+        assertEquals(new BigDecimal("5.00"), resp.getScore());
         assertEquals(4, resp.getVnCompletedNodesCount());
         assertEquals(1, resp.getVnQuizCorrectCount());
         assertEquals(2, resp.getVnQuizTotalCount());
