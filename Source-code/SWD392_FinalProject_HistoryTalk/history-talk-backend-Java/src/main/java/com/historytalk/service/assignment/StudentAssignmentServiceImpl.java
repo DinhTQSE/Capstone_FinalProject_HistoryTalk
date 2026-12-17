@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.BattleMapCompareRequest;
+import com.historytalk.dto.assignment.BattleMapCompareResponse;
 import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
 import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
 import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
@@ -71,6 +73,8 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int DEFAULT_VN_MIN_SECONDS = 30;
     private static final int DEFAULT_QUIZ_TIME_LIMIT_SECONDS = 900;
+    private static final int MAX_MAP_COMPARE_COUNT = 3;
+    private static final double MAP_COMPARE_PENALTY_PER_TRY = 1.0;
     /** Same grace as QuizServiceImpl.submitQuiz: a session is over 60 s after its time limit. */
     private static final int QUIZ_SUBMIT_GRACE_SECONDS = 60;
     private static final ObjectMapper FALLBACK_OBJECT_MAPPER = new ObjectMapper();
@@ -518,6 +522,74 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .build();
     }
 
+    @Override
+    @Transactional
+    public BattleMapCompareResponse compareBattleMap(
+            UUID assignmentId, BattleMapCompareRequest request, UserPrincipal principal) {
+        UserPrincipal userPrincipal = resolvePrincipal(principal);
+        UUID studentUid = UUID.fromString(userPrincipal.getUid());
+
+        AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
+
+        Assignment assignment = submission.getAssignment();
+        if (assignment.getDeletedAt() != null || assignment.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new InvalidRequestException("Bài tập này hiện không còn khả dụng");
+        }
+        if (assignment.getStatus() == AssignmentStatus.ARCHIVED) {
+            throw new InvalidRequestException("Bài tập này đã đóng, không thể so sánh thêm");
+        }
+        if (assignment.getAssignmentType() != AssignmentType.BATTLE_MAP_MEMORY) {
+            throw new InvalidRequestException("Chỉ bài tập thử thách trí nhớ bản đồ mới hỗ trợ so sánh thử");
+        }
+        if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
+            throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
+        }
+        if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
+            throw new InvalidRequestException("Bạn đã nộp bài tập này rồi");
+        }
+
+        int currentCompare = submission.getMapCompareCount() != null ? submission.getMapCompareCount() : 0;
+        if (currentCompare >= MAX_MAP_COMPARE_COUNT) {
+            throw new InvalidRequestException(
+                    "Bạn đã dùng hết " + MAX_MAP_COMPARE_COUNT + " lần so sánh thử. Hãy hoàn thiện bài vẽ và bấm Nộp bài.");
+        }
+
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        if (submission.getStatus() == SubmissionStatus.NOT_STARTED) {
+            submission.setStatus(SubmissionStatus.IN_PROGRESS);
+        }
+        if (submission.getStartedAt() == null) {
+            submission.setStartedAt(now);
+        }
+
+        HistoricalContext context = historicalContextRepository.findById(assignment.getTargetId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử của bài tập"));
+
+        Object attemptRaw = request != null ? request.getBattleMapAttempt() : null;
+        Double aspect = request != null ? request.getBattleMapAspect() : null;
+
+        BattleMapScorer.BattleMapScoreResult result = BattleMapScorer.score(
+                context.getBattleMap(), attemptRaw, aspect, FALLBACK_OBJECT_MAPPER);
+
+        int nextCompareCount = currentCompare + 1;
+        submission.setMapCompareCount(nextCompareCount);
+        assignmentSubmissionRepository.save(submission);
+
+        BigDecimal estimatedScore = calculateBattleMapFinalScore(result.percent(), assignment.getMinRequirement(), nextCompareCount);
+        log.info("Student {} preview-compared battle map for assignment {}: compareCount={}/{}, accuracy={}%, estimatedScore={}",
+                studentUid, assignmentId, nextCompareCount, MAX_MAP_COMPARE_COUNT, result.percent(), estimatedScore);
+
+        return BattleMapCompareResponse.builder()
+                .mapAccuracyPercent(BigDecimal.valueOf(result.percent()).setScale(2, RoundingMode.HALF_UP))
+                .mapResult(result)
+                .mapCompareCount(nextCompareCount)
+                .maxCompareCount(MAX_MAP_COMPARE_COUNT)
+                .penaltyPerCompare(BigDecimal.valueOf(MAP_COMPARE_PENALTY_PER_TRY).setScale(2, RoundingMode.HALF_UP))
+                .estimatedScore(estimatedScore)
+                .build();
+    }
+
     private void applyVerifiedReadingDelta(AssignmentSubmission submission, int requestedDeltaSeconds, LocalDateTime now) {
         if (submission.getStartedAt() == null) {
             submission.setStartedAt(now);
@@ -598,6 +670,9 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .examIncorrectCount(s.getExamIncorrectCount())
                 .examTotalQuestions(s.getExamTotalQuestions())
                 .mapAccuracyPercent(s.getMapAccuracyPercent())
+                .mapCompareCount(s.getMapCompareCount() != null ? s.getMapCompareCount() : 0)
+                .mapAttempt(deserializeJsonSafely(s.getMapAttemptJson()))
+                .mapResult(deserializeJsonSafely(s.getMapResultJson()))
                 .vnCompletedNodesCount(s.getVnCompletedNodesCount())
                 .vnQuizCorrectCount(s.getVnQuizCorrectCount())
                 .vnQuizTotalCount(s.getVnQuizTotalCount())
@@ -660,6 +735,8 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                 .examIncorrectCount(s.getExamIncorrectCount())
                 .examTotalQuestions(s.getExamTotalQuestions())
                 .mapAccuracyPercent(s.getMapAccuracyPercent())
+                .mapCompareCount(s.getMapCompareCount() != null ? s.getMapCompareCount() : 0)
+                .mapAttempt(deserializeJsonSafely(s.getMapAttemptJson()))
                 .mapResult(deserializeJsonSafely(s.getMapResultJson()))
                 .vnCompletedNodesCount(s.getVnCompletedNodesCount())
                 .vnQuizCorrectCount(s.getVnQuizCorrectCount())
@@ -915,16 +992,23 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         BattleMapScorer.BattleMapScoreResult result = BattleMapScorer.score(
                 context.getBattleMap(), attemptRaw, aspect, FALLBACK_OBJECT_MAPPER);
 
-        int targetPercent = assignment.getMinRequirement() != null && assignment.getMinRequirement() > 0
-                ? Math.min(100, assignment.getMinRequirement())
-                : 100;
-        double rawScore = (result.percent() / targetPercent) * 10.0;
-        BigDecimal score = BigDecimal.valueOf(Math.min(10.0, rawScore)).setScale(2, RoundingMode.HALF_UP);
+        int compareCount = submission.getMapCompareCount() != null ? Math.max(0, submission.getMapCompareCount()) : 0;
+        BigDecimal score = calculateBattleMapFinalScore(result.percent(), assignment.getMinRequirement(), compareCount);
 
         submission.setScore(score);
         submission.setMapAccuracyPercent(BigDecimal.valueOf(result.percent()).setScale(2, RoundingMode.HALF_UP));
         submission.setMapAttemptJson(serializeJsonSafely(attemptRaw));
         submission.setMapResultJson(serializeJsonSafely(result));
+    }
+
+    private BigDecimal calculateBattleMapFinalScore(double accuracyPercent, Integer minRequirement, int compareCount) {
+        int targetPercent = minRequirement != null && minRequirement > 0
+                ? Math.min(100, minRequirement)
+                : 100;
+        double baseScore = Math.min(10.0, (accuracyPercent / targetPercent) * 10.0);
+        double penalty = Math.min(MAX_MAP_COMPARE_COUNT, Math.max(0, compareCount)) * MAP_COMPARE_PENALTY_PER_TRY;
+        double finalScore = Math.max(0.0, baseScore - penalty);
+        return BigDecimal.valueOf(finalScore).setScale(2, RoundingMode.HALF_UP);
     }
 
     private void handleVisualNovelSubmission(

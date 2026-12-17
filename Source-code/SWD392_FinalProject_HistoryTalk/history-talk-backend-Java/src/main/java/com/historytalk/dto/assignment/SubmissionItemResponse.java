@@ -90,6 +90,12 @@ public class SubmissionItemResponse {
     @Schema(description = "Độ chính xác (%) lược đồ trận đánh (BATTLE_MAP_MEMORY)")
     private BigDecimal mapAccuracyPercent;
 
+    @Schema(description = "Số lần so sánh thử đã sử dụng (BATTLE_MAP_MEMORY)")
+    private Integer mapCompareCount;
+
+    @Schema(description = "Bản vẽ lược đồ học sinh đã nộp để giáo viên xem lại (BATTLE_MAP_MEMORY)")
+    private Object mapAttempt;
+
     @Schema(description = "Kết quả chấm chi tiết lược đồ trận đánh")
     private Object mapResult;
 

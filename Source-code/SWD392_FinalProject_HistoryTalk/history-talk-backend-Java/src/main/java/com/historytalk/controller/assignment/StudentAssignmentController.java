@@ -4,6 +4,8 @@ import com.historytalk.dto.ApiResponse;
 import com.historytalk.dto.PaginatedApiResponse;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.assignment.AntiCheatSummaryResponse;
+import com.historytalk.dto.assignment.BattleMapCompareRequest;
+import com.historytalk.dto.assignment.BattleMapCompareResponse;
 import com.historytalk.dto.assignment.LogAntiCheatEventRequest;
 import com.historytalk.dto.assignment.ReadingHeartbeatRequest;
 import com.historytalk.dto.assignment.ReadingHeartbeatResponse;
@@ -110,5 +112,16 @@ public class StudentAssignmentController {
             @AuthenticationPrincipal UserPrincipal principal) {
         ReadingHeartbeatResponse response = studentAssignmentService.recordReadingHeartbeat(assignmentId, request, principal);
         return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật thời gian đọc thành công"));
+    }
+
+    @PostMapping("/{assignmentId}/battle-map/compare")
+    @PreAuthorize("hasRole('SCHOOL_STUDENT')")
+    @Operation(summary = "So sánh thử lược đồ trận đánh (tối đa 3 lần, mỗi lần trừ 1.00 điểm khi nộp bài)")
+    public ResponseEntity<ApiResponse<BattleMapCompareResponse>> compareBattleMap(
+            @PathVariable UUID assignmentId,
+            @RequestBody(required = false) BattleMapCompareRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        BattleMapCompareResponse response = studentAssignmentService.compareBattleMap(assignmentId, request, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "So sánh thử lược đồ thành công"));
     }
 }

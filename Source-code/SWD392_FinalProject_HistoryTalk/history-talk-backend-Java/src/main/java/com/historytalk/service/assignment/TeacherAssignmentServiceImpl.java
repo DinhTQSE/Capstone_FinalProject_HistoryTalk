@@ -618,6 +618,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .examIncorrectCount(sub.getExamIncorrectCount())
                 .examTotalQuestions(sub.getExamTotalQuestions())
                 .mapAccuracyPercent(sub.getMapAccuracyPercent())
+                .mapCompareCount(sub.getMapCompareCount() != null ? sub.getMapCompareCount() : 0)
+                .mapAttempt(deserializeJsonSafely(sub.getMapAttemptJson()))
                 .mapResult(deserializeJsonSafely(sub.getMapResultJson()))
                 .vnCompletedNodesCount(sub.getVnCompletedNodesCount())
                 .vnQuizCorrectCount(sub.getVnQuizCorrectCount())
