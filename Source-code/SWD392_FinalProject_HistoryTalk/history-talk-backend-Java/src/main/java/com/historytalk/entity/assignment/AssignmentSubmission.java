@@ -90,6 +90,11 @@ public class AssignmentSubmission {
     @Column(name = "map_accuracy_percent", precision = 5, scale = 2)
     private BigDecimal mapAccuracyPercent;
 
+    /** Số lần học sinh bấm "So sánh thử" (tối đa 3 lần, mỗi lần trừ 1.00 điểm). */
+    @Builder.Default
+    @Column(name = "map_compare_count", nullable = false)
+    private Integer mapCompareCount = 0;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "map_attempt_json", columnDefinition = "jsonb")
     private String mapAttemptJson;

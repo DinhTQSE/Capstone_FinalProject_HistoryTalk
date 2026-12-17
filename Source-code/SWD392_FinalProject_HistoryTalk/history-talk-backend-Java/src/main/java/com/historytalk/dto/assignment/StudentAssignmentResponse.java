@@ -109,6 +109,15 @@ public class StudentAssignmentResponse {
     @Schema(description = "Độ chính xác (%) lược đồ trận đánh (BATTLE_MAP_MEMORY)")
     private BigDecimal mapAccuracyPercent;
 
+    @Schema(description = "Số lần so sánh thử đã sử dụng (BATTLE_MAP_MEMORY, tối đa 3)")
+    private Integer mapCompareCount;
+
+    @Schema(description = "Bản vẽ lược đồ học sinh đã nộp để xem lại (BATTLE_MAP_MEMORY)")
+    private Object mapAttempt;
+
+    @Schema(description = "Kết quả đối chiếu lược đồ trận đánh đã nộp để xem lại (BATTLE_MAP_MEMORY)")
+    private Object mapResult;
+
     @Schema(description = "Số node đã đi qua trong Visual Novel (VISUAL_NOVEL_READING)")
     private Integer vnCompletedNodesCount;
 

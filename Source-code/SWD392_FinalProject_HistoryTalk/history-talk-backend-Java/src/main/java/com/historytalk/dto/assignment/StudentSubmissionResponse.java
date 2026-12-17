@@ -75,6 +75,12 @@ public class StudentSubmissionResponse {
     @Schema(description = "Độ chính xác (%) lược đồ trận đánh (BATTLE_MAP_MEMORY)")
     private BigDecimal mapAccuracyPercent;
 
+    @Schema(description = "Số lần so sánh thử đã sử dụng (BATTLE_MAP_MEMORY)")
+    private Integer mapCompareCount;
+
+    @Schema(description = "Bản vẽ lược đồ học sinh đã nộp (BATTLE_MAP_MEMORY)")
+    private Object mapAttempt;
+
     @Schema(description = "Kết quả chấm chi tiết lược đồ trận đánh (matches, missedIds, extraIds, answerCount, attemptCount)")
     private Object mapResult;
 
