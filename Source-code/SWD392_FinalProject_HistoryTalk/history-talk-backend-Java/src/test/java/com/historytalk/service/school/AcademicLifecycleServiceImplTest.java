@@ -8,6 +8,7 @@ import com.historytalk.dto.school.SchoolResponse;
 import com.historytalk.dto.school.StudentResponse;
 import com.historytalk.dto.school.TopUpSchoolTokensRequest;
 import com.historytalk.entity.assignment.Assignment;
+import com.historytalk.entity.classroom.ClassStudent;
 import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.AssignmentStatus;
@@ -32,7 +33,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -358,8 +358,10 @@ class AcademicLifecycleServiceImplTest {
         when(userRepository.findBySchoolIdAndRoleAndDeletedAtIsNull(school.getId(), UserRole.SCHOOL_STUDENT))
                 .thenReturn(List.of(gradStudent));
         when(userRepository.findById(gradStudent.getUid())).thenReturn(Optional.of(gradStudent));
+        ClassStudent grade12Enrollment = ClassStudent.builder()
+                .classroom(grade12).student(gradStudent).status("ACTIVE").build();
         when(classStudentRepository.findByStudentUidAndStatus(gradStudent.getUid(), "ACTIVE"))
-                .thenReturn(Collections.emptyList());
+                .thenReturn(List.of(grade12Enrollment));
 
         AcademicYearRolloverRequest request = AcademicYearRolloverRequest.builder()
                 .completedAcademicYear(2025)
@@ -378,6 +380,7 @@ class AcademicLifecycleServiceImplTest {
         assertEquals(1, response.getDeactivatedGraduatedStudentsCount());
         assertEquals(AccountStatus.DEACTIVATED, gradStudent.getAccountStatus());
         assertNotNull(gradStudent.getDeletedAt());
+        assertEquals("ACTIVE", grade12Enrollment.getStatus(), "archived class must keep its graduates");
         assertEquals(1_000_000, response.getRemainingSchoolTokenPool());
     }
 
@@ -397,8 +400,14 @@ class AcademicLifecycleServiceImplTest {
 
         when(schoolRepository.findById(school.getId())).thenReturn(Optional.of(school));
         when(userRepository.findById(student.getUid())).thenReturn(Optional.of(student));
+        ClassStudent archivedEnrollment = ClassStudent.builder()
+                .classroom(Classroom.builder().id(UUID.randomUUID()).className("10A1").status("ARCHIVED").build())
+                .student(student).status("ACTIVE").build();
+        ClassStudent currentEnrollment = ClassStudent.builder()
+                .classroom(Classroom.builder().id(UUID.randomUUID()).className("11A1").status("ACTIVE").build())
+                .student(student).status("ACTIVE").build();
         when(classStudentRepository.findByStudentUidAndStatus(student.getUid(), "ACTIVE"))
-                .thenReturn(Collections.emptyList());
+                .thenReturn(List.of(archivedEnrollment, currentEnrollment));
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         DeactivateStudentRequest request = DeactivateStudentRequest.builder()
@@ -413,6 +422,8 @@ class AcademicLifecycleServiceImplTest {
         assertEquals(AccountStatus.DEACTIVATED, student.getAccountStatus());
         assertEquals("TRANSFERRED_SCHOOL", student.getDeactivatedReason());
         assertNotNull(student.getDeletedAt());
+        assertEquals("INACTIVE", currentEnrollment.getStatus());
+        assertEquals("ACTIVE", archivedEnrollment.getStatus());
         assertEquals(1_000_000, school.getUnallocatedTokenQuota());
     }
 

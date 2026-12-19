@@ -437,7 +437,11 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
         student.setDeactivatedReason(reason);
         student.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
 
-        List<ClassStudent> activeEnrollments = classStudentRepository.findByStudentUidAndStatus(student.getUid(), "ACTIVE");
+        // Archived classes keep their full roster as history; only current classes lose the student.
+        List<ClassStudent> activeEnrollments = classStudentRepository.findByStudentUidAndStatus(student.getUid(), "ACTIVE")
+                .stream()
+                .filter(cs -> !"ARCHIVED".equals(cs.getClassroom().getStatus()))
+                .toList();
         for (ClassStudent cs : activeEnrollments) {
             cs.setStatus("INACTIVE");
         }
