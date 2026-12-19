@@ -97,7 +97,7 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
     @Query(value = """
             SELECT COUNT(d.doc_id)
             FROM document d
-            LEFT JOIN historical_context hc ON d.entity_type = 'HISTORICAL_CONTEXT' AND hc.context_id = d.entity_id
+            LEFT JOIN historical_context hc ON d.entity_type = 'CONTEXT' AND hc.context_id = d.entity_id
             LEFT JOIN character c ON d.entity_type = 'CHARACTER' AND c.character_id = d.entity_id
             WHERE d.deleted_at IS NULL
               AND ((hc.school_id = :schoolId AND hc.deleted_at IS NULL)
@@ -108,7 +108,7 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
     @Query(value = """
             SELECT COUNT(d.doc_id)
             FROM document d
-            LEFT JOIN historical_context hc ON d.entity_type = 'HISTORICAL_CONTEXT' AND hc.context_id = d.entity_id
+            LEFT JOIN historical_context hc ON d.entity_type = 'CONTEXT' AND hc.context_id = d.entity_id
             LEFT JOIN character c ON d.entity_type = 'CHARACTER' AND c.character_id = d.entity_id
             WHERE d.deleted_at IS NULL
               AND ((hc.school_id = :schoolId AND hc.deleted_at IS NULL)
