@@ -20,6 +20,7 @@ import java.util.Set;
  * <p>
  * Faithful 1-to-1 Java port of the frontend {@code battle-map-scoring.ts} + {@code battle-path.ts}
  * F1-style geometric matching algorithm, ensuring zero client-side trust for assignment grading.
+ * On a map split into phases, a symbol drawn in another step than the answer's gets half credit.
  */
 public final class BattleMapScorer {
 
@@ -77,8 +78,13 @@ public final class BattleMapScorer {
             double y,
             double size,
             double rotation,
-            List<MapPoint> points
+            List<MapPoint> points,
+            String phaseId
     ) {
+        public SymbolData(String id, String type, String factionId, double x, double y,
+                          double size, double rotation, List<MapPoint> points) {
+            this(id, type, factionId, x, y, size, rotation, points, null);
+        }
     }
 
     public record SymbolMatch(String answerId, String attemptId, double score) {
@@ -215,14 +221,35 @@ public final class BattleMapScorer {
         List<SymbolData> answers = parseScoredSymbols(answerNode.path("symbols"));
         List<SymbolData> attempts = parseScoredSymbols(attemptNode.path("symbols"));
 
-        return scoreSymbols(answers, attempts, ratio);
+        Set<String> phases = new HashSet<>();
+        for (JsonNode phase : answerNode.path("phases")) {
+            String id = phase.path("id").asText(null);
+            if (id != null && !id.isBlank()) {
+                phases.add(id);
+            }
+        }
+
+        return scoreSymbols(answers, attempts, ratio, phases);
     }
 
     public static BattleMapScoreResult scoreSymbols(
             List<SymbolData> answers,
             List<SymbolData> attempts,
             double aspect) {
+        return scoreSymbols(answers, attempts, aspect, Set.of());
+    }
+
+    /**
+     * Same as {@link #scoreSymbols(List, List, double)} on a map split into phases: a symbol drawn in another step
+     * of the battle than the answer's gets half credit, like another type or side.
+     */
+    public static BattleMapScoreResult scoreSymbols(
+            List<SymbolData> answers,
+            List<SymbolData> attempts,
+            double aspect,
+            Set<String> phases) {
         double ratio = (Double.isFinite(aspect) && aspect > 0.0) ? aspect : 1.0;
+        Set<String> knownPhases = phases != null ? phases : Set.of();
 
         List<Candidate> candidates = new ArrayList<>();
         for (int ai = 0; ai < answers.size(); ai++) {
@@ -238,7 +265,8 @@ public final class BattleMapScorer {
                 }
                 double typeFactor = Objects.equals(a.type(), u.type()) ? 1.0 : 0.5;
                 double factionFactor = Objects.equals(a.factionId(), u.factionId()) ? 1.0 : 0.5;
-                candidates.add(new Candidate(ai, ui, geom * typeFactor * factionFactor));
+                double stepFactor = stepOf(a, knownPhases).equals(stepOf(u, knownPhases)) ? 1.0 : 0.5;
+                candidates.add(new Candidate(ai, ui, geom * typeFactor * factionFactor * stepFactor));
             }
         }
 
@@ -325,6 +353,14 @@ public final class BattleMapScorer {
             out.add(new MapPoint(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t));
         }
         return out;
+    }
+
+    /**
+     * Step a symbol belongs to: its phase id when the answer has that phase, otherwise "" (the starting
+     * positions / always-shown layer). On a map without phases every symbol is in the same step.
+     */
+    private static String stepOf(SymbolData s, Set<String> phases) {
+        return s.phaseId() != null && phases.contains(s.phaseId()) ? s.phaseId() : "";
     }
 
     private static boolean comparable(SymbolData a, SymbolData b) {
@@ -416,6 +452,7 @@ public final class BattleMapScorer {
             }
             String id = sym.path("id").asText("sym-" + idx);
             String factionId = sym.path("factionId").asText("");
+            String phaseId = sym.hasNonNull("phaseId") ? sym.path("phaseId").asText(null) : null;
             double x = sym.path("x").asDouble(Double.NaN);
             double y = sym.path("y").asDouble(Double.NaN);
             double size = sym.path("size").asDouble(7.0);
@@ -451,7 +488,8 @@ public final class BattleMapScorer {
                     Double.isFinite(y) ? y : 0.0,
                     Double.isFinite(size) ? size : 7.0,
                     Double.isFinite(rotation) ? rotation : 0.0,
-                    pts));
+                    pts,
+                    phaseId));
         }
         return out;
     }
