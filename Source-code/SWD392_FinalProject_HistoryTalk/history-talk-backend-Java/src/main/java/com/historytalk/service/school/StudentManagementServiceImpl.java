@@ -4,6 +4,7 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.school.ResetPasswordResponse;
 import com.historytalk.dto.school.StudentResponse;
 import com.historytalk.dto.school.UpdateStudentRequest;
+import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.DataConflictException;
@@ -102,7 +103,10 @@ public class StudentManagementServiceImpl implements StudentManagementService {
         User student = findStudentInSchool(studentId, schoolId);
 
         if (active) {
+            // Graduated/transferred accounts are also marked DEACTIVATED, which login checks separately.
             student.setDeletedAt(null);
+            student.setAccountStatus(AccountStatus.ACTIVE);
+            student.setDeactivatedReason(null);
         } else {
             student.setDeletedAt(LocalDateTime.now(ZoneOffset.UTC));
         }
