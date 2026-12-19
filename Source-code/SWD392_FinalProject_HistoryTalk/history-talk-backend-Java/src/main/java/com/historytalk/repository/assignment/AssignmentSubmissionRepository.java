@@ -37,6 +37,14 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
     @Query("SELECT s FROM AssignmentSubmission s JOIN FETCH s.student WHERE s.id = :submissionId AND s.assignment.id = :assignmentId")
     Optional<AssignmentSubmission> findByIdAndAssignmentId(@Param("submissionId") UUID submissionId, @Param("assignmentId") UUID assignmentId);
 
+    /** Quiz submissions still being worked on, for the job that closes the timed-out ones. */
+    @Query("SELECT s.id FROM AssignmentSubmission s JOIN s.assignment a " +
+            "WHERE s.status = com.historytalk.entity.enums.SubmissionStatus.IN_PROGRESS " +
+            "AND a.assignmentType = com.historytalk.entity.enums.AssignmentType.QUIZ_TEST " +
+            "AND a.deletedAt IS NULL " +
+            "AND a.status <> com.historytalk.entity.enums.AssignmentStatus.CANCELLED")
+    List<UUID> findInProgressQuizSubmissionIds();
+
     List<AssignmentSubmission> findByStudentUid(UUID studentUid);
 
     List<AssignmentSubmission> findByAssignmentIdInAndStudentUid(Collection<UUID> assignmentIds, UUID studentUid);

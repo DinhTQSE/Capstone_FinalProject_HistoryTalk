@@ -73,6 +73,8 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     private static final int DEFAULT_EXAM_QUESTION_COUNT = 5;
     private static final int DEFAULT_VN_MIN_SECONDS = 30;
     private static final int DEFAULT_QUIZ_TIME_LIMIT_SECONDS = 900;
+    private static final String QUIZ_TIME_OVER_MESSAGE =
+            "Đã hết thời gian làm bài. Hệ thống đã tự động ghi nhận kết quả (0.00 điểm).";
     private static final int MAX_MAP_COMPARE_COUNT = 3;
     private static final double MAP_COMPARE_PENALTY_PER_TRY = 1.0;
     /** Same grace as QuizServiceImpl.submitQuiz: a session is over 60 s after its time limit. */
@@ -142,11 +144,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         }
 
         if (quizAutoFinalizeHelper != null) {
-            LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
-            if (AssignmentQuizAutoFinalizeHelper.needsAutoFinalize(submission, nowUtc)
-                    && quizAutoFinalizeHelper.finalizeExpiredSubmission(submission.getId(), nowUtc)) {
-                AssignmentQuizAutoFinalizeHelper.applyZeroScoreFinalization(submission);
-            }
+            quizAutoFinalizeHelper.finalizeExpiredInList(List.of(submission), LocalDateTime.now(ZoneOffset.UTC));
         }
 
         return mapToStudentAssignmentResponse(submission);
@@ -189,6 +187,12 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         UserPrincipal userPrincipal = resolvePrincipal(principal);
         UUID studentUid = UUID.fromString(userPrincipal.getUid());
 
+        // Before the row lock below: closing it runs in its own transaction, which would wait for that lock forever.
+        if (quizAutoFinalizeHelper != null
+                && quizAutoFinalizeHelper.finalizeExpiredSubmission(assignmentId, studentUid, LocalDateTime.now(ZoneOffset.UTC))) {
+            throw new InvalidRequestException(QUIZ_TIME_OVER_MESSAGE);
+        }
+
         AssignmentSubmission submission = assignmentSubmissionRepository.findByAssignmentIdAndStudentUidForUpdate(assignmentId, studentUid)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy thông tin nộp bài của bạn cho bài tập này"));
         Assignment assignment = submission.getAssignment();
@@ -218,10 +222,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                         "Bạn đã làm xong lượt làm bài của bài tập này. Hãy bấm “Nộp lần làm trước” để nộp bài.");
             }
             if (isQuizSessionOver(session, now)) {
-                if (quizAutoFinalizeHelper != null) {
-                    quizAutoFinalizeHelper.finalizeExpiredSubmission(submission.getId(), now);
-                }
-                throw new InvalidRequestException("Đã hết thời gian làm bài. Hệ thống đã tự động ghi nhận kết quả (0.00 điểm).");
+                throw new InvalidRequestException(QUIZ_TIME_OVER_MESSAGE);
             }
             quiz = quizService.resumeQuiz(session.getSessionId(), studentUid);
         } else {
