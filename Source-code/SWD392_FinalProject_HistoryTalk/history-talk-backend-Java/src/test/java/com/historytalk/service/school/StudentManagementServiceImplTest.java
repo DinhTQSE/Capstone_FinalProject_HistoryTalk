@@ -4,6 +4,7 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.school.ResetPasswordResponse;
 import com.historytalk.dto.school.StudentResponse;
 import com.historytalk.dto.school.UpdateStudentRequest;
+import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.Gender;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
@@ -25,6 +26,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -182,6 +184,21 @@ class StudentManagementServiceImplTest {
 
         assertThat(response.getActive()).isFalse();
         assertThat(student.getDeletedAt()).isNotNull();
+    }
+
+    @Test
+    void updateStudentStatus_whenUnlockingGraduatedStudent_shouldClearDeactivation() {
+        student.setDeletedAt(LocalDateTime.now());
+        student.setAccountStatus(AccountStatus.DEACTIVATED);
+        student.setDeactivatedReason("GRADUATED");
+        when(userRepository.findById(studentId)).thenReturn(Optional.of(student));
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        studentManagementService.updateStudentStatus(studentId, schoolId, true);
+
+        assertThat(student.getDeletedAt()).isNull();
+        assertThat(student.getAccountStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(student.getDeactivatedReason()).isNull();
     }
 
     @Test
