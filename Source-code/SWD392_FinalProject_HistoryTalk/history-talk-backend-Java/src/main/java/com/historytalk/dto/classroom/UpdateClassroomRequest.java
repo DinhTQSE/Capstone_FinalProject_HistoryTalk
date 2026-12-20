@@ -27,6 +27,8 @@ public class UpdateClassroomRequest {
 
     private UUID teacherId;
 
+    private Boolean clearTeacher;
+
     @Size(max = 500, message = "Mô tả tối đa 500 ký tự")
     private String description;
 

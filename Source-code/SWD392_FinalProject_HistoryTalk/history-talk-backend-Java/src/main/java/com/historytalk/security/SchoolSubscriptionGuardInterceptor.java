@@ -54,6 +54,28 @@ public class SchoolSubscriptionGuardInterceptor implements HandlerInterceptor {
         return SCHOOL_ADMIN_LIFECYCLE_SUFFIXES.stream().anyMatch(uri::endsWith);
     }
 
+    private static final List<String> SCHOOL_ADMIN_PRE_START_PREFIXES = List.of(
+            "/api/v1/school-admin/",
+            "/api/v1/classrooms",
+            "/api/v1/analytics/school-admin",
+            "/api/v1/users/me",
+            "/api/v1/auth/"
+    );
+
+    private boolean isSchoolAdminPreStartAllowed(UserRole role, HttpServletRequest request) {
+        if (role != UserRole.SCHOOL_ADMIN) {
+            return false;
+        }
+        if (request == null) {
+            return false;
+        }
+        String uri = request.getRequestURI();
+        if (uri == null || uri.isBlank()) {
+            return false;
+        }
+        return SCHOOL_ADMIN_PRE_START_PREFIXES.stream().anyMatch(uri::contains);
+    }
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         String userIdStr = SecurityUtils.getUserId();
@@ -74,7 +96,10 @@ public class SchoolSubscriptionGuardInterceptor implements HandlerInterceptor {
         }
 
         if (user.getDeletedAt() != null || user.getAccountStatus() == AccountStatus.DEACTIVATED) {
-            throw new AccessDeniedException("ACCOUNT_DEACTIVATED: Tài khoản đã bị vô hiệu hóa do đã ra trường hoặc chuyển trường.");
+            String deactivatedMsg = user.getRole() == UserRole.SCHOOL_STUDENT
+                    ? "ACCOUNT_DEACTIVATED: Tài khoản học sinh đã bị vô hiệu hóa do đã ra trường hoặc chuyển trường."
+                    : "ACCOUNT_DEACTIVATED: Tài khoản của bạn đã bị vô hiệu hóa. Vui lòng liên hệ Quản trị viên trường.";
+            throw new AccessDeniedException(deactivatedMsg);
         }
 
         UserRole role = user.getRole();
@@ -104,9 +129,12 @@ public class SchoolSubscriptionGuardInterceptor implements HandlerInterceptor {
                 }
 
                 if (school.getSubscriptionStartDate() != null && today.isBefore(school.getSubscriptionStartDate())) {
+                    if (isSchoolAdminPreStartAllowed(role, request)) {
+                        return true;
+                    }
                     throw new AccessDeniedException(
                             "SCHOOL_SUBSCRIPTION_NOT_STARTED: Gói năm học của trường sẽ bắt đầu mở từ ngày "
-                                    + school.getSubscriptionStartDate() + " (01/09).");
+                                    + school.getSubscriptionStartDate() + ".");
                 }
             }
         }

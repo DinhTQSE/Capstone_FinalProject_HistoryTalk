@@ -158,8 +158,23 @@ public class PaymentService {
      * (paid, processing) means the old order may still be fulfilled, so the new checkout is refused.
      */
     private void closeOpenOrders(UUID uid, PaymentOrderType type, LocalDateTime now) {
-        List<Long> openCodes = paymentOrderRepository.findOrderCodesByUserAndStatusAndType(
+        closeOpenOrders(uid, null, type, now);
+    }
+
+    private void closeOpenOrders(UUID uid, UUID schoolId, PaymentOrderType type, LocalDateTime now) {
+        java.util.Set<Long> openCodes = new java.util.LinkedHashSet<>();
+        if (schoolId != null && type == PaymentOrderType.SCHOOL_TOKEN_TOPUP) {
+            List<Long> schoolCodes = paymentOrderRepository.findOrderCodesBySchoolAndStatusAndType(
+                    schoolId, PaymentOrderStatus.PENDING, type);
+            if (schoolCodes != null) {
+                openCodes.addAll(schoolCodes);
+            }
+        }
+        List<Long> userCodes = paymentOrderRepository.findOrderCodesByUserAndStatusAndType(
                 uid, PaymentOrderStatus.PENDING, type);
+        if (userCodes != null) {
+            openCodes.addAll(userCodes);
+        }
         for (Long code : openCodes) {
             PaymentOrder open = paymentOrderRepository.findByOrderCodeForUpdate(code)
                     .filter(o -> o.getStatus() == PaymentOrderStatus.PENDING)
@@ -487,15 +502,19 @@ public class PaymentService {
         if (request.getTokens() == null || request.getTokens() < 100_000) {
             throw new InvalidRequestException("Số lượng token mua thêm tối thiểu là 100.000 tokens");
         }
-
-        // 0.15 VND per token
-        int amount = (int) Math.round(request.getTokens() * 0.15);
-        if (amount < 2_000) {
-            amount = 2_000;
+        if (request.getTokens() > 1_000_000_000L) {
+            throw new InvalidRequestException("Số lượng token mua thêm tối đa là 1.000.000.000 tokens mỗi đơn");
         }
 
-        // One open top-up checkout per School Admin: buying again replaces an abandoned one.
-        closeOpenOrders(uid, PaymentOrderType.SCHOOL_TOKEN_TOPUP, LocalDateTime.now(ZoneOffset.UTC));
+        // 0.15 VND per token
+        long rawAmount = Math.round(request.getTokens() * 0.15);
+        if (rawAmount > Integer.MAX_VALUE) {
+            throw new InvalidRequestException("Giá trị đơn hàng vượt quá giới hạn xử lý thanh toán");
+        }
+        int amount = (int) Math.max(2_000L, rawAmount);
+
+        // One open top-up checkout per school: buying again replaces any abandoned open order in the school.
+        closeOpenOrders(uid, school.getId(), PaymentOrderType.SCHOOL_TOKEN_TOPUP, LocalDateTime.now(ZoneOffset.UTC));
 
         Instant expiredAtInstant = Instant.now().plus(15, ChronoUnit.MINUTES);
         long payosExpiredAt = expiredAtInstant.getEpochSecond();
@@ -593,7 +612,7 @@ public class PaymentService {
 
         return PaginatedResponse.<SchoolTokenPurchaseHistoryResponse>builder()
                 .content(items)
-                .currentPage(orders.getNumber())
+                .currentPage(orders.getNumber() + 1)
                 .pageSize(orders.getSize())
                 .totalElements(orders.getTotalElements())
                 .totalPages(orders.getTotalPages())

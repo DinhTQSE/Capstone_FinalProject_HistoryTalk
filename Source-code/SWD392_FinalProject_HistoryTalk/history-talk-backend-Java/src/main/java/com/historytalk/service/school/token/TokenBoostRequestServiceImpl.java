@@ -125,9 +125,17 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
                     || targetStudent.getRole() != UserRole.SCHOOL_STUDENT) {
                 throw new InvalidRequestException("Học sinh không thuộc trường của bạn.");
             }
+            if (targetStudent.getDeletedAt() != null
+                    || targetStudent.getAccountStatus() == com.historytalk.entity.enums.AccountStatus.DEACTIVATED) {
+                throw new InvalidRequestException("Tài khoản học sinh đã bị vô hiệu hóa hoặc đã xóa.");
+            }
             List<Classroom> activeClasses = classStudentRepository.findActiveClassroomsByStudentUid(targetStudent.getUid());
             if (!activeClasses.isEmpty()) {
                 targetClassroom = activeClasses.get(0);
+            }
+            if (targetClassroom == null || targetClassroom.getTeacher() == null
+                    || !targetClassroom.getTeacher().getUid().equals(teacherUid)) {
+                throw new AccessDeniedException("Bạn chỉ có thể tạo yêu cầu xin thêm token cho học sinh thuộc lớp do mình trực tiếp phụ trách.");
             }
         }
 
@@ -137,6 +145,16 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
         }
 
         LocalDate today = TokenDay.today();
+        if (targetStudent == null && tokenBoostRequestRepository.existsByStudent_UidAndRequestDateAndStatusIn(
+                teacherUid,
+                today,
+                java.util.List.of(
+                        TokenBoostRequestStatus.PENDING,
+                        TokenBoostRequestStatus.PENDING_ADMIN,
+                        TokenBoostRequestStatus.APPROVED))) {
+            throw new DataConflictException("Bạn đã gửi yêu cầu xin thêm token cho bản thân trong ngày hôm nay. Mỗi ngày chỉ được gửi một yêu cầu.");
+        }
+
         TokenBoostRequest ticket = TokenBoostRequest.builder()
                 .school(school)
                 .classroom(targetClassroom)
@@ -148,7 +166,7 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
                 .status(TokenBoostRequestStatus.PENDING_ADMIN)
                 .teacherReviewedBy(teacher)
                 .teacherReviewNote("Giáo viên tạo ticket xin School Admin cấp thêm token")
-                .teacherReviewedAt(LocalDateTime.now())
+                .teacherReviewedAt(LocalDateTime.now(ZoneOffset.UTC))
                 .requestDate(today)
                 .build();
 
@@ -354,10 +372,27 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
                         tokensToGrant, boostRequest.getRequestedTokens()));
             }
 
+            if (boostRequest.getRequestDate() != null && boostRequest.getRequestDate().isBefore(TokenDay.today())) {
+                throw new InvalidRequestException(
+                        "Yêu cầu xin thêm token đã hết hạn trong ngày (" + boostRequest.getRequestDate()
+                                + "). Chỉ có thể duyệt yêu cầu được tạo trong ngày hôm nay.");
+            }
+
             School school = boostRequest.getSchool();
             User targetUser = boostRequest.getStudent() != null ? boostRequest.getStudent() : boostRequest.getRequester();
             if (targetUser == null) {
                 throw new InvalidRequestException("Không xác định được người nhận token của yêu cầu này.");
+            }
+            if (targetUser.getDeletedAt() != null
+                    || targetUser.getAccountStatus() == com.historytalk.entity.enums.AccountStatus.DEACTIVATED) {
+                throw new InvalidRequestException("Tài khoản người nhận token đã bị vô hiệu hóa hoặc đã xóa.");
+            }
+            if (targetUser.getRole() == UserRole.SCHOOL_STUDENT && boostRequest.getClassroom() != null) {
+                var enrollmentOpt = classStudentRepository.findByClassroomIdAndStudentUid(
+                        boostRequest.getClassroom().getId(), targetUser.getUid());
+                if (enrollmentOpt.isPresent() && !"ACTIVE".equalsIgnoreCase(enrollmentOpt.get().getStatus())) {
+                    throw new InvalidRequestException("Học sinh không còn theo học ở lớp của yêu cầu này.");
+                }
             }
 
             if (principal.getRole() == UserRole.TEACHER) {
@@ -400,7 +435,7 @@ public class TokenBoostRequestServiceImpl implements TokenBoostRequestService {
             boostRequest.setTeacherReviewNote(reviewDto.getReviewNote() != null
                     ? reviewDto.getReviewNote()
                     : "Giáo viên đã hết hạn mức ngày, chuyển ticket lên School Admin duyệt cấp thêm");
-            boostRequest.setTeacherReviewedAt(LocalDateTime.now());
+            boostRequest.setTeacherReviewedAt(LocalDateTime.now(ZoneOffset.UTC));
             boostRequest.setReviewedBy(reviewer);
             boostRequest.setReviewNote(boostRequest.getTeacherReviewNote());
 

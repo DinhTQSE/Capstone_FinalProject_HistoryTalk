@@ -34,6 +34,8 @@ public class SchoolResponse {
     private Boolean renewedForNextYear;
     private EnterprisePackage nextPackageType;
     private Integer nextCustomTokenQuota;
+    private LocalDate nextSubscriptionStartDate;
+    private LocalDate nextSubscriptionEndDate;
     private Integer baseCustomTokenQuota;
     private Integer maxStudents;
     private Integer maxTeachers;

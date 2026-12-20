@@ -716,4 +716,22 @@ public class AiServiceClient {
                                 ctx.getIsBC(),
                                 ctx.getLocation());
         }
+
+        public boolean isHealthy() {
+                try {
+                        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                                        .uri(URI.create(this.aiServiceUrlStr + "/health"))
+                                        .timeout(java.time.Duration.ofSeconds(3))
+                                        .GET();
+                        if (this.basicAuthHeader != null) {
+                                reqBuilder.header(HttpHeaders.AUTHORIZATION, this.basicAuthHeader);
+                        }
+                        HttpResponse<Void> resp = this.javaHttpClient.send(
+                                        reqBuilder.build(), HttpResponse.BodyHandlers.discarding());
+                        return resp.statusCode() >= 200 && resp.statusCode() < 300;
+                } catch (Exception e) {
+                        log.debug("AI service health check failed: {}", e.getMessage());
+                        return false;
+                }
+        }
 }

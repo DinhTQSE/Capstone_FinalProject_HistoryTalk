@@ -79,6 +79,9 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssignmentQuizAutoFinalizeHelper quizAutoFinalizeHelper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.school.SchoolRepository schoolRepository;
+
     @Override
     @Transactional
     public TeacherAssignmentResponse createAssignment(CreateAssignmentRequest request, UserPrincipal principal) {
@@ -104,6 +107,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         if (!request.getDeadline().isAfter(nowUtc)) {
             throw new InvalidRequestException("Hạn nộp bài phải ở thời điểm tương lai");
         }
+        validateDeadlineWithinSchoolYear(classroom, schoolId, request.getDeadline());
 
         Integer quizTimeLimitSeconds = null;
         if (request.getAssignmentType() == AssignmentType.QUIZ_TEST) {
@@ -259,6 +263,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 long late = stats != null && stats.getLateSubmittedCount() != null ? stats.getLateSubmittedCount() : 0L;
                 long inProgress = stats != null && stats.getInProgressCount() != null ? stats.getInProgressCount() : 0L;
                 long notStarted = stats != null && stats.getNotStartedCount() != null ? stats.getNotStartedCount() : 0L;
+                long missed = stats != null && stats.getMissedCount() != null ? stats.getMissedCount() : 0L;
+                long exempted = stats != null && stats.getExemptedCount() != null ? stats.getExemptedCount() : 0L;
 
                 String targetTitle = "Nội dung bài tập";
                 if (a.getAssignmentType() != null && a.getTargetId() != null) {
@@ -299,6 +305,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         .lateSubmittedCount(late)
                         .inProgressCount(inProgress)
                         .notStartedCount(notStarted)
+                        .missedCount(missed)
+                        .exemptedCount(exempted)
                         .createdAt(a.getCreatedAt())
                         .build();
             }).toList();
@@ -374,7 +382,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
 
-        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+        // 1. Validate Teacher sở hữu lớp học & lớp đang hoạt động
+        Classroom classroom = validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
         if (assignment.getStatus() == AssignmentStatus.CANCELLED) {
             throw new InvalidRequestException("Bài tập đã bị hủy, không thể chỉnh sửa hoặc mở lại");
@@ -431,6 +440,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             if (!newDeadline.isAfter(nowUtc)) {
                 throw new InvalidRequestException("Hạn nộp mới phải ở tương lai");
             }
+            validateDeadlineWithinSchoolYear(classroom, schoolId, newDeadline);
             if (assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
                 Integer effectiveLimit = resolveEffectiveTimeLimit(assignment);
                 if (effectiveLimit != null) {
@@ -470,7 +480,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
 
-        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+        // 1. Validate Teacher sở hữu lớp học & lớp đang hoạt động
+        Classroom classroom = validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
         // Soft delete + cancel: set status CANCELLED and deletedAt = now, and cascade to child sessions
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
@@ -494,7 +505,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
-        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+        // 1. Validate Teacher sở hữu lớp học & lớp đang hoạt động
+        Classroom classroom = validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
         AssignmentSubmission submission = assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài nộp của học sinh trong bài tập này"));
@@ -526,7 +538,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
-        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+        // 1. Validate Teacher sở hữu lớp học & lớp đang hoạt động
+        Classroom classroom = validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
         AssignmentSubmission submission = assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài nộp của học sinh trong bài tập này"));
@@ -572,7 +585,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         Assignment assignment = assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài tập không tồn tại hoặc đã bị xóa"));
-        validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
+        // 1. Validate Teacher sở hữu lớp học & lớp đang hoạt động
+        Classroom classroom = validateAndGetClassroomForTeacher(assignment.getClassroom().getId(), schoolId, teacherUid);
 
         AssignmentSubmission submission = assignmentSubmissionRepository.findByIdAndAssignmentId(submissionId, assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài nộp của học sinh trong bài tập này"));
@@ -774,6 +788,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         long late = assignmentSubmissionRepository.countByAssignmentIdAndStatus(a.getId(), SubmissionStatus.LATE_SUBMITTED);
         long inProgress = assignmentSubmissionRepository.countByAssignmentIdAndStatus(a.getId(), SubmissionStatus.IN_PROGRESS);
         long notStarted = assignmentSubmissionRepository.countByAssignmentIdAndStatus(a.getId(), SubmissionStatus.NOT_STARTED);
+        long missed = assignmentSubmissionRepository.countByAssignmentIdAndStatus(a.getId(), SubmissionStatus.MISSED);
+        long exempted = assignmentSubmissionRepository.countByAssignmentIdAndStatus(a.getId(), SubmissionStatus.EXEMPTED);
 
         return TeacherAssignmentResponse.builder()
                 .assignmentId(a.getId())
@@ -794,6 +810,8 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 .lateSubmittedCount(late)
                 .inProgressCount(inProgress)
                 .notStartedCount(notStarted)
+                .missedCount(missed)
+                .exemptedCount(exempted)
                 .createdAt(a.getCreatedAt())
                 .build();
     }
@@ -830,6 +848,22 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         }
         if (seconds > MAX_QUIZ_TIME_LIMIT_SECONDS) {
             throw new InvalidRequestException("Thời gian làm bài tối đa là 10800 giây (3 giờ)");
+        }
+    }
+
+    private void validateDeadlineWithinSchoolYear(Classroom classroom, UUID schoolId, LocalDateTime deadline) {
+        if (classroom == null || deadline == null) {
+            return;
+        }
+        com.historytalk.entity.school.School school = classroom.getSchool();
+        if (school == null && schoolRepository != null && schoolId != null) {
+            school = schoolRepository.findById(schoolId).orElse(null);
+        }
+        if (school != null && school.getSubscriptionEndDate() != null
+                && deadline.isAfter(school.getSubscriptionEndDate().atTime(23, 59, 59))) {
+            throw new InvalidRequestException(
+                    "Hạn nộp bài không được vượt quá ngày kết thúc năm học của trường ("
+                            + school.getSubscriptionEndDate() + ")");
         }
     }
 

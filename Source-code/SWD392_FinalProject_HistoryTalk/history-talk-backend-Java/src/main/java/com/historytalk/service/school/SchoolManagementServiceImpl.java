@@ -129,16 +129,19 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         int academicStartYear = today.getMonthValue() >= 6 ? today.getYear() : today.getYear() - 1;
 
-        if (request.getSubscriptionStartDate() != null && request.getSubscriptionEndDate() != null) {
-            if (!request.getSubscriptionEndDate().isAfter(request.getSubscriptionStartDate())) {
-                throw new InvalidRequestException("Ngày kết thúc gói/năm học phải sau ngày bắt đầu.");
-            }
+        boolean hasStart = request.getSubscriptionStartDate() != null;
+        boolean hasEnd = request.getSubscriptionEndDate() != null;
+        if (hasStart != hasEnd) {
+            throw new InvalidRequestException("Vui lòng cung cấp đầy đủ cả ngày bắt đầu và ngày kết thúc cho chu kỳ năm học.");
+        }
+        if (hasStart && !request.getSubscriptionEndDate().isAfter(request.getSubscriptionStartDate())) {
+            throw new InvalidRequestException("Ngày kết thúc gói/năm học phải sau ngày bắt đầu.");
         }
 
-        java.time.LocalDate subStart = request.getSubscriptionStartDate() != null
+        java.time.LocalDate subStart = hasStart
                 ? request.getSubscriptionStartDate()
                 : java.time.LocalDate.of(academicStartYear, 9, 1);
-        java.time.LocalDate subEnd = request.getSubscriptionEndDate() != null
+        java.time.LocalDate subEnd = hasEnd
                 ? request.getSubscriptionEndDate()
                 : java.time.LocalDate.of(academicStartYear + 1, 5, 31);
         int defaultDailyQuota = request.getPackageType() != null ? request.getPackageType().getDefaultDailyQuota() : 5000;
@@ -358,6 +361,7 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
         String rawPassword = generateRandomPassword(10);
         admin.setPassword(passwordEncoder.encode(rawPassword));
         admin.setMustChangePassword(true);
+        admin.setPasswordChangedAt(java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
         userRepository.save(admin);
 
         log.info("Reset password for School Admin: {}", admin.getUserName());
@@ -428,6 +432,8 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
                 .renewedForNextYear(school.getRenewedForNextYear())
                 .nextPackageType(school.getNextPackageType())
                 .nextCustomTokenQuota(school.getNextCustomTokenQuota())
+                .nextSubscriptionStartDate(school.getNextSubscriptionStartDate())
+                .nextSubscriptionEndDate(school.getNextSubscriptionEndDate())
                 .baseCustomTokenQuota(school.getBaseCustomTokenQuota())
                 .maxStudents(school.getMaxStudents())
                 .maxTeachers(school.getMaxTeachers())

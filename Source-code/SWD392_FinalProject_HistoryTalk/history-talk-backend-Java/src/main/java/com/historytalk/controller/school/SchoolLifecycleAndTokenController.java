@@ -2,6 +2,7 @@ package com.historytalk.controller.school;
 
 import com.historytalk.dto.ApiResponse;
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.school.AcademicYearRolloverPreviewResponse;
 import com.historytalk.dto.school.AcademicYearRolloverRequest;
 import com.historytalk.dto.school.AcademicYearRolloverResponse;
 import com.historytalk.dto.school.CreateTokenBoostRequestDto;
@@ -67,7 +68,12 @@ public class SchoolLifecycleAndTokenController {
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody RenewSchoolSubscriptionRequest request) {
         log.info("POST /api/v1/school-admin/subscription/renew (package={})", request.getPackageType());
-        SchoolResponse response = academicLifecycleService.renewSchoolSubscriptionForSchoolAdmin(principal, request);
+        RenewSchoolSubscriptionRequest sanitized = RenewSchoolSubscriptionRequest.builder()
+                .packageType(request.getPackageType())
+                .defaultDailyStudentQuota(request.getDefaultDailyStudentQuota())
+                .defaultDailyTeacherQuota(request.getDefaultDailyTeacherQuota())
+                .build();
+        SchoolResponse response = academicLifecycleService.renewSchoolSubscriptionForSchoolAdmin(principal, sanitized);
         return ResponseEntity.ok(ApiResponse.success(response, "Gia hạn gói của trường cho năm học tiếp theo thành công"));
     }
 
@@ -239,6 +245,18 @@ public class SchoolLifecycleAndTokenController {
     }
 
     // ── US-SP7-18: Academic Year Rollover (ARCHIVED) & Student Deactivation ─
+
+    @GetMapping("/school-admin/academic-year/rollover-preview")
+    @PreAuthorize("hasRole('SCHOOL_ADMIN')")
+    @Operation(summary = "Preview active classes, open assignments, unsubmitted submissions, and graduating students before academic year rollover")
+    public ResponseEntity<ApiResponse<AcademicYearRolloverPreviewResponse>> getAcademicYearRolloverPreview(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(value = "academicYear", required = false) Integer academicYear) {
+        log.info("GET /api/v1/school-admin/academic-year/rollover-preview (year={})", academicYear);
+        AcademicYearRolloverPreviewResponse response =
+                academicLifecycleService.getAcademicYearRolloverPreview(principal, academicYear);
+        return ResponseEntity.ok(ApiResponse.success(response, "Lấy thống kê xem trước kết thúc năm học thành công"));
+    }
 
     @PostMapping("/school-admin/academic-year/rollover")
     @PreAuthorize("hasRole('SCHOOL_ADMIN')")

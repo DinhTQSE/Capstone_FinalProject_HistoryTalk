@@ -65,16 +65,23 @@ public class PaymentFulfillmentService {
 
         try {
             if (PaymentOrderType.SCHOOL_TOKEN_TOPUP.equals(order.getOrderType())) {
-                School school = order.getSchool();
-                if (school == null) {
+                School orderSchool = order.getSchool();
+                if (orderSchool == null) {
                     throw new IllegalStateException("Đơn nạp token của trường không gắn với trường học nào");
                 }
+                School school = schoolRepository.findByIdForUpdate(orderSchool.getId()).orElse(orderSchool);
                 long addTokens = order.getTopupTokens() != null ? order.getTopupTokens() : 0L;
                 int currentTotal = school.getTotalSchoolTokenQuota() != null ? school.getTotalSchoolTokenQuota() : 0;
                 int currentUnallocated = school.getUnallocatedTokenQuota() != null ? school.getUnallocatedTokenQuota() : 0;
 
-                school.setTotalSchoolTokenQuota(currentTotal + (int) addTokens);
-                school.setUnallocatedTokenQuota(currentUnallocated + (int) addTokens);
+                long newTotal = (long) currentTotal + addTokens;
+                long newUnallocated = (long) currentUnallocated + addTokens;
+                if (newTotal > Integer.MAX_VALUE || newUnallocated > Integer.MAX_VALUE) {
+                    throw new IllegalStateException("Số lượng token nạp vượt quá giới hạn quỹ lưu trữ của trường");
+                }
+
+                school.setTotalSchoolTokenQuota((int) newTotal);
+                school.setUnallocatedTokenQuota((int) newUnallocated);
                 schoolRepository.save(school);
 
                 markFulfilled(order, now);

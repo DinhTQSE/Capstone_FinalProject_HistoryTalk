@@ -36,6 +36,11 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
                                                     @Param("status") PaymentOrderStatus status,
                                                     @Param("orderType") PaymentOrderType orderType);
 
+    @Query("SELECT o.orderCode FROM PaymentOrder o WHERE o.school.id = :schoolId AND o.status = :status AND o.orderType = :orderType")
+    List<Long> findOrderCodesBySchoolAndStatusAndType(@Param("schoolId") UUID schoolId,
+                                                      @Param("status") PaymentOrderStatus status,
+                                                      @Param("orderType") PaymentOrderType orderType);
+
     // Fixed: was findByUser_UidOrderByCreateAtDesc (typo: createAt → createdAt)
     @Query("SELECT o FROM PaymentOrder o LEFT JOIN FETCH o.tier WHERE o.user.uid = :uid ORDER BY o.createdAt DESC")
     List<PaymentOrder> findByUser_UidOrderByCreatedAtDesc(@Param("uid") UUID uid);

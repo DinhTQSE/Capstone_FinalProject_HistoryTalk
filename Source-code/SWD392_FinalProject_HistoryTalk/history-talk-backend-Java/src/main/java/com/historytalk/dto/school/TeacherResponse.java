@@ -21,5 +21,6 @@ public class TeacherResponse {
     private String phoneNumber;
     private Boolean active;
     private String initialPassword; // Trả về khi tạo mới
+    private java.util.List<String> assignedClassNames;
     private LocalDateTime createdAt;
 }

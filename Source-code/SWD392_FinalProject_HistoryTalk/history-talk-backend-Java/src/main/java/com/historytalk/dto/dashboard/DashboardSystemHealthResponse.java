@@ -19,5 +19,6 @@ public class DashboardSystemHealthResponse {
     private long jvmMemoryMax;
     private long httpRequestCount;
     private long httpErrorCount;
+    private Boolean aiServiceUp;
     private LocalDateTime lastCheckedAt;
 }

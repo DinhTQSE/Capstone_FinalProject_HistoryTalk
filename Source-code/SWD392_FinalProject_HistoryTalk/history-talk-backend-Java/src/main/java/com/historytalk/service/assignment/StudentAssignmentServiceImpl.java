@@ -97,6 +97,25 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssignmentQuizAutoFinalizeHelper quizAutoFinalizeHelper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.classroom.ClassStudentRepository classStudentRepository;
+
+    private void ensureSubmissionMutableAndEnrolled(Assignment assignment, AssignmentSubmission submission, UUID studentUid) {
+        if (submission.getStatus() == SubmissionStatus.MISSED) {
+            throw new InvalidRequestException("Bài tập đã bị chốt không nộp (0 điểm) do lớp học hoặc năm học đã kết thúc");
+        }
+        if (submission.getStatus() == SubmissionStatus.EXEMPTED) {
+            throw new InvalidRequestException("Bài tập này đã được miễn do bạn đã chuyển lớp hoặc rời khỏi lớp");
+        }
+        if (classStudentRepository != null && assignment != null && assignment.getClassroom() != null) {
+            var enrollmentOpt = classStudentRepository.findByClassroomIdAndStudentUid(
+                    assignment.getClassroom().getId(), studentUid);
+            if (enrollmentOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(enrollmentOpt.get().getStatus())) {
+                throw new AccessDeniedException("Bạn không còn là học sinh đang theo học của lớp này");
+            }
+        }
+    }
+
     @Override
     @Transactional(readOnly = true)
     public PaginatedResponse<StudentAssignmentResponse> getMyAssignments(
@@ -170,6 +189,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
             throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
         }
+        ensureSubmissionMutableAndEnrolled(assignment, submission, studentUid);
 
         if (submission.getStatus() == SubmissionStatus.NOT_STARTED) {
             submission.setStatus(SubmissionStatus.IN_PROGRESS);
@@ -208,6 +228,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
             throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
         }
+        ensureSubmissionMutableAndEnrolled(assignment, submission, studentUid);
         if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
             throw new InvalidRequestException("Bạn đã nộp bài tập này rồi");
         }
@@ -283,6 +304,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
             throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận, không thể nộp lại");
         }
+        ensureSubmissionMutableAndEnrolled(assignment, submission, studentUid);
         if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
             throw new InvalidRequestException("Bạn đã nộp bài tập này rồi, không thể nộp lại");
         }
@@ -546,6 +568,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         if (submission.getStatus() == SubmissionStatus.INVALIDATED) {
             throw new InvalidRequestException("Bài làm của bạn đã bị giáo viên hủy do phát hiện gian lận");
         }
+        ensureSubmissionMutableAndEnrolled(assignment, submission, studentUid);
         if (submission.getStatus() == SubmissionStatus.SUBMITTED || submission.getStatus() == SubmissionStatus.LATE_SUBMITTED) {
             throw new InvalidRequestException("Bạn đã nộp bài tập này rồi");
         }

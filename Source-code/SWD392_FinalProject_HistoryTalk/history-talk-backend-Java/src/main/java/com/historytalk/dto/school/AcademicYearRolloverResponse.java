@@ -16,6 +16,8 @@ public class AcademicYearRolloverResponse {
     private UUID schoolId;
     private Integer completedAcademicYear;
     private Integer archivedClassroomsCount;
+    private Integer closedAssignmentsCount;
+    private Integer missedSubmissionsCount;
     private Long reclaimedTokensToPool;
     private Integer deactivatedGraduatedStudentsCount;
     private Integer remainingSchoolTokenPool;

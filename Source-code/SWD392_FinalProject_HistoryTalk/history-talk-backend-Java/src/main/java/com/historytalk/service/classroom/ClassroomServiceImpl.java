@@ -296,8 +296,15 @@ public class ClassroomServiceImpl implements ClassroomService {
             if (classroom.getTeacher() == null || !classroom.getTeacher().getUid().equals(currentTeacherUid)) {
                 throw new AccessDeniedException("Bạn không được phân công phụ trách lớp học này!");
             }
-            if (request.getTeacherId() != null && !request.getTeacherId().equals(currentTeacherUid)) {
-                throw new AccessDeniedException("Giáo viên không có quyền chuyển nhượng quyền phụ trách lớp cho người khác!");
+            if ((request.getTeacherId() != null && !request.getTeacherId().equals(currentTeacherUid))
+                    || Boolean.TRUE.equals(request.getClearTeacher())) {
+                throw new AccessDeniedException("Giáo viên không có quyền thay đổi giáo viên phụ trách lớp!");
+            }
+            if (request.getStatus() != null
+                    || request.getDailyTokenQuota() != null
+                    || request.getGradeLevel() != null
+                    || request.getAcademicYear() != null) {
+                throw new AccessDeniedException("Giáo viên chỉ được phép cập nhật tên lớp và mô tả; không có quyền đổi khối, năm học, hạn mức token hoặc trạng thái lớp.");
             }
         }
 
@@ -346,10 +353,14 @@ public class ClassroomServiceImpl implements ClassroomService {
             classroom.setStatus(requestedStatus);
         }
 
-        // Cập nhật giáo viên (chỉ School Admin mới được đổi)
-        if (userPrincipal.getRole() == UserRole.SCHOOL_ADMIN && request.getTeacherId() != null) {
-            User teacher = validateAndGetTeacher(request.getTeacherId(), schoolId);
-            classroom.setTeacher(teacher);
+        // Cập nhật giáo viên (chỉ School Admin mới được đổi hoặc bỏ gán)
+        if (userPrincipal.getRole() == UserRole.SCHOOL_ADMIN) {
+            if (Boolean.TRUE.equals(request.getClearTeacher())) {
+                classroom.setTeacher(null);
+            } else if (request.getTeacherId() != null) {
+                User teacher = validateAndGetTeacher(request.getTeacherId(), schoolId);
+                classroom.setTeacher(teacher);
+            }
         }
 
         Classroom updated = classroomRepository.save(classroom);
@@ -588,6 +599,10 @@ public class ClassroomServiceImpl implements ClassroomService {
 
         if (teacher.getSchool() == null || !schoolId.equals(teacher.getSchool().getId())) {
             throw new InvalidRequestException("Giáo viên không thuộc trường học này");
+        }
+
+        if (teacher.getDeletedAt() != null || teacher.getAccountStatus() == AccountStatus.DEACTIVATED) {
+            throw new InvalidRequestException("Tài khoản giáo viên đã bị vô hiệu hóa hoặc đã bị xóa");
         }
 
         return teacher;

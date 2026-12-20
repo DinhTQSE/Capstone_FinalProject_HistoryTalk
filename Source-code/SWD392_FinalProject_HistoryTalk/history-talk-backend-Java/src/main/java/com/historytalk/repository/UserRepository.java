@@ -75,6 +75,28 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     );
 
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"school"})
+    @Query("SELECT u FROM User u WHERE u.school.id = :schoolId AND u.role = 'SCHOOL_STUDENT' " +
+           "AND (:active IS NULL OR (:active = true AND u.deletedAt IS NULL AND (u.accountStatus IS NULL OR u.accountStatus <> com.historytalk.entity.enums.AccountStatus.DEACTIVATED)) " +
+           "     OR (:active = false AND (u.deletedAt IS NOT NULL OR u.accountStatus = com.historytalk.entity.enums.AccountStatus.DEACTIVATED))) " +
+           "AND (:classroomId IS NULL OR EXISTS (SELECT cs.id FROM ClassStudent cs WHERE cs.student.uid = u.uid AND cs.classroom.id = :classroomId AND cs.status = 'ACTIVE' AND cs.classroom.deletedAt IS NULL)) " +
+           "AND (:unassigned IS NULL OR :unassigned = false OR NOT EXISTS (SELECT cs.id FROM ClassStudent cs WHERE cs.student.uid = u.uid AND cs.status = 'ACTIVE' AND cs.classroom.deletedAt IS NULL AND cs.classroom.status = 'ACTIVE')) " +
+           "AND (CAST(:deactivatedReason AS string) IS NULL OR :deactivatedReason = '' OR u.deactivatedReason = CAST(:deactivatedReason AS string)) " +
+           "AND (CAST(:search AS string) IS NULL OR :search = '' " +
+           "OR u.fullName ILIKE CONCAT('%', CAST(:search AS string), '%') " +
+           "OR u.userName ILIKE CONCAT('%', CAST(:search AS string), '%') " +
+           "OR u.email ILIKE CONCAT('%', CAST(:search AS string), '%') " +
+           "OR (u.studentCode IS NOT NULL AND u.studentCode ILIKE CONCAT('%', CAST(:search AS string), '%')))")
+    org.springframework.data.domain.Page<User> searchSchoolStudentsAdvanced(
+            @Param("schoolId") UUID schoolId,
+            @Param("active") Boolean active,
+            @Param("search") String search,
+            @Param("classroomId") UUID classroomId,
+            @Param("unassigned") Boolean unassigned,
+            @Param("deactivatedReason") String deactivatedReason,
+            org.springframework.data.domain.Pageable pageable
+    );
+
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"school"})
     @Query("SELECT u FROM User u WHERE u.school.id = :schoolId AND u.role = 'SCHOOL_STUDENT' AND u.deletedAt IS NULL " +
            "AND (u.accountStatus IS NULL OR u.accountStatus <> com.historytalk.entity.enums.AccountStatus.DEACTIVATED) " +
            "AND u.uid NOT IN (SELECT cs.student.uid FROM ClassStudent cs WHERE cs.status = 'ACTIVE' " +

@@ -10,4 +10,5 @@ public interface AssignmentSubmissionBatchStatsProjection {
     Long getNotStartedCount();
     Long getInProgressCount();
     Long getMissedCount();
+    Long getExemptedCount();
 }

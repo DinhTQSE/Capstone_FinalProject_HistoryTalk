@@ -5,6 +5,7 @@ import com.historytalk.dto.PaginatedApiResponse;
 import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.school.AllocateStudentTokenRequest;
 import com.historytalk.dto.school.AllocateStudentTokenResponse;
+import com.historytalk.dto.school.CreateStudentRequest;
 import com.historytalk.dto.school.ResetPasswordResponse;
 import com.historytalk.dto.school.StudentImportContext;
 import com.historytalk.dto.school.StudentImportResultDto;
@@ -91,14 +92,33 @@ public class SchoolAdminStudentController {
         return ResponseEntity.ok(ApiResponse.success(response, response.getMessage()));
     }
 
+    @PostMapping
+    @PreAuthorize("hasRole('SCHOOL_ADMIN')")
+    @Operation(summary = "Create a single student account and optionally enroll into an active classroom")
+    public ResponseEntity<ApiResponse<StudentResponse>> createStudent(
+            @Valid @RequestBody CreateStudentRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        UUID schoolId = resolveSchoolId(principal);
+        StudentResponse response = studentManagementService.createStudent(schoolId, request);
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(ApiResponse.success(response, "Tạo tài khoản học sinh thành công"));
+    }
+
     @GetMapping
     @PreAuthorize("hasRole('SCHOOL_ADMIN')")
-    @Operation(summary = "Get list of students with search, active filter, and pagination (US-SP5-04)")
+    @Operation(summary = "Get list of students with search, active filter, class filter, and pagination (US-SP5-04)")
     public ResponseEntity<PaginatedApiResponse<StudentResponse>> getStudents(
             @Parameter(description = "Keyword to search student by code, name, username, or email")
             @RequestParam(required = false, defaultValue = "") String search,
             @Parameter(description = "Filter by active status (true: active, false: inactive)")
             @RequestParam(required = false) Boolean active,
+            @Parameter(description = "Filter by active classroom ID")
+            @RequestParam(required = false) UUID classroomId,
+            @Parameter(description = "Filter only unassigned students (not enrolled in any active class)")
+            @RequestParam(required = false) Boolean unassigned,
+            @Parameter(description = "Filter by deactivation reason")
+            @RequestParam(required = false) String deactivatedReason,
             @Parameter(description = "Page number (1-indexed, default: 1)")
             @RequestParam(defaultValue = "1") int page,
             @Parameter(description = "Number of items per page (default: 10)")
@@ -118,8 +138,12 @@ public class SchoolAdminStudentController {
         };
         Pageable pageable = org.springframework.data.domain.PageRequest.of(Math.max(0, page - 1), Math.max(1, size), Sort.by(direction, safeSortBy));
 
-        PaginatedResponse<StudentResponse> response = studentManagementService.getStudents(
-                schoolId, search, active, pageable);
+        boolean hasAdvancedFilter = classroomId != null
+                || unassigned != null
+                || (deactivatedReason != null && !deactivatedReason.isBlank());
+        PaginatedResponse<StudentResponse> response = hasAdvancedFilter
+                ? studentManagementService.getStudents(schoolId, search, active, classroomId, unassigned, deactivatedReason, pageable)
+                : studentManagementService.getStudents(schoolId, search, active, pageable);
         return ResponseEntity.ok(PaginatedApiResponse.of(response, "Lấy danh sách học sinh thành công"));
     }
 

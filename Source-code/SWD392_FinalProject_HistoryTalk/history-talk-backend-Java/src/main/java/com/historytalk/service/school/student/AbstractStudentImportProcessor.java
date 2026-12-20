@@ -169,6 +169,9 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
         }
     }
 
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$");
+    private static final int MAX_CSV_ADDITIONAL_TOKEN = 50_000;
+
     protected List<StudentImportRowDto> validateRows(
             List<StudentImportRowDto> rows,
             StudentImportContext context,
@@ -177,6 +180,8 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
         List<StudentImportRowDto> validRows = new ArrayList<>();
         Set<String> seenStudentCodes = new HashSet<>();
         Set<String> seenEmails = new HashSet<>();
+        LocalDate minDob = LocalDate.of(1900, 1, 1);
+        LocalDate maxDob = LocalDate.now(ZoneOffset.UTC).minusYears(5);
 
         for (StudentImportRowDto row : rows) {
             boolean hasError = false;
@@ -188,6 +193,15 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
 
             if (row.getDob() == null) {
                 addError(resultDto, row.getRowNumber(), row.getStudentCode(), "dob", "Ngày sinh sai định dạng (yêu cầu YYYY-MM-DD)");
+                hasError = true;
+            } else if (row.getDob().isBefore(minDob) || row.getDob().isAfter(maxDob)) {
+                addError(resultDto, row.getRowNumber(), row.getStudentCode(), "dob", "Ngày sinh không hợp lệ (từ 1900-01-01 và học sinh tối thiểu 5 tuổi)");
+                hasError = true;
+            }
+
+            if (row.getAdditionalToken() != null && (row.getAdditionalToken() < 0 || row.getAdditionalToken() > MAX_CSV_ADDITIONAL_TOKEN)) {
+                addError(resultDto, row.getRowNumber(), row.getStudentCode(), "additional_token",
+                        "additional_token phải nằm trong khoảng 0 đến " + MAX_CSV_ADDITIONAL_TOKEN);
                 hasError = true;
             }
 
@@ -207,7 +221,10 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
 
             if (row.getEmail() != null && !row.getEmail().trim().isEmpty()) {
                 String em = row.getEmail().trim().toLowerCase();
-                if (!seenEmails.add(em)) {
+                if (!EMAIL_PATTERN.matcher(em).matches()) {
+                    addError(resultDto, row.getRowNumber(), row.getStudentCode(), "email", "Email không đúng định dạng");
+                    hasError = true;
+                } else if (!seenEmails.add(em)) {
                     addError(resultDto, row.getRowNumber(), row.getStudentCode(), "email", "Email bị trùng trong tệp");
                     hasError = true;
                 } else if (userRepository.existsByEmailIgnoreCase(em)) {
@@ -230,11 +247,21 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
             School school,
             StudentImportResultDto resultDto) {
 
+        if (!validRows.isEmpty() && school.getMaxStudents() != null && school.getMaxStudents() > 0) {
+            long currentStudents = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
+            if (currentStudents + validRows.size() > school.getMaxStudents()) {
+                throw new InvalidRequestException(String.format(
+                        "Số lượng học sinh sau khi nhập (%d) vượt quá giới hạn tối đa của trường (%d học sinh).",
+                        currentStudents + validRows.size(), school.getMaxStudents()));
+            }
+        }
+
         int dailyBaseLimit = (school.getDefaultDailyStudentQuota() != null && school.getDefaultDailyStudentQuota() > 0)
                 ? school.getDefaultDailyStudentQuota()
                 : 1000;
         int schoolPool = school.getUnallocatedTokenQuota() != null ? Math.max(0, school.getUnallocatedTokenQuota()) : 0;
-        int currentYear = Year.now(ZoneOffset.UTC).getValue() % 100;
+        int fullYear = Year.now(ZoneOffset.UTC).getValue();
+        int currentYear = fullYear % 100;
         long nextSequence = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
         Set<String> batchUsedCodes = new HashSet<>();
         Set<String> batchUsedUserNames = new HashSet<>();
@@ -251,17 +278,17 @@ public abstract class AbstractStudentImportProcessor implements StudentImportPro
 
             String rawPassword = (row.getPassword() != null && row.getPassword().trim().length() >= 6)
                     ? row.getPassword().trim()
-                    : studentCode + "@2026";
+                    : studentCode + "@" + fullYear;
 
             int extraToken = row.getAdditionalToken() != null ? Math.max(0, row.getAdditionalToken()) : 0;
             int effectiveDailyAvailable = Math.min(dailyBaseLimit + extraToken, schoolPool);
 
             Gender gender = null;
             if (row.getGender() != null && !row.getGender().trim().isEmpty()) {
-                String g = row.getGender().trim().toUpperCase();
-                if ("MALE".equals(g)) {
+                String g = row.getGender().trim().toUpperCase(Locale.ROOT);
+                if ("MALE".equals(g) || "M".equals(g) || "NAM".equals(g)) {
                     gender = Gender.MALE;
-                } else if ("FEMALE".equals(g)) {
+                } else if ("FEMALE".equals(g) || "F".equals(g) || "NU".equals(g) || "NỮ".equals(g)) {
                     gender = Gender.FEMALE;
                 }
             }

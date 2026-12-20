@@ -95,6 +95,11 @@ public class StudentTokenAllocationServiceImpl implements StudentTokenAllocation
                 throw new InvalidRequestException(String.format(
                         "Học sinh %s không thuộc trường %s", student.getUserName(), school.getSchoolCode()));
             }
+            if (student.getDeletedAt() != null
+                    || student.getAccountStatus() == com.historytalk.entity.enums.AccountStatus.DEACTIVATED) {
+                throw new InvalidRequestException(String.format(
+                        "Tài khoản học sinh %s đã bị vô hiệu hóa hoặc đã xóa, không thể cấp token", student.getUserName()));
+            }
         }
 
         // 4. Pure Shared Pool: Không trừ trước quỹ trường (school.unallocatedTokenQuota giữ nguyên).

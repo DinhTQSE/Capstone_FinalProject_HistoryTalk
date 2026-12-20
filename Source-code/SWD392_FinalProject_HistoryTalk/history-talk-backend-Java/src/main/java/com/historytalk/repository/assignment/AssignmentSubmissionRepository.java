@@ -64,6 +64,31 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
 
     boolean existsByAssignmentIdAndStatusNotIn(UUID assignmentId, Collection<SubmissionStatus> statuses);
 
+    @Query("SELECT COUNT(s) FROM AssignmentSubmission s " +
+           "WHERE s.assignment.classroom.id IN :classroomIds " +
+           "AND s.assignment.deletedAt IS NULL " +
+           "AND s.assignment.status <> :cancelledStatus " +
+           "AND s.status IN :pendingStatuses")
+    long countUnsubmittedByClassroomIds(
+            @Param("classroomIds") Collection<UUID> classroomIds,
+            @Param("pendingStatuses") Collection<SubmissionStatus> pendingStatuses,
+            @Param("cancelledStatus") AssignmentStatus cancelledStatus);
+
+    boolean existsByAssignmentIdAndStudentUid(UUID assignmentId, UUID studentUid);
+
+    @Modifying
+    @Query("UPDATE AssignmentSubmission s " +
+           "SET s.status = com.historytalk.entity.enums.SubmissionStatus.EXEMPTED " +
+           "WHERE s.student.uid = :studentUid " +
+           "AND s.assignment.classroom.id = :classroomId " +
+           "AND s.assignment.deletedAt IS NULL " +
+           "AND s.assignment.status = com.historytalk.entity.enums.AssignmentStatus.ACTIVE " +
+           "AND s.status IN :pendingStatuses")
+    int exemptUnsubmittedByStudentAndClassroom(
+            @Param("studentUid") UUID studentUid,
+            @Param("classroomId") UUID classroomId,
+            @Param("pendingStatuses") Collection<SubmissionStatus> pendingStatuses);
+
     @Modifying
     @Query("UPDATE AssignmentSubmission s " +
            "SET s.status = :missedStatus, s.score = :zeroScore " +
@@ -113,6 +138,8 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
             JOIN assignment a ON a.id = s.assignment_id
             JOIN classroom c ON c.id = a.classroom_id
             WHERE c.school_id = :schoolId
+              AND c.status = 'ACTIVE'
+              AND a.status <> 'CANCELLED'
               AND a.deleted_at IS NULL
               AND c.deleted_at IS NULL
             """, nativeQuery = true)
@@ -129,6 +156,7 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
             FROM assignment_submission s
             JOIN assignment a ON a.id = s.assignment_id
             WHERE a.classroom_id = :classroomId
+              AND a.status <> 'CANCELLED'
               AND a.deleted_at IS NULL
             """, nativeQuery = true)
     AssignmentSubmissionStatsProjection getSubmissionStatsByClassroomId(@Param("classroomId") UUID classroomId);
@@ -141,7 +169,8 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                 COUNT(CASE WHEN s.status = 'LATE_SUBMITTED' THEN 1 END) AS "lateSubmittedCount",
                 COUNT(CASE WHEN s.status = 'NOT_STARTED' THEN 1 END) AS "notStartedCount",
                 COUNT(CASE WHEN s.status = 'IN_PROGRESS' THEN 1 END) AS "inProgressCount",
-                COUNT(CASE WHEN s.status = 'MISSED' THEN 1 END) AS "missedCount"
+                COUNT(CASE WHEN s.status = 'MISSED' THEN 1 END) AS "missedCount",
+                COUNT(CASE WHEN s.status = 'EXEMPTED' THEN 1 END) AS "exemptedCount"
             FROM assignment_submission s
             WHERE s.assignment_id IN (:assignmentIds)
             GROUP BY s.assignment_id
@@ -237,6 +266,7 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                 JOIN assignment a ON a.id = s.assignment_id
                 JOIN classroom c ON c.id = a.classroom_id
                 WHERE c.school_id = :schoolId
+                  AND c.status = 'ACTIVE'
                   AND c.deleted_at IS NULL
                   AND a.deleted_at IS NULL
                   AND a.status <> 'CANCELLED'

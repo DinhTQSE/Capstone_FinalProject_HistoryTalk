@@ -76,6 +76,14 @@ public interface ClassroomRepository extends JpaRepository<Classroom, UUID> {
             UUID schoolId, UUID teacherUid, Integer academicYear, Pageable pageable);
 
     @EntityGraph(attributePaths = {"teacher", "school"})
+    List<Classroom> findBySchoolIdAndTeacher_UidAndStatusAndDeletedAtIsNull(
+            UUID schoolId, UUID teacherUid, String status);
+
+    @EntityGraph(attributePaths = {"teacher", "school"})
+    List<Classroom> findBySchoolIdAndTeacher_UidInAndStatusAndDeletedAtIsNull(
+            UUID schoolId, java.util.Collection<UUID> teacherUids, String status);
+
+    @EntityGraph(attributePaths = {"teacher", "school"})
     @Query("SELECT c FROM Classroom c WHERE c.school.id = :schoolId AND c.deletedAt IS NULL " +
            "AND (:gradeLevel IS NULL OR c.gradeLevel = :gradeLevel) " +
            "AND (:academicYear IS NULL OR c.academicYear = :academicYear) " +

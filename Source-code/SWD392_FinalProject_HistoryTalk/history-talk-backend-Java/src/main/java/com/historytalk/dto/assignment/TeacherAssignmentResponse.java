@@ -69,6 +69,12 @@ public class TeacherAssignmentResponse {
     @Schema(description = "Số học sinh chưa mở bài")
     private long notStartedCount;
 
+    @Schema(description = "Số học sinh không nộp (bị chấm 0 điểm khi đóng năm/lớp)")
+    private long missedCount;
+
+    @Schema(description = "Số học sinh được miễn làm bài (chuyển lớp / nghỉ học)")
+    private long exemptedCount;
+
     @Schema(description = "Thời điểm tạo bài")
     private LocalDateTime createdAt;
 }

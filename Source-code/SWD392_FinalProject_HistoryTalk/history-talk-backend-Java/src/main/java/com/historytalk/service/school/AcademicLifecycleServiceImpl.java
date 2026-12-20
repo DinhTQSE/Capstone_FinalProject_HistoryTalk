@@ -1,5 +1,6 @@
 package com.historytalk.service.school;
 
+import com.historytalk.dto.school.AcademicYearRolloverPreviewResponse;
 import com.historytalk.dto.school.AcademicYearRolloverRequest;
 import com.historytalk.dto.school.AcademicYearRolloverResponse;
 import com.historytalk.dto.school.DeactivateStudentRequest;
@@ -82,6 +83,15 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
                     "Việc gia hạn cho năm học kế tiếp phải được thực hiện trong tháng 5 hoặc trong vòng 30 ngày trước khi gói hiện tại hết hạn.");
         }
 
+        boolean hasNextStart = request.getSubscriptionStartDate() != null;
+        boolean hasNextEnd = request.getSubscriptionEndDate() != null;
+        if (hasNextStart != hasNextEnd) {
+            throw new InvalidRequestException("Vui lòng cung cấp đầy đủ cả ngày bắt đầu và ngày kết thúc cho chu kỳ năm học mới.");
+        }
+        if (hasNextStart && !request.getSubscriptionEndDate().isAfter(request.getSubscriptionStartDate())) {
+            throw new InvalidRequestException("Ngày kết thúc chu kỳ năm học mới phải sau ngày bắt đầu.");
+        }
+
         school.setRenewedForNextYear(true);
         school.setNextPackageType(request.getPackageType());
 
@@ -113,12 +123,8 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
             if (request.getDefaultDailyTeacherQuota() != null) {
                 school.setNextDailyTeacherQuota(request.getDefaultDailyTeacherQuota());
             }
-            if (request.getSubscriptionStartDate() != null) {
-                school.setNextSubscriptionStartDate(request.getSubscriptionStartDate());
-            }
-            if (request.getSubscriptionEndDate() != null) {
-                school.setNextSubscriptionEndDate(request.getSubscriptionEndDate());
-            }
+            school.setNextSubscriptionStartDate(request.getSubscriptionStartDate());
+            school.setNextSubscriptionEndDate(request.getSubscriptionEndDate());
         } else {
             // Standard package selected: clear custom overrides
             school.setNextCustomTokenQuota(null);
@@ -190,16 +196,22 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
 
         LocalDate newStart;
         LocalDate newEnd;
+        LocalDate oldStart = school.getSubscriptionStartDate();
+        LocalDate oldEnd = school.getSubscriptionEndDate();
+        boolean wasStandardSepMayCycle = oldStart != null && oldEnd != null
+                && oldStart.getMonthValue() == 9 && oldStart.getDayOfMonth() == 1
+                && oldEnd.getMonthValue() == 5 && oldEnd.getDayOfMonth() == 31
+                && oldEnd.getYear() == oldStart.getYear() + 1;
+
         if (school.getNextSubscriptionStartDate() != null && school.getNextSubscriptionEndDate() != null) {
             newStart = school.getNextSubscriptionStartDate();
             newEnd = school.getNextSubscriptionEndDate();
-        } else if (school.getSubscriptionStartDate() != null && school.getSubscriptionEndDate() != null) {
-            long cycleDays = java.time.temporal.ChronoUnit.DAYS.between(
-                    school.getSubscriptionStartDate(), school.getSubscriptionEndDate());
+        } else if (oldStart != null && oldEnd != null && !wasStandardSepMayCycle) {
+            long cycleDays = java.time.temporal.ChronoUnit.DAYS.between(oldStart, oldEnd);
             newStart = refDate;
-            newEnd = newStart.plusDays(cycleDays);
+            newEnd = newStart.plusDays(Math.max(1L, cycleDays));
         } else {
-            int startYear = refDate.getYear();
+            int startYear = refDate.getMonthValue() >= 6 ? refDate.getYear() : refDate.getYear() - 1;
             newStart = LocalDate.of(startYear, 9, 1);
             newEnd = LocalDate.of(startYear + 1, 5, 31);
         }
@@ -309,6 +321,79 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public AcademicYearRolloverPreviewResponse getAcademicYearRolloverPreview(
+            UserPrincipal schoolAdminPrincipal, Integer academicYear) {
+        UserPrincipal principal = resolvePrincipal(schoolAdminPrincipal);
+        UUID schoolId = resolveSchoolId(principal);
+
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
+
+        int resolvedYear = academicYear != null
+                ? academicYear
+                : (school.getSubscriptionStartDate() != null
+                        ? school.getSubscriptionStartDate().getYear()
+                        : LocalDate.now(ZoneOffset.UTC).getYear());
+
+        List<Classroom> activeClasses = classroomRepository
+                .findBySchoolIdAndAcademicYearAndDeletedAtIsNull(schoolId, resolvedYear)
+                .stream()
+                .filter(c -> !"ARCHIVED".equalsIgnoreCase(c.getStatus()))
+                .toList();
+
+        if (academicYear == null && activeClasses.isEmpty()) {
+            List<Classroom> anyActive = classroomRepository.findBySchoolIdAndStatusAndDeletedAtIsNull(schoolId, "ACTIVE");
+            if (!anyActive.isEmpty()) {
+                resolvedYear = anyActive.stream()
+                        .map(Classroom::getAcademicYear)
+                        .filter(java.util.Objects::nonNull)
+                        .min(Integer::compareTo)
+                        .orElse(resolvedYear);
+                final int finalYear = resolvedYear;
+                activeClasses = anyActive.stream()
+                        .filter(c -> Integer.valueOf(finalYear).equals(c.getAcademicYear()))
+                        .toList();
+            }
+        }
+
+        List<UUID> activeClassIds = activeClasses.stream().map(Classroom::getId).toList();
+        int openAssignmentsCount = 0;
+        int unsubmittedSubmissionsCount = 0;
+        Set<UUID> activeStudentUids = new HashSet<>();
+        Set<UUID> graduatingStudentUids = new HashSet<>();
+
+        if (!activeClassIds.isEmpty()) {
+            openAssignmentsCount = assignmentRepository
+                    .findByClassroomIdInAndStatusAndDeletedAtIsNull(activeClassIds, AssignmentStatus.ACTIVE)
+                    .size();
+            unsubmittedSubmissionsCount = (int) assignmentSubmissionRepository.countUnsubmittedByClassroomIds(
+                    activeClassIds,
+                    List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
+                    AssignmentStatus.CANCELLED);
+            for (Classroom c : activeClasses) {
+                List<UUID> enrolled = classStudentRepository.findEnrolledStudentUids(c.getId());
+                if (enrolled != null) {
+                    activeStudentUids.addAll(enrolled);
+                    if (Integer.valueOf(12).equals(c.getGradeLevel())) {
+                        graduatingStudentUids.addAll(enrolled);
+                    }
+                }
+            }
+        }
+
+        return AcademicYearRolloverPreviewResponse.builder()
+                .schoolId(schoolId)
+                .academicYear(resolvedYear)
+                .activeClassroomsCount(activeClasses.size())
+                .openAssignmentsCount(openAssignmentsCount)
+                .unsubmittedSubmissionsCount(unsubmittedSubmissionsCount)
+                .activeStudentsCount(activeStudentUids.size())
+                .estimatedGraduatingStudentsCount(graduatingStudentUids.size())
+                .build();
+    }
+
+    @Override
     @Transactional
     public AcademicYearRolloverResponse rolloverAcademicYear(
             UserPrincipal schoolAdminPrincipal, AcademicYearRolloverRequest request) {
@@ -321,40 +406,47 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
         List<Classroom> oldYearClasses = classroomRepository.findBySchoolIdAndAcademicYearAndDeletedAtIsNull(
                 schoolId, request.getCompletedAcademicYear());
 
+        List<Classroom> activeOldYearClasses = oldYearClasses.stream()
+                .filter(c -> !"ARCHIVED".equalsIgnoreCase(c.getStatus()))
+                .toList();
+        if (activeOldYearClasses.isEmpty()) {
+            throw new InvalidRequestException(
+                    "Không có lớp học nào đang hoạt động trong năm học "
+                            + request.getCompletedAcademicYear() + " để kết thúc.");
+        }
+
         int archivedCount = 0;
         Set<UUID> graduatedStudentUids = new HashSet<>();
 
-        for (Classroom c : oldYearClasses) {
-            if (!"ARCHIVED".equals(c.getStatus())) {
-                c.setStatus("ARCHIVED");
-                archivedCount++;
-            }
+        for (Classroom c : activeOldYearClasses) {
+            c.setStatus("ARCHIVED");
+            archivedCount++;
             if (Boolean.TRUE.equals(request.getDeactivateGraduatedGrade12())
                     && Integer.valueOf(12).equals(c.getGradeLevel())) {
                 List<UUID> studentUids = classStudentRepository.findEnrolledStudentUids(c.getId());
                 graduatedStudentUids.addAll(studentUids);
             }
         }
-        classroomRepository.saveAll(oldYearClasses);
+        classroomRepository.saveAll(activeOldYearClasses);
 
+        int closedAssignmentsCount = 0;
         int missedSubmissionsCount = 0;
-        if (!oldYearClasses.isEmpty()) {
-            List<UUID> archivedClassroomIds = oldYearClasses.stream().map(Classroom::getId).toList();
-            List<Assignment> activeAssignments = assignmentRepository.findByClassroomIdInAndStatusAndDeletedAtIsNull(
-                    archivedClassroomIds, AssignmentStatus.ACTIVE);
-            if (!activeAssignments.isEmpty()) {
-                for (Assignment assignment : activeAssignments) {
-                    assignment.setStatus(AssignmentStatus.ARCHIVED);
-                }
-                assignmentRepository.saveAll(activeAssignments);
+        List<UUID> archivedClassroomIds = activeOldYearClasses.stream().map(Classroom::getId).toList();
+        List<Assignment> activeAssignments = assignmentRepository.findByClassroomIdInAndStatusAndDeletedAtIsNull(
+                archivedClassroomIds, AssignmentStatus.ACTIVE);
+        if (!activeAssignments.isEmpty()) {
+            for (Assignment assignment : activeAssignments) {
+                assignment.setStatus(AssignmentStatus.ARCHIVED);
             }
-            missedSubmissionsCount = assignmentSubmissionRepository.finalizeUnsubmittedByClassroomIds(
-                    archivedClassroomIds,
-                    List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
-                    AssignmentStatus.CANCELLED,
-                    SubmissionStatus.MISSED,
-                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+            assignmentRepository.saveAll(activeAssignments);
+            closedAssignmentsCount = activeAssignments.size();
         }
+        missedSubmissionsCount = assignmentSubmissionRepository.finalizeUnsubmittedByClassroomIds(
+                archivedClassroomIds,
+                List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
+                AssignmentStatus.CANCELLED,
+                SubmissionStatus.MISSED,
+                BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
 
         // Reset daily counters on student accounts (tokens remain 100% in school.unallocatedTokenQuota)
         resetAllStudentDailyCounters(school);
@@ -371,13 +463,15 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
 
         schoolRepository.save(school);
 
-        log.info("Academic year rollover completed for school {} (year {}): archivedClasses={}, missedSubmissions={}, deactivatedGraduates={}, remainingPool={}",
-                school.getSchoolCode(), request.getCompletedAcademicYear(), archivedCount, missedSubmissionsCount, deactivatedCount, school.getUnallocatedTokenQuota());
+        log.info("Academic year rollover completed for school {} (year {}): archivedClasses={}, closedAssignments={}, missedSubmissions={}, deactivatedGraduates={}, remainingPool={}",
+                school.getSchoolCode(), request.getCompletedAcademicYear(), archivedCount, closedAssignmentsCount, missedSubmissionsCount, deactivatedCount, school.getUnallocatedTokenQuota());
 
         return AcademicYearRolloverResponse.builder()
                 .schoolId(schoolId)
                 .completedAcademicYear(request.getCompletedAcademicYear())
                 .archivedClassroomsCount(archivedCount)
+                .closedAssignmentsCount(closedAssignmentsCount)
+                .missedSubmissionsCount(missedSubmissionsCount)
                 .reclaimedTokensToPool(0L)
                 .deactivatedGraduatedStudentsCount(deactivatedCount)
                 .remainingSchoolTokenPool(school.getUnallocatedTokenQuota())
@@ -459,6 +553,14 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
         }
         if (!activeEnrollments.isEmpty()) {
             classStudentRepository.saveAll(activeEnrollments);
+            for (ClassStudent cs : activeEnrollments) {
+                if (cs.getClassroom() != null && cs.getClassroom().getId() != null) {
+                    assignmentSubmissionRepository.exemptUnsubmittedByStudentAndClassroom(
+                            student.getUid(),
+                            cs.getClassroom().getId(),
+                            List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS));
+                }
+            }
         }
     }
 
@@ -501,6 +603,8 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
                 .renewedForNextYear(school.getRenewedForNextYear())
                 .nextPackageType(school.getNextPackageType())
                 .nextCustomTokenQuota(school.getNextCustomTokenQuota())
+                .nextSubscriptionStartDate(school.getNextSubscriptionStartDate())
+                .nextSubscriptionEndDate(school.getNextSubscriptionEndDate())
                 .baseCustomTokenQuota(school.getBaseCustomTokenQuota())
                 .maxStudents(school.getMaxStudents())
                 .maxTeachers(school.getMaxTeachers())

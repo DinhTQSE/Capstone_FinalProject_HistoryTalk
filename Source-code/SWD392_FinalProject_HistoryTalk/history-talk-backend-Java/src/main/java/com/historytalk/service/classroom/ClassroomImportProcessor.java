@@ -103,6 +103,12 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
 
             if (existingStudentOpt.isPresent()) {
                 User existingStudent = existingStudentOpt.get();
+                if (existingStudent.getDeletedAt() != null
+                        || existingStudent.getAccountStatus() == com.historytalk.entity.enums.AccountStatus.DEACTIVATED) {
+                    addError(resultDto, row.getRowNumber(), rawCode, "student_code",
+                            "Tài khoản học sinh đã bị vô hiệu hóa hoặc đã xóa, không thể thêm lại vào lớp");
+                    continue;
+                }
                 // Prevent duplicate entries for the same existing student within one CSV file
                 if (!seenExistingUidsInFile.add(existingStudent.getUid())) {
                     addError(resultDto, row.getRowNumber(), rawCode, "student_code", "Học sinh bị lặp lại trong tệp");
@@ -150,7 +156,10 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
                     }
                 }
                 if (rawEmail != null && !rawEmail.isEmpty()) {
-                    if (!seenEmailsInFile.add(rawEmail)) {
+                    if (!rawEmail.matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+                        addError(resultDto, row.getRowNumber(), rawCode, "email", "Email không đúng định dạng");
+                        hasError = true;
+                    } else if (!seenEmailsInFile.add(rawEmail)) {
                         addError(resultDto, row.getRowNumber(), rawCode, "email", "Email bị trùng trong tệp");
                         hasError = true;
                     } else if (userRepository.existsByEmailIgnoreCase(rawEmail)) {
@@ -158,10 +167,41 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
                         hasError = true;
                     }
                 }
+                if (row.getDob() != null) {
+                    java.time.LocalDate minDob = java.time.LocalDate.of(1900, 1, 1);
+                    java.time.LocalDate maxDob = java.time.LocalDate.now(ZoneOffset.UTC).minusYears(5);
+                    if (row.getDob().isBefore(minDob) || row.getDob().isAfter(maxDob)) {
+                        addError(resultDto, row.getRowNumber(), rawCode, "dob", "Ngày sinh không hợp lệ (từ 1900-01-01 và học sinh tối thiểu 5 tuổi)");
+                        hasError = true;
+                    }
+                }
+                if (row.getAdditionalToken() != null && (row.getAdditionalToken() < 0 || row.getAdditionalToken() > 50_000)) {
+                    addError(resultDto, row.getRowNumber(), rawCode, "additional_token",
+                            "additional_token phải nằm trong khoảng 0 đến 50000");
+                    hasError = true;
+                }
 
                 if (!hasError) {
                     plans.add(new RowPlan(row, null, false, false));
                 }
+            }
+        }
+
+        if (plans.isEmpty()) {
+            resultDto.setSuccessCount(0);
+            resultDto.setFailureCount(resultDto.getErrors().size());
+            resultDto.setTotalTokensAllocated(0);
+            resultDto.setRemainingSchoolTokens(school.getUnallocatedTokenQuota() != null ? Math.max(0, school.getUnallocatedTokenQuota()) : 0);
+            return resultDto;
+        }
+
+        long newAccountCount = plans.stream().filter(p -> !p.isExisting).count();
+        if (newAccountCount > 0 && school.getMaxStudents() != null && school.getMaxStudents() > 0) {
+            long currentStudents = userRepository.countBySchoolIdAndRole(school.getId(), UserRole.SCHOOL_STUDENT);
+            if (currentStudents + newAccountCount > school.getMaxStudents()) {
+                throw new InvalidRequestException(String.format(
+                        "Số lượng học sinh sau khi nhập (%d) vượt quá giới hạn tối đa của trường (%d học sinh).",
+                        currentStudents + newAccountCount, school.getMaxStudents()));
             }
         }
 
@@ -220,18 +260,19 @@ public class ClassroomImportProcessor extends AbstractStudentImportProcessor {
                 String userName = identity.userName();
                 String email = identity.email();
 
+                int fullYear = java.time.Year.now(ZoneOffset.UTC).getValue();
                 String rawPassword = (row.getPassword() != null && row.getPassword().trim().length() >= 6)
                         ? row.getPassword().trim()
-                        : studentCode + "@2026";
+                        : studentCode + "@" + fullYear;
 
                 int extraToken = row.getAdditionalToken() != null ? Math.max(0, row.getAdditionalToken()) : 0;
                 int effectiveDailyAvailable = Math.min(classDailyLimit + extraToken, schoolPool);
 
                 Gender gender = null;
                 if (row.getGender() != null && !row.getGender().trim().isEmpty()) {
-                    String g = row.getGender().trim().toUpperCase();
-                    if ("MALE".equals(g)) gender = Gender.MALE;
-                    else if ("FEMALE".equals(g)) gender = Gender.FEMALE;
+                    String g = row.getGender().trim().toUpperCase(Locale.ROOT);
+                    if ("MALE".equals(g) || "M".equals(g) || "NAM".equals(g)) gender = Gender.MALE;
+                    else if ("FEMALE".equals(g) || "F".equals(g) || "NU".equals(g) || "NỮ".equals(g)) gender = Gender.FEMALE;
                 }
 
                 User newStudent = User.builder()

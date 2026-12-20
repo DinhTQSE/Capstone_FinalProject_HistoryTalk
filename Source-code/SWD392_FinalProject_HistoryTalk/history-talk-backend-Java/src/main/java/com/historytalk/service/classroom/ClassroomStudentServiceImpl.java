@@ -52,6 +52,12 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
     private final UserRepository userRepository;
     private final StudentImportService studentImportService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.assignment.AssignmentRepository assignmentRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.assignment.AssignmentSubmissionRepository assignmentSubmissionRepository;
+
     @Override
     @Transactional
     public BatchEnrollResultResponse enrollStudentsBatch(UUID classroomId, BatchEnrollStudentRequest request, UserPrincipal principal) {
@@ -108,6 +114,7 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
                 ClassStudent existing = existingOpt.get();
                 existing.setStatus("ACTIVE");
                 classStudentRepository.save(existing);
+                seedOpenAssignmentsForStudent(classroom, student);
                 successCount++;
                 continue;
             }
@@ -119,6 +126,7 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
                     .build();
 
             classStudentRepository.save(classStudent);
+            seedOpenAssignmentsForStudent(classroom, student);
             successCount++;
         }
 
@@ -151,6 +159,7 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
 
         classStudent.setStatus("INACTIVE");
         classStudentRepository.save(classStudent);
+        exemptUnsubmittedInClassroom(studentId, classroomId);
         log.info("Soft removed student {} from classroom {}", studentId, classroomId);
     }
 
@@ -355,6 +364,7 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
             // Mark transferred in source class
             enrollment.setStatus("TRANSFERRED");
             classStudentRepository.save(enrollment);
+            exemptUnsubmittedInClassroom(studentId, fromClassroomId);
 
             // Add to target class or reactivate if exists
             Optional<ClassStudent> existingInTarget = classStudentRepository.findByClassroomIdAndStudentUid(targetClass.getId(), studentId);
@@ -369,6 +379,7 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
                         .status("ACTIVE")
                         .build());
             }
+            seedOpenAssignmentsForStudent(targetClass, enrollment.getStudent());
 
             successCount++;
         }
@@ -409,6 +420,48 @@ public class ClassroomStudentServiceImpl implements ClassroomStudentService {
         }
 
         return classroom;
+    }
+
+    private void exemptUnsubmittedInClassroom(UUID studentUid, UUID classroomId) {
+        if (assignmentSubmissionRepository == null || studentUid == null || classroomId == null) {
+            return;
+        }
+        assignmentSubmissionRepository.exemptUnsubmittedByStudentAndClassroom(
+                studentUid,
+                classroomId,
+                List.of(com.historytalk.entity.enums.SubmissionStatus.NOT_STARTED,
+                        com.historytalk.entity.enums.SubmissionStatus.IN_PROGRESS));
+    }
+
+    private void seedOpenAssignmentsForStudent(Classroom classroom, User student) {
+        if (assignmentRepository == null || assignmentSubmissionRepository == null || classroom == null || student == null) {
+            return;
+        }
+        java.time.LocalDateTime nowUtc = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        List<com.historytalk.entity.assignment.Assignment> openAssignments = assignmentRepository
+                .findByClassroomIdInAndStatusAndDeletedAtIsNull(
+                        List.of(classroom.getId()),
+                        com.historytalk.entity.enums.AssignmentStatus.ACTIVE);
+        if (openAssignments == null || openAssignments.isEmpty()) {
+            return;
+        }
+        List<com.historytalk.entity.assignment.AssignmentSubmission> toSeed = new ArrayList<>();
+        for (com.historytalk.entity.assignment.Assignment assignment : openAssignments) {
+            if (assignment.getDeadline() != null && assignment.getDeadline().isBefore(nowUtc)) {
+                continue;
+            }
+            if (assignmentSubmissionRepository.existsByAssignmentIdAndStudentUid(assignment.getId(), student.getUid())) {
+                continue;
+            }
+            toSeed.add(com.historytalk.entity.assignment.AssignmentSubmission.builder()
+                    .assignment(assignment)
+                    .student(student)
+                    .status(com.historytalk.entity.enums.SubmissionStatus.NOT_STARTED)
+                    .build());
+        }
+        if (!toSeed.isEmpty()) {
+            assignmentSubmissionRepository.saveAll(toSeed);
+        }
     }
 
     private void requireActiveClassroom(Classroom classroom, String message) {

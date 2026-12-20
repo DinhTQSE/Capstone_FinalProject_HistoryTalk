@@ -69,20 +69,31 @@ public class SchoolWideImportProcessor extends AbstractStudentImportProcessor {
 
             if (row.getClassCode() != null && !row.getClassCode().trim().isEmpty()) {
                 String classCode = row.getClassCode().trim();
-                classroomRepository.findByClassCodeIgnoreCaseAndDeletedAtIsNull(classCode)
-                        .filter(c -> c.getSchool().getId().equals(school.getId()))
-                        .ifPresent(classroom -> {
-                            User student = userRepository.findById(acc.getUid()).orElse(null);
-                            if (student != null && !classStudentRepository.existsByClassroomIdAndStudentUid(classroom.getId(), student.getUid())) {
-                                classStudentRepository.save(ClassStudent.builder()
-                                        .classroom(classroom)
-                                        .student(student)
-                                        .status("ACTIVE")
-                                        .build());
-                                log.info("Auto-enrolled student {} ({}) into classroom {}",
-                                        student.getFullName(), student.getStudentCode(), classroom.getClassCode());
-                            }
-                        });
+                var classroomOpt = classroomRepository.findByClassCodeIgnoreCaseAndDeletedAtIsNull(classCode)
+                        .filter(c -> c.getSchool().getId().equals(school.getId()));
+                if (classroomOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(classroomOpt.get().getStatus())) {
+                    addError(
+                            resultDto,
+                            row.getRowNumber(),
+                            acc.getStudentCode(),
+                            "class_code",
+                            classroomOpt.isEmpty()
+                                    ? "Tài khoản đã được tạo nhưng không tìm thấy mã lớp '" + classCode + "' trong trường để tự động xếp lớp."
+                                    : "Tài khoản đã được tạo nhưng lớp '" + classCode + "' không ở trạng thái đang hoạt động (ACTIVE)."
+                    );
+                } else {
+                    com.historytalk.entity.classroom.Classroom classroom = classroomOpt.get();
+                    User student = userRepository.findById(acc.getUid()).orElse(null);
+                    if (student != null && !classStudentRepository.existsByClassroomIdAndStudentUid(classroom.getId(), student.getUid())) {
+                        classStudentRepository.save(ClassStudent.builder()
+                                .classroom(classroom)
+                                .student(student)
+                                .status("ACTIVE")
+                                .build());
+                        log.info("Auto-enrolled student {} ({}) into classroom {}",
+                                student.getFullName(), student.getStudentCode(), classroom.getClassCode());
+                    }
+                }
             }
         }
     }

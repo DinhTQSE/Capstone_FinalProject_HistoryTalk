@@ -33,4 +33,7 @@ public interface B2bQuoteRequestRepository extends JpaRepository<B2bQuoteRequest
             @Param("status") B2bQuoteStatus status,
             @Param("keyword") String keyword,
             Pageable pageable);
+
+    @Query("SELECT COALESCE(SUM(q.finalPriceVnd), 0) FROM B2bQuoteRequest q WHERE q.status = com.historytalk.entity.enums.B2bQuoteStatus.APPROVED")
+    Long sumApprovedContractValue();
 }

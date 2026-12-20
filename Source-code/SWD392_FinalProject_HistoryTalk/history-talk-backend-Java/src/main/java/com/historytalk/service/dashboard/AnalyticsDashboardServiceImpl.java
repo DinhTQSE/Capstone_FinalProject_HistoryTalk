@@ -844,7 +844,10 @@ public class AnalyticsDashboardServiceImpl implements AnalyticsDashboardService 
         List<TeacherClassroomDashboardResponse.WrongQuestionItem> topWrongQuestions = List.of();
         if (!studentUids.isEmpty() && quizAnswerDetailRepository != null) {
             List<DashboardTopWrongQuestionProjection> rawWrong =
-                    quizAnswerDetailRepository.findTopWrongQuestionsByStudentUids(studentUids, 5);
+                    quizAnswerDetailRepository.findTopWrongQuestionsByClassroomQuizzes(classId, 5);
+            if (rawWrong == null || rawWrong.isEmpty()) {
+                rawWrong = quizAnswerDetailRepository.findTopWrongQuestionsByStudentUids(studentUids, 5);
+            }
             if (rawWrong != null) {
                 topWrongQuestions = rawWrong.stream()
                         .filter(Objects::nonNull)

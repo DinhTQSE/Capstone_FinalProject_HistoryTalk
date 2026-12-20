@@ -26,6 +26,10 @@ public class StudentResponse {
     private String phoneNumber;
     private Integer token;
     private Boolean active;
+    private String deactivatedReason;
+    private UUID currentClassroomId;
+    private String currentClassName;
+    private String initialPassword;
     private UUID schoolId;
     private String schoolName;
     private LocalDateTime createdAt;

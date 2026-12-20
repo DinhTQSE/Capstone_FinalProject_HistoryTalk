@@ -12,9 +12,9 @@ services:
     environment:
       - PORT=5000
       - NODE_ENV=development
-      - MONGO_URI=mongodb+srv://datdat2kk5:datdat2kk5@historytalkdb.l3pzqfp.mongodb.net/?appName=HistoryTalkDB
-      - CORS_ORIGIN=http://localhost:3000
-      - JWT_SECRET=hellowdp301letsgetthehighestgradepossible
+      - MONGO_URI=${LEGACY_MONGO_URI:-}
+      - CORS_ORIGIN=${LEGACY_CORS_ORIGIN:-https://historytalk.online}
+      - JWT_SECRET=${LEGACY_JWT_SECRET:-}
       - JWT_EXPIRES_IN=7d
       - AI_SERVICE_URL=http://historytalk-ai:8001
     networks:
@@ -123,7 +123,7 @@ services:
     depends_on:
       - prometheus
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}

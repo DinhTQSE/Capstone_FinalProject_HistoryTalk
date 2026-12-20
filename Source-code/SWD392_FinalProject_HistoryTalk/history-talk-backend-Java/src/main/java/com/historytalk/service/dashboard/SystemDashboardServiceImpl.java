@@ -77,7 +77,7 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
 
     private static final DateTimeFormatter PERIOD_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE;
     private static final int DEFAULT_RANGE_DAYS = 29;
-    private static final int MAX_RANGE_DAYS = 180;
+    private static final int MAX_RANGE_DAYS = 366;
     private static final long ACTIVE_SESSION_WINDOW_MINUTES = 2L;
     private static final List<UserRole> B2C_ROLES = List.of(UserRole.CUSTOMER);
     private static final List<UserRole> B2B_ROLES = List.of(
@@ -103,6 +103,12 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
     private final ObjectProvider<HealthEndpoint> healthEndpointProvider;
     private final SchoolRepository schoolRepository;
     private final AnalyticsDashboardService analyticsDashboardService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.repository.school.B2bQuoteRequestRepository b2bQuoteRequestRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.historytalk.service.chat.AiServiceClient aiServiceClient;
 
     @Override
     public DashboardOverviewResponse getOverview(String scope, UUID schoolId) {
@@ -413,6 +419,7 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
                 .jvmMemoryMax(sumMetricValue("jvm.memory.max"))
                 .httpRequestCount(sumMetricCount("http.server.requests"))
                 .httpErrorCount(sumHttpServerErrorCount())
+                .aiServiceUp(aiServiceClient != null ? aiServiceClient.isHealthy() : null)
                 .lastCheckedAt(LocalDateTime.now(ZoneOffset.UTC))
                 .build();
     }
@@ -510,6 +517,29 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
                                 .map(this::toRevenueByTier)
                                 .toList();
 
+        long b2cRev = (schoolId != null || resolvedScope == DashboardScope.B2B)
+                ? 0L
+                : toLong(paymentOrderRepository.sumAmountByStatusAndOrderType(
+                        PaymentOrderStatus.PAID, PaymentOrderType.TIER_SUBSCRIPTION));
+        long b2bTopupRev = schoolId != null
+                ? totalRevenue
+                : (resolvedScope == DashboardScope.B2C
+                        ? 0L
+                        : toLong(paymentOrderRepository.sumAmountByStatusAndOrderType(
+                                PaymentOrderStatus.PAID, PaymentOrderType.SCHOOL_TOKEN_TOPUP)));
+        long b2bContracts = (schoolId == null && resolvedScope != DashboardScope.B2C && b2bQuoteRequestRepository != null)
+                ? toLong(b2bQuoteRequestRepository.sumApprovedContractValue())
+                : 0L;
+        long estimatedAiCostVnd = 0L;
+        if (schoolId == null) {
+            long consumedTokens = switch (resolvedScope) {
+                case B2C -> messageRepository.sumTokensUsedByCustomerUsers();
+                case B2B -> Math.max(0L, messageRepository.sumAllTokensUsed() - messageRepository.sumTokensUsedByCustomerUsers());
+                case ALL -> messageRepository.sumAllTokensUsed();
+            };
+            estimatedAiCostVnd = Math.round(consumedTokens * 0.05);
+        }
+
         return DashboardRevenueResponse.builder()
                 .summary(DashboardRevenueResponse.RevenueSummary.builder()
                         .totalRevenue(totalRevenue)
@@ -518,6 +548,10 @@ public class SystemDashboardServiceImpl implements SystemDashboardService {
                         .revenueThisYear(revenueThisYear)
                         .paidOrders(paidOrders)
                         .averageOrderValue(averageOrderValue)
+                        .b2cRevenue(b2cRev)
+                        .b2bTopupRevenue(b2bTopupRev)
+                        .b2bApprovedContractValue(b2bContracts)
+                        .estimatedAiCostVnd(estimatedAiCostVnd)
                         .build())
                 .ordersByStatus(buildOrderStatusCounts(orderType, schoolId))
                 .revenueByTier(revenueByTier)

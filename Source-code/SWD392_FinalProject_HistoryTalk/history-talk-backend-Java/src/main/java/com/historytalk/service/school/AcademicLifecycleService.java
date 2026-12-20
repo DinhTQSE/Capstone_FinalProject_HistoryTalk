@@ -1,5 +1,6 @@
 package com.historytalk.service.school;
 
+import com.historytalk.dto.school.AcademicYearRolloverPreviewResponse;
 import com.historytalk.dto.school.AcademicYearRolloverRequest;
 import com.historytalk.dto.school.AcademicYearRolloverResponse;
 import com.historytalk.dto.school.DeactivateStudentRequest;
@@ -25,6 +26,9 @@ public interface AcademicLifecycleService {
     SchoolResponse topUpSchoolTokens(UUID schoolId, TopUpSchoolTokensRequest request);
 
     SchoolResponse updateSchoolTokenPolicy(UserPrincipal schoolAdminPrincipal, UpdateSchoolTokenPolicyRequest request);
+
+    AcademicYearRolloverPreviewResponse getAcademicYearRolloverPreview(
+            UserPrincipal schoolAdminPrincipal, Integer academicYear);
 
     AcademicYearRolloverResponse rolloverAcademicYear(
             UserPrincipal schoolAdminPrincipal, AcademicYearRolloverRequest request);

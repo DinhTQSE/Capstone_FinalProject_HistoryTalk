@@ -89,6 +89,11 @@ public interface ClassStudentRepository extends JpaRepository<ClassStudent, UUID
             @Param("keyword") String keyword,
             org.springframework.data.domain.Pageable pageable);
 
+    @Query("SELECT cs FROM ClassStudent cs JOIN FETCH cs.classroom c " +
+           "WHERE cs.student.uid IN :studentUids AND cs.status = 'ACTIVE' " +
+           "AND c.deletedAt IS NULL AND c.status = 'ACTIVE'")
+    List<ClassStudent> findActiveByStudentUids(@Param("studentUids") java.util.Collection<UUID> studentUids);
+
     @Query(value = """
             SELECT u.uid AS "studentId",
                    u.student_code AS "studentCode",

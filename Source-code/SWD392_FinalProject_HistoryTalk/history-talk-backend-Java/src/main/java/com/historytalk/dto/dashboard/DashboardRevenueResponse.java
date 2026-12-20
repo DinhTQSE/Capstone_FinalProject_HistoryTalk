@@ -29,6 +29,10 @@ public class DashboardRevenueResponse {
         private long revenueThisYear;
         private long paidOrders;
         private long averageOrderValue;
+        private long b2cRevenue;
+        private long b2bTopupRevenue;
+        private long b2bApprovedContractValue;
+        private long estimatedAiCostVnd;
     }
 
     @Data
