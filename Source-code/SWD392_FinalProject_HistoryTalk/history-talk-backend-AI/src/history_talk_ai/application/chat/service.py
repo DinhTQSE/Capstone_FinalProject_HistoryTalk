@@ -429,6 +429,31 @@ def _previous_user_question(message_history: List[MessageHistoryItem]) -> str | 
     return None
 
 
+def _without_marks(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    return "".join(re.findall(r"\w", "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")))
+
+
+async def _with_diacritics(user_message: str) -> str:
+    """
+    "ngai sinh nam nao" finds no document, and with none the character makes up an answer, so a question typed
+    without diacritics gets them back first. The result is used only when it is the same words, marks aside.
+    """
+    if not user_message.isascii() or not re.search(r"[a-zA-Z]", user_message):
+        return user_message
+    prompt = (
+        "Thêm dấu tiếng Việt cho câu dưới đây, giữ nguyên từng chữ và thứ tự, không trả lời câu hỏi. "
+        "Nếu câu không phải tiếng Việt thì chép lại nguyên văn. Chỉ in ra đúng một câu.\n\n" + user_message
+    )
+    try:
+        restored, _, _ = await _call_llm([{"role": "user", "content": prompt}], expect_json=False, temperature=0)
+    except Exception as e:
+        logger.warning(f"Failed to restore diacritics: {e}")
+        return user_message
+    restored = restored.strip().strip('"').strip()
+    return restored if restored and _without_marks(restored) == _without_marks(user_message) else user_message
+
+
 def _history_content(content: str) -> str:
     """Earlier pictures as words: a URL left in the history gets copied into answers that never asked for one."""
     return _COMPLETE_MD_IMG_RE.sub(r"(đã cho xem ảnh: \1)", content or "")
@@ -1152,6 +1177,7 @@ async def generate_reply(
                 
     rag_context = ""
     quotes_used = []
+    user_message = await _with_diacritics(user_message)
     shown_images = _shown_images_asked_about(user_message, message_history)
     asks_for_images = _asks_for_images(user_message)
     rag_context, quotes_used = await retrieve_history_context(
@@ -1231,6 +1257,7 @@ async def generate_reply_stream(
     rag_context = ""
     quotes_used = []
     started_at = time.perf_counter()
+    user_message = await _with_diacritics(user_message)
     shown_images = _shown_images_asked_about(user_message, message_history)
     asks_for_images = _asks_for_images(user_message)
     rag_context, quotes_used = await retrieve_history_context(

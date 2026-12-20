@@ -1026,3 +1026,19 @@ def test_chinese_characters_slipped_into_a_reply_are_removed(monkeypatch):
 
     assert asyncio.run(collect("Vì sao đọc thơ ở đền?")) == "Đó là nơi hồn linh còn phù hộ."
     assert "将士" in asyncio.run(collect("Bản gốc chữ Hán của bài thơ là gì?"))
+
+
+@pytest.mark.parametrize(
+    ("question", "llm_reply", "expected"),
+    [("ngai sinh nam nao", "Ngài sinh năm nào?", "Ngài sinh năm nào?"),
+     ("ngai sinh nam nao", "Ngài sinh năm 898.", "ngai sinh nam nao"),
+     ("Ngài sinh năm nào?", "không được gọi", "Ngài sinh năm nào?"),
+     ("938", "không được gọi", "938")],
+)
+def test_a_question_typed_without_diacritics_gets_them_back(monkeypatch, question, llm_reply, expected):
+    async def fake_llm(messages, expect_json=True, temperature=None, **options):
+        return llm_reply, 5, 5
+
+    monkeypatch.setattr(service, "_call_llm", fake_llm)
+
+    assert asyncio.run(service._with_diacritics(question)) == expected
