@@ -351,6 +351,63 @@ def _shown_images_asked_about(question: str, message_history: List[MessageHistor
     return []
 
 
+class _RepeatedLineGuard:
+    """
+    Drops a line identical to the one before, as when the model gets stuck repeating a verse, and stops the
+    output once it has repeated twice. Text still streams at once: a line is held back only while it reads the
+    same as the previous line so far.
+    """
+
+    _MAX_REPEATS = 2
+
+    def __init__(self) -> None:
+        self._previous: str | None = None
+        self._current = ""
+        self._holding = False
+        self._repeats = 0
+        self.stopped = False
+
+    def feed(self, text: str) -> str:
+        out = []
+        for ch in text:
+            if self.stopped:
+                break
+            if ch == "\n":
+                line = self._current.strip().lower()
+                if line and line == self._previous:
+                    self._repeats += 1
+                    self.stopped = self._repeats >= self._MAX_REPEATS
+                else:
+                    if self._holding:
+                        out.append(self._current)
+                    out.append("\n")
+                    if line:
+                        self._previous = line
+                        self._repeats = 0
+                self._current = ""
+                self._holding = self._previous is not None
+                continue
+            self._current += ch
+            if self._holding:
+                # Trailing spaces (a markdown line break) do not make a repeated line different
+                if not self._previous.startswith(self._current.strip().lower()):
+                    out.append(self._current)
+                    self._holding = False
+            else:
+                out.append(ch)
+        return "".join(out)
+
+    def finish(self) -> str:
+        if self.stopped or not self._holding or not self._current:
+            return ""
+        return "" if self._current.strip().lower() == self._previous else self._current
+
+
+def _drop_repeated_lines(text: str) -> str:
+    guard = _RepeatedLineGuard()
+    return (guard.feed(text) + guard.finish()).rstrip()
+
+
 def _previous_user_question(message_history: List[MessageHistoryItem]) -> str | None:
     for item in reversed(message_history):
         if item.role.lower() == "user" and (item.content or "").strip():
@@ -1097,7 +1154,7 @@ async def generate_reply(
     response_text, prompt_tokens, completion_tokens = await _call_llm(
         messages, expect_json=False, temperature=_REPLY_TEMPERATURE
     )
-    response_text = _expand_and_clean_reply_images(response_text, img_tag_map)
+    response_text = _expand_and_clean_reply_images(_drop_repeated_lines(response_text), img_tag_map)
     
     suggested_questions = []
     sq_pt = 0
@@ -1174,6 +1231,8 @@ async def generate_reply_stream(
 
     # Stream the message while buffering any in-progress ![...](...) or {{IMG_n}}
     stream_gen = _call_llm_stream(messages, temperature=_REPLY_TEMPERATURE)
+    # The stream is read to the end even after a repeating model is cut off, so its token usage still arrives
+    repeat_guard = _RepeatedLineGuard()
     async for chunk in stream_gen:
         if isinstance(chunk, dict):
             prompt_tokens = chunk.get("prompt_tokens", 0)
@@ -1181,6 +1240,9 @@ async def generate_reply_stream(
         else:
             if not full_message and not pending_buffer:
                 logger.info(f"Chat stream timing: rag={rag_seconds:.2f}s first_token={time.perf_counter() - started_at:.2f}s")
+            chunk = repeat_guard.feed(chunk)
+            if not chunk:
+                continue
             pending_buffer += chunk
 
             # Expand/validate any completed markdown images while keeping incomplete tails intact
@@ -1200,6 +1262,9 @@ async def generate_reply_stream(
                     full_message += emit_part
                     yield emit_part
 
+    pending_buffer += repeat_guard.finish()
+    if repeat_guard.stopped:
+        logger.warning("Streamed LLM reply kept repeating a line and was cut off.")
     if pending_buffer:
         flushed = _expand_and_clean_reply_images(
             pending_buffer, img_tag_map, strip_result=not bool(full_message)

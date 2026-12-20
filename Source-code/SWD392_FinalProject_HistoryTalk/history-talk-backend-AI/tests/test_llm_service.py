@@ -932,3 +932,49 @@ def test_poems_and_quotes_are_never_completed_by_the_model():
         "Đọc cho ta nghe bài Nam quốc sơn hà", "Nam quốc sơn hà Nam đế cư, Tiệt nhiên định phận tại thiên thư.")
     assert "chỉ đọc NGUYÊN VĂN những câu có trong DỮ LIỆU THAM KHẢO" in content
     assert "TUYỆT ĐỐI KHÔNG tự đặt thêm câu" in content
+
+
+_LOOPING = (
+    "Nam quốc sơn hà  \nTiệt nhiên định phận tại thiên thư  \nNhư hà nghịch lỗ lai xâm phạm  \n"
+    + "Như hà nghịch lỗ lai xâm phạm  \n" * 8 + "Như hà"
+)
+
+
+def test_a_looping_reply_is_cut_after_its_first_line():
+    assert service._drop_repeated_lines(_LOOPING) == (
+        "Nam quốc sơn hà  \nTiệt nhiên định phận tại thiên thư  \nNhư hà nghịch lỗ lai xâm phạm"
+    )
+
+
+def test_ordinary_text_and_different_lines_pass_unchanged():
+    text = "Ta chọn Bạch Đằng.\nNhư hà nghịch lỗ lai xâm phạm,\nNhữ đẳng hành khan thủ bại hư."
+    assert service._drop_repeated_lines(text) == text
+
+
+def test_the_guard_streams_a_new_line_as_soon_as_it_differs():
+    guard = service._RepeatedLineGuard()
+    assert guard.feed("Câu một\n") == "Câu một\n"
+    assert guard.feed("Câu") == ""  # could still turn into "Câu một" again
+    assert guard.feed(" h") == "Câu h"  # no longer the line before: released at once
+    assert guard.feed("ai") == "ai"
+
+
+def test_streamed_reply_drops_a_repeating_verse(monkeypatch):
+    async def fake_retrieve(question, entity_ids, *args):
+        return "Nam quốc sơn hà Nam đế cư.", ["Nam quốc sơn hà"]
+
+    async def fake_stream(messages, temperature=None):
+        for piece in [_LOOPING[i:i + 7] for i in range(0, len(_LOOPING), 7)]:
+            yield piece
+        yield {"prompt_tokens": 10, "completion_tokens": 50}
+
+    monkeypatch.setattr(service, "retrieve_history_context", fake_retrieve)
+    monkeypatch.setattr(service, "_call_llm_stream", fake_stream)
+
+    async def collect():
+        return [c async for c in service.generate_reply_stream(_character(), None, "Đọc lại bài thơ", [], skip_suggestions=True)]
+
+    items = asyncio.run(collect())
+    text = "".join(i for i in items if isinstance(i, str))
+    assert text.count("Như hà nghịch lỗ lai xâm phạm") == 1
+    assert items[-1]["completionTokens"] == 50
