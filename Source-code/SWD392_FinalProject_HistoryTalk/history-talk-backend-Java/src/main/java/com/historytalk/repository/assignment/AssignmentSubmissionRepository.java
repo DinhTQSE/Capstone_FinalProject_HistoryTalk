@@ -1,6 +1,7 @@
 package com.historytalk.repository.assignment;
 
 import com.historytalk.entity.assignment.AssignmentSubmission;
+import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.repository.dashboard.AssignmentSubmissionStatsProjection;
 import com.historytalk.repository.dashboard.ClassroomLearningStatsProjection;
@@ -11,10 +12,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -61,19 +64,33 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
 
     boolean existsByAssignmentIdAndStatusNotIn(UUID assignmentId, Collection<SubmissionStatus> statuses);
 
+    @Modifying
+    @Query("UPDATE AssignmentSubmission s " +
+           "SET s.status = :missedStatus, s.score = :zeroScore " +
+           "WHERE s.assignment.classroom.id IN :classroomIds " +
+           "AND s.assignment.deletedAt IS NULL " +
+           "AND s.assignment.status <> :cancelledStatus " +
+           "AND s.status IN :pendingStatuses")
+    int finalizeUnsubmittedByClassroomIds(
+            @Param("classroomIds") Collection<UUID> classroomIds,
+            @Param("pendingStatuses") Collection<SubmissionStatus> pendingStatuses,
+            @Param("cancelledStatus") AssignmentStatus cancelledStatus,
+            @Param("missedStatus") SubmissionStatus missedStatus,
+            @Param("zeroScore") BigDecimal zeroScore);
+
     @Query(
             value = "SELECT s FROM AssignmentSubmission s " +
                     "JOIN FETCH s.assignment a " +
                     "JOIN FETCH a.classroom c " +
                     "WHERE s.student.uid = :studentUid " +
-                    "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED', 'INVALIDATED'))) " +
+                    "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'MISSED', 'EXEMPTED', 'INVALIDATED'))) " +
                     "AND a.deletedAt IS NULL " +
                     "AND (:classroomId IS NULL OR c.id = :classroomId) " +
                     "AND (:status IS NULL OR s.status = :status)",
             countQuery = "SELECT COUNT(s) FROM AssignmentSubmission s " +
                          "JOIN s.assignment a " +
                          "WHERE s.student.uid = :studentUid " +
-                         "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'EXEMPTED', 'INVALIDATED'))) " +
+                         "AND (a.status = 'ACTIVE' OR (a.status = 'ARCHIVED' AND s.status IN ('SUBMITTED', 'LATE_SUBMITTED', 'MISSED', 'EXEMPTED', 'INVALIDATED'))) " +
                          "AND a.deletedAt IS NULL " +
                          "AND (:classroomId IS NULL OR a.classroom.id = :classroomId) " +
                          "AND (:status IS NULL OR s.status = :status)"

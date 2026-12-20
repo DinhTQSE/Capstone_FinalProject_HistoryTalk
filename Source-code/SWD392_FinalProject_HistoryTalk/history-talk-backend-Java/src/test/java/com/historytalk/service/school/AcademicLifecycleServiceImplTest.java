@@ -14,12 +14,14 @@ import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.EnterprisePackage;
 import com.historytalk.entity.enums.SchoolStatus;
+import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
+import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.repository.classroom.ClassroomRepository;
 import com.historytalk.repository.school.SchoolRepository;
@@ -32,6 +34,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -58,6 +62,9 @@ class AcademicLifecycleServiceImplTest {
 
     @Mock
     private AssignmentRepository assignmentRepository;
+
+    @Mock
+    private AssignmentSubmissionRepository assignmentSubmissionRepository;
 
     @InjectMocks
     private AcademicLifecycleServiceImpl academicLifecycleService;
@@ -353,6 +360,13 @@ class AcademicLifecycleServiceImplTest {
         when(assignmentRepository.findByClassroomIdInAndStatusAndDeletedAtIsNull(
                 List.of(grade10.getId(), grade12.getId()), AssignmentStatus.ACTIVE))
                 .thenReturn(List.of(activeAssignment));
+        when(assignmentSubmissionRepository.finalizeUnsubmittedByClassroomIds(
+                List.of(grade10.getId(), grade12.getId()),
+                List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
+                AssignmentStatus.CANCELLED,
+                SubmissionStatus.MISSED,
+                BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)))
+                .thenReturn(3);
         when(classStudentRepository.findEnrolledStudentUids(grade12.getId()))
                 .thenReturn(List.of(gradStudent.getUid()));
         when(userRepository.findBySchoolIdAndRoleAndDeletedAtIsNull(school.getId(), UserRole.SCHOOL_STUDENT))
@@ -376,6 +390,12 @@ class AcademicLifecycleServiceImplTest {
         assertEquals("ARCHIVED", grade12.getStatus());
         assertEquals(AssignmentStatus.ARCHIVED, activeAssignment.getStatus());
         verify(assignmentRepository).saveAll(List.of(activeAssignment));
+        verify(assignmentSubmissionRepository).finalizeUnsubmittedByClassroomIds(
+                List.of(grade10.getId(), grade12.getId()),
+                List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
+                AssignmentStatus.CANCELLED,
+                SubmissionStatus.MISSED,
+                BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         assertEquals(0L, response.getReclaimedTokensToPool());
         assertEquals(1, response.getDeactivatedGraduatedStudentsCount());
         assertEquals(AccountStatus.DEACTIVATED, gradStudent.getAccountStatus());
