@@ -15,6 +15,7 @@ import com.historytalk.entity.enums.AccountStatus;
 import com.historytalk.entity.enums.AssignmentStatus;
 import com.historytalk.entity.enums.EnterprisePackage;
 import com.historytalk.entity.enums.SchoolStatus;
+import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -23,6 +24,7 @@ import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.exception.UnauthorizedException;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.assignment.AssignmentRepository;
+import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.repository.classroom.ClassroomRepository;
 import com.historytalk.repository.school.SchoolRepository;
@@ -34,6 +36,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Month;
@@ -55,6 +59,7 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
     private final ClassStudentRepository classStudentRepository;
     private final UserRepository userRepository;
     private final AssignmentRepository assignmentRepository;
+    private final AssignmentSubmissionRepository assignmentSubmissionRepository;
 
     @Override
     @Transactional
@@ -332,6 +337,7 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
         }
         classroomRepository.saveAll(oldYearClasses);
 
+        int missedSubmissionsCount = 0;
         if (!oldYearClasses.isEmpty()) {
             List<UUID> archivedClassroomIds = oldYearClasses.stream().map(Classroom::getId).toList();
             List<Assignment> activeAssignments = assignmentRepository.findByClassroomIdInAndStatusAndDeletedAtIsNull(
@@ -342,6 +348,12 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
                 }
                 assignmentRepository.saveAll(activeAssignments);
             }
+            missedSubmissionsCount = assignmentSubmissionRepository.finalizeUnsubmittedByClassroomIds(
+                    archivedClassroomIds,
+                    List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
+                    AssignmentStatus.CANCELLED,
+                    SubmissionStatus.MISSED,
+                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         }
 
         // Reset daily counters on student accounts (tokens remain 100% in school.unallocatedTokenQuota)
@@ -359,8 +371,8 @@ public class AcademicLifecycleServiceImpl implements AcademicLifecycleService {
 
         schoolRepository.save(school);
 
-        log.info("Academic year rollover completed for school {} (year {}): archivedClasses={}, deactivatedGraduates={}, remainingPool={}",
-                school.getSchoolCode(), request.getCompletedAcademicYear(), archivedCount, deactivatedCount, school.getUnallocatedTokenQuota());
+        log.info("Academic year rollover completed for school {} (year {}): archivedClasses={}, missedSubmissions={}, deactivatedGraduates={}, remainingPool={}",
+                school.getSchoolCode(), request.getCompletedAcademicYear(), archivedCount, missedSubmissionsCount, deactivatedCount, school.getUnallocatedTokenQuota());
 
         return AcademicYearRolloverResponse.builder()
                 .schoolId(schoolId)
