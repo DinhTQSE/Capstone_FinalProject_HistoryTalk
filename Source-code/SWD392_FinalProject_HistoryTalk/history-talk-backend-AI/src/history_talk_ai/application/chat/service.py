@@ -955,6 +955,8 @@ def _build_final_user_content(
         "thì chỉ kể ngắn. Dữ liệu có điều liên quan tới câu hỏi thì PHẢI kể điều đó trước, KHÔNG trả lời chỉ bằng một "
         "câu từ chối. Phần dữ liệu không có thì nói ngắn, tự nhiên bằng giọng của mình rằng "
         f"{self_pronoun} không nhớ rõ phần ấy (đổi cách nói, đừng lặp câu đã dùng, đừng chỉ nói 'Sử sách không ghi chép rõ').\n"
+        "   Thơ, câu nói hay lời trích dẫn: chỉ đọc NGUYÊN VĂN những câu có trong DỮ LIỆU THAM KHẢO, mỗi câu một dòng. "
+        f"Dữ liệu thiếu câu nào thì nói {self_pronoun} không nhớ trọn, TUYỆT ĐỐI KHÔNG tự đặt thêm câu.\n"
         "3. Không lặp lại y hệt câu trả lời trước đó.\n"
         f"{picture_rule}{broad_rule}{shown_image_rule}\n"
         f"CÂU HỎI CỦA NGƯỜI DÙNG: {user_message}"

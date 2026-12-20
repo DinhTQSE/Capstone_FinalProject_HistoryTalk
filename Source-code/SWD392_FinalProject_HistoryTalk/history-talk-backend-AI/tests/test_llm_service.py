@@ -925,3 +925,10 @@ def test_previous_user_question_is_the_last_one_asked():
     history = _history(("user", "Ông sinh năm nào?"), ("assistant", "Năm 898."))
     assert service._previous_user_question(history) == "Ông sinh năm nào?"
     assert service._previous_user_question([]) is None
+
+
+def test_poems_and_quotes_are_never_completed_by_the_model():
+    content = service._build_final_user_content(
+        "Đọc cho ta nghe bài Nam quốc sơn hà", "Nam quốc sơn hà Nam đế cư, Tiệt nhiên định phận tại thiên thư.")
+    assert "chỉ đọc NGUYÊN VĂN những câu có trong DỮ LIỆU THAM KHẢO" in content
+    assert "TUYỆT ĐỐI KHÔNG tự đặt thêm câu" in content
