@@ -863,4 +863,53 @@ class TeacherAssignmentServiceImplTest {
         TeacherAssignmentResponse created = teacherAssignmentService.createAssignment(validReq, teacherPrincipal);
         assertEquals(900, created.getTimeLimitSeconds());
     }
+
+    @Test
+    @DisplayName("Không thể giao bài tập mới cho lớp đã ARCHIVED")
+    void testCreateAssignment_ArchivedClassroom_ThrowsInvalidRequest() {
+        classroom.setStatus("ARCHIVED");
+        CreateAssignmentRequest req = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Bài tập giao nhầm lớp cũ")
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(UUID.randomUUID())
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
+                .build();
+
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId))
+                .thenReturn(Optional.of(classroom));
+
+        assertThrows(InvalidRequestException.class,
+                () -> teacherAssignmentService.createAssignment(req, teacherPrincipal));
+        verify(assignmentRepository, never()).save(any(Assignment.class));
+    }
+
+    @Test
+    @DisplayName("Không thể mở lại bài tập sang ACTIVE khi lớp đã ARCHIVED")
+    void testUpdateAssignment_ReopenInArchivedClassroom_ThrowsInvalidRequest() {
+        classroom.setStatus("ARCHIVED");
+        UUID assignmentId = UUID.randomUUID();
+        Assignment archivedAssignment = Assignment.builder()
+                .id(assignmentId)
+                .classroom(classroom)
+                .teacher(teacher)
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(UUID.randomUUID())
+                .status(AssignmentStatus.ARCHIVED)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
+                .build();
+
+        when(assignmentRepository.findByIdAndDeletedAtIsNull(assignmentId))
+                .thenReturn(Optional.of(archivedAssignment));
+        when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId))
+                .thenReturn(Optional.of(classroom));
+
+        UpdateAssignmentRequest req = UpdateAssignmentRequest.builder()
+                .status(AssignmentStatus.ACTIVE)
+                .build();
+
+        assertThrows(InvalidRequestException.class,
+                () -> teacherAssignmentService.updateAssignment(assignmentId, req, teacherPrincipal));
+        verify(assignmentRepository, never()).save(any(Assignment.class));
+    }
 }
