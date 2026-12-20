@@ -89,8 +89,11 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         }
         UUID teacherUid = UUID.fromString(userPrincipal.getUid());
 
-        // 1. Validate Teacher sở hữu lớp học
+        // 1. Validate Teacher sở hữu lớp học & lớp đang hoạt động
         Classroom classroom = validateAndGetClassroomForTeacher(request.getClassId(), schoolId, teacherUid);
+        if (classroom.getStatus() != null && !"ACTIVE".equalsIgnoreCase(classroom.getStatus())) {
+            throw new InvalidRequestException("Không thể giao bài tập cho lớp học đã lưu trữ hoặc ngừng hoạt động");
+        }
 
         // 2. Validate Target ID theo loại bài tập & lấy Title
         String targetTitle = validateAndGetTargetTitle(request.getAssignmentType(), request.getTargetId(), schoolId);
@@ -406,9 +409,16 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
             }
         }
         if (request.getStatus() != null) {
-            if (request.getStatus() == AssignmentStatus.ACTIVE && assignment.getAssignmentType() != null) {
-                validateAndGetTargetTitle(assignment.getAssignmentType(), assignment.getTargetId(), schoolId);
-                ensureClassCanView(assignment.getAssignmentType(), assignment.getTargetId(), assignment.getClassroom());
+            if (request.getStatus() == AssignmentStatus.ACTIVE) {
+                Classroom assignmentClassroom = assignment.getClassroom();
+                if (assignmentClassroom != null && assignmentClassroom.getStatus() != null
+                        && !"ACTIVE".equalsIgnoreCase(assignmentClassroom.getStatus())) {
+                    throw new InvalidRequestException("Không thể mở lại bài tập của lớp học đã lưu trữ hoặc ngừng hoạt động");
+                }
+                if (assignment.getAssignmentType() != null) {
+                    validateAndGetTargetTitle(assignment.getAssignmentType(), assignment.getTargetId(), schoolId);
+                    ensureClassCanView(assignment.getAssignmentType(), assignment.getTargetId(), assignmentClassroom);
+                }
             }
             assignment.setStatus(request.getStatus());
         }
