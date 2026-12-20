@@ -227,13 +227,13 @@ class QuizServiceCoverageTest {
         // Student: enrolled in assigned class -> visible
         when(classLocalContentRepository.findClassIdsByEntityIdAndEntityType(classOnlyCtx.getContextId(), EntityType.CONTEXT))
                 .thenReturn(List.of(classId));
-        when(classStudentRepository.findActiveClassroomsByStudentUid(enrolledStudent.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(enrolledStudent.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(classId).build()));
         assertThat(quizService.getAllQuizzesForCustomer(null, null, enrolledStudent.getUid())).hasSize(1);
 
         // Student: not enrolled in assigned class -> hidden
         when(userRepository.findById(unenrolledStudent.getUid())).thenReturn(Optional.of(unenrolledStudent));
-        when(classStudentRepository.findActiveClassroomsByStudentUid(unenrolledStudent.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(unenrolledStudent.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(UUID.randomUUID()).build()));
         assertThat(quizService.getAllQuizzesForCustomer(null, null, unenrolledStudent.getUid())).isEmpty();
     }

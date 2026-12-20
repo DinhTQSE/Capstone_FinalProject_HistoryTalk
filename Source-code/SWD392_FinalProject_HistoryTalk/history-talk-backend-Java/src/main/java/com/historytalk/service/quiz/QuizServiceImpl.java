@@ -1311,7 +1311,7 @@ public class QuizServiceImpl implements QuizService {
         if (assignedClassIds.isEmpty()) {
             return false;
         }
-        return classStudentRepository.findActiveClassroomsByStudentUid(viewer.getUid()).stream()
+        return classStudentRepository.findClassroomsByStudentUid(viewer.getUid()).stream()
                 .anyMatch(c -> assignedClassIds.contains(c.getId()));
     }
 
