@@ -49,7 +49,7 @@ _SHOWN_IMAGE_HINT_RE = re.compile(
 # "Còn mất năm nào?", "Vì sao lại mất?": short questions that only make sense after the one before
 _SHORT_FOLLOW_UP_WORDS = 8
 _FOLLOW_UP_START_RE = re.compile(r"^\s*(?:còn|vậy|thế|rồi|sau đó|vì sao|tại sao|sao)(?!\w)", re.IGNORECASE)
-_SECOND_PERSON_RE = re.compile(r"(?<!\w)(?:ông|ngài|bà|anh|chị|bác|cụ|bạn|ngươi)(?!\w)")
+_SECOND_PERSON_RE = re.compile(r"(?<!\w)(?:ong|ngai|ba|anh|chi|bac|cu|ban|nguoi)(?!\w)")
 _MORE_IMAGES_RE = re.compile(r"(?<!\w)(?:ảnh nào|tranh nào|ảnh khác|tranh khác|thêm ảnh|có ảnh)(?!\w)")
 # A picture's chunk holds little more than its caption, so it scores low against "có ảnh nào không?":
 # when pictures are asked for, chunks with one are read straight from the vector search instead of the reranker.
@@ -429,9 +429,14 @@ def _previous_user_question(message_history: List[MessageHistoryItem]) -> str | 
     return None
 
 
-def _without_marks(text: str) -> str:
+def _plain_words(text: str) -> str:
+    """Lowercase without diacritics, so "ngai" typed in a hurry and "ngại" restored by mistake still read as "ngài"."""
     decomposed = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
-    return "".join(re.findall(r"\w", "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")))
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def _without_marks(text: str) -> str:
+    return "".join(re.findall(r"\w", _plain_words(text)))
 
 
 async def _with_diacritics(user_message: str) -> str:
@@ -442,16 +447,24 @@ async def _with_diacritics(user_message: str) -> str:
     if not user_message.isascii() or not re.search(r"[a-zA-Z]", user_message):
         return user_message
     prompt = (
-        "Thêm dấu tiếng Việt cho câu dưới đây, giữ nguyên từng chữ và thứ tự, không trả lời câu hỏi. "
-        "Nếu câu không phải tiếng Việt thì chép lại nguyên văn. Chỉ in ra đúng một câu.\n\n" + user_message
+        "Chép lại câu trong ngoặc kép, chỉ thêm dấu tiếng Việt, giữ nguyên từng chữ và thứ tự. "
+        "KHÔNG trả lời câu hỏi. Câu không phải tiếng Việt thì chép lại nguyên văn. Chỉ in ra câu đã thêm dấu.\n"
+        'Ví dụ: "ong sinh nam nao" -> Ông sinh năm nào\n\n'
+        f'"{user_message}"'
     )
     try:
         restored, _, _ = await _call_llm([{"role": "user", "content": prompt}], expect_json=False, temperature=0)
     except Exception as e:
         logger.warning(f"Failed to restore diacritics: {e}")
         return user_message
-    restored = restored.strip().strip('"').strip()
-    return restored if restored and _without_marks(restored) == _without_marks(user_message) else user_message
+    # The model sometimes wraps the sentence in a label or quotes, so any line or quoted part that matches will do
+    target = _without_marks(user_message)
+    for part in [restored, *restored.splitlines(), *re.findall(r'"([^"]+)"', restored)]:
+        part = part.split("->")[-1].strip().strip('"“”').strip()
+        if part and _without_marks(part) == target:
+            return part
+    logger.info(f"Diacritics not restored for {user_message!r}: {restored[:80]!r}")
+    return user_message
 
 
 def _history_content(content: str) -> str:
@@ -736,7 +749,7 @@ async def retrieve_history_context(
     if follow_up:
         search_query = f"{previous_question} {user_question}"
     # A short follow-up rarely names anyone ("Vì sao lại mất?" after "Còn mất năm nào?"), so it gets the name too
-    if subject and (follow_up or _SECOND_PERSON_RE.search(search_query.lower())) and subject.lower() not in search_query.lower():
+    if subject and (follow_up or _SECOND_PERSON_RE.search(_plain_words(search_query))) and subject.lower() not in search_query.lower():
         search_query = f"{subject}: {search_query}"
     query_vector = await get_embedding_from_ollama(search_query)
     if not query_vector:

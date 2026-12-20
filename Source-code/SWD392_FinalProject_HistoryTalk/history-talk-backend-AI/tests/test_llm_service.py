@@ -1032,6 +1032,7 @@ def test_chinese_characters_slipped_into_a_reply_are_removed(monkeypatch):
     ("question", "llm_reply", "expected"),
     [("ngai sinh nam nao", "Ngài sinh năm nào?", "Ngài sinh năm nào?"),
      ("ngai sinh nam nao", "Ngài sinh năm 898.", "ngai sinh nam nao"),
+     ("ngai sinh nam nao", 'Câu đã thêm dấu:\n"Ngài sinh năm nào"', "Ngài sinh năm nào"),
      ("Ngài sinh năm nào?", "không được gọi", "Ngài sinh năm nào?"),
      ("938", "không được gọi", "938")],
 )
