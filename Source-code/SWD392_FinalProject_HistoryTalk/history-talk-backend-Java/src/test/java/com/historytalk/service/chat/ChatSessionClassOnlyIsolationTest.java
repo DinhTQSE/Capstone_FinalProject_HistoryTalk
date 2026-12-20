@@ -134,7 +134,7 @@ class ChatSessionClassOnlyIsolationTest {
     @Test
     void studentOfAnotherClass_cannotChatWithClassOnlyCharacter() {
         User student = student();
-        when(classStudentRepository.findActiveClassroomsByStudentUid(student.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(student.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(UUID.randomUUID()).build()));
 
         assertThatThrownBy(() -> chatSessionService.createSession(student.getUid().toString(), "SCHOOL_STUDENT", request))
@@ -145,7 +145,7 @@ class ChatSessionClassOnlyIsolationTest {
     @Test
     void studentOfAssignedClass_canChatWithClassOnlyCharacter() {
         User student = student();
-        when(classStudentRepository.findActiveClassroomsByStudentUid(student.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(student.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(assignedClassId).build()));
 
         var response = chatSessionService.createSession(student.getUid().toString(), "SCHOOL_STUDENT", request);
@@ -179,7 +179,7 @@ class ChatSessionClassOnlyIsolationTest {
         var response = chatSessionService.createSession(student.getUid().toString(), "SCHOOL_STUDENT", request);
 
         assertThat(response.getCharacterId()).isEqualTo(classOnlyCharacter.getCharacterId().toString());
-        verify(classStudentRepository, never()).findActiveClassroomsByStudentUid(any());
+        verify(classStudentRepository, never()).findClassroomsByStudentUid(any());
     }
 
     @Test
@@ -221,7 +221,7 @@ class ChatSessionClassOnlyIsolationTest {
     void studentAndOtherTeacher_cannotChatWithUnpublishedLocalCharacter() {
         classOnlyCharacter.setIsPublished(false);
         User student = student();
-        when(classStudentRepository.findActiveClassroomsByStudentUid(student.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(student.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(assignedClassId).build()));
 
         assertThatThrownBy(() -> chatSessionService.createSession(student.getUid().toString(), "SCHOOL_STUDENT", request))

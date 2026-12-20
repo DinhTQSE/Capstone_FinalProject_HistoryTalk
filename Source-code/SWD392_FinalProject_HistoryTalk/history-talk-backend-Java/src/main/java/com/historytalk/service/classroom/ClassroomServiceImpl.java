@@ -8,9 +8,12 @@ import com.historytalk.dto.classroom.PromoteClassroomRequest;
 import com.historytalk.dto.classroom.PromoteClassroomResponse;
 import com.historytalk.dto.classroom.TeacherSummaryDto;
 import com.historytalk.dto.classroom.UpdateClassroomRequest;
+import com.historytalk.entity.assignment.Assignment;
 import com.historytalk.entity.classroom.ClassStudent;
 import com.historytalk.entity.classroom.Classroom;
 import com.historytalk.entity.enums.AccountStatus;
+import com.historytalk.entity.enums.AssignmentStatus;
+import com.historytalk.entity.enums.SubmissionStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -19,6 +22,8 @@ import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.exception.UnauthorizedException;
 import com.historytalk.repository.UserRepository;
+import com.historytalk.repository.assignment.AssignmentRepository;
+import com.historytalk.repository.assignment.AssignmentSubmissionRepository;
 import com.historytalk.repository.classroom.ClassStudentRepository;
 import com.historytalk.repository.classroom.ClassroomRepository;
 import com.historytalk.repository.school.SchoolRepository;
@@ -32,6 +37,8 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -66,6 +73,12 @@ public class ClassroomServiceImpl implements ClassroomService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.historytalk.service.common.CascadeSoftDeleteHelper cascadeSoftDeleteHelper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AssignmentRepository assignmentRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AssignmentSubmissionRepository assignmentSubmissionRepository;
 
     @Override
     @Transactional
@@ -323,11 +336,13 @@ public class ClassroomServiceImpl implements ClassroomService {
             classroom.setDailyTokenQuota(request.getDailyTokenQuota());
         }
 
+        boolean newlyArchived = false;
         if (request.getStatus() != null) {
             String requestedStatus = request.getStatus().trim().toUpperCase(Locale.ROOT);
             if ("ACTIVE".equals(requestedStatus) && !"ACTIVE".equalsIgnoreCase(classroom.getStatus())) {
                 validateNoActiveEnrollmentConflictsOnReactivate(id, schoolId);
             }
+            newlyArchived = "ARCHIVED".equals(requestedStatus) && !"ARCHIVED".equalsIgnoreCase(classroom.getStatus());
             classroom.setStatus(requestedStatus);
         }
 
@@ -338,9 +353,35 @@ public class ClassroomServiceImpl implements ClassroomService {
         }
 
         Classroom updated = classroomRepository.save(classroom);
+        if (newlyArchived) {
+            archiveClassroomAssignmentsAndFinalizeSubmissions(id);
+        }
         long studentCount = classStudentRepository.countByClassroomIdAndStatus(id, "ACTIVE");
 
         return mapToResponse(updated, studentCount);
+    }
+
+    private void archiveClassroomAssignmentsAndFinalizeSubmissions(UUID classroomId) {
+        if (assignmentRepository != null) {
+            List<Assignment> activeAssignments = assignmentRepository
+                    .findByClassroomIdInAndStatusAndDeletedAtIsNull(List.of(classroomId), AssignmentStatus.ACTIVE);
+            if (!activeAssignments.isEmpty()) {
+                for (Assignment assignment : activeAssignments) {
+                    assignment.setStatus(AssignmentStatus.ARCHIVED);
+                }
+                assignmentRepository.saveAll(activeAssignments);
+            }
+        }
+        if (assignmentSubmissionRepository != null) {
+            int missedCount = assignmentSubmissionRepository.finalizeUnsubmittedByClassroomIds(
+                    List.of(classroomId),
+                    List.of(SubmissionStatus.NOT_STARTED, SubmissionStatus.IN_PROGRESS),
+                    AssignmentStatus.CANCELLED,
+                    SubmissionStatus.MISSED,
+                    BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+            log.info("Archived classroom {}: finalized {} unsubmitted submissions as MISSED (0.00)",
+                    classroomId, missedCount);
+        }
     }
 
     /**

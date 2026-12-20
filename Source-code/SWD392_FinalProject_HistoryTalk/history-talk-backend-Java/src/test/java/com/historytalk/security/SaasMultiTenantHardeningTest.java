@@ -397,9 +397,9 @@ class SaasMultiTenantHardeningTest {
                 .thenReturn(List.of(class10A));
         when(userRepository.findById(student10A.getUid())).thenReturn(Optional.of(student10A));
         when(userRepository.findById(student10B.getUid())).thenReturn(Optional.of(student10B));
-        when(classStudentRepository.findActiveClassroomsByStudentUid(student10A.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(student10A.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(class10A).build()));
-        when(classStudentRepository.findActiveClassroomsByStudentUid(student10B.getUid()))
+        when(classStudentRepository.findClassroomsByStudentUid(student10B.getUid()))
                 .thenReturn(List.of(Classroom.builder().id(class10B).build()));
 
         loginAs(student10B.getUid(), "SCHOOL_STUDENT");

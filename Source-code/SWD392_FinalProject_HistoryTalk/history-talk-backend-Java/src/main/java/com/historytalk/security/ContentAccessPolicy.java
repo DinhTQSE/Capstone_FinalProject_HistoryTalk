@@ -171,7 +171,7 @@ public class ContentAccessPolicy {
                 if (assignedClassIds.isEmpty()) {
                     return false;
                 }
-                return classStudentRepository.findActiveClassroomsByStudentUid(user.getUid()).stream()
+                return classStudentRepository.findClassroomsByStudentUid(user.getUid()).stream()
                         .anyMatch(c -> assignedClassIds.contains(c.getId()));
             }
         }
