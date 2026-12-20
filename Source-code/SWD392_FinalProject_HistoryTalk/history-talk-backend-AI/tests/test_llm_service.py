@@ -978,3 +978,51 @@ def test_streamed_reply_drops_a_repeating_verse(monkeypatch):
     text = "".join(i for i in items if isinstance(i, str))
     assert text.count("Như hà nghịch lỗ lai xâm phạm") == 1
     assert items[-1]["completionTokens"] == 50
+
+
+def test_suggestions_skip_questions_already_asked_and_near_copies(monkeypatch):
+    captured = {}
+
+    async def fake_llm(messages, expect_json=True, temperature=None):
+        captured["prompt"] = messages[-1]["content"]
+        return ("Ông khởi nghĩa ở đâu và năm nào?\nNgài khởi nghĩa tại đâu và khi nào?\n"
+                "Ai báo tin cho quân Minh?\nAi là người báo tin cho quân Minh?\nTrận Chi Lăng diễn ra thế nào?"), 10, 5
+
+    monkeypatch.setattr(service, "_call_llm", fake_llm)
+    _stub_support(monkeypatch, {})
+
+    questions, _, _ = asyncio.run(service._generate_suggested_questions(
+        _character(), "Tư liệu", "Trả lời", ["char-1"], ["Ông khởi nghĩa ở đâu và khi nào?"]))
+
+    assert questions == ["Ai báo tin cho quân Minh?", "Trận Chi Lăng diễn ra thế nào?"]
+    assert "- Ông khởi nghĩa ở đâu và khi nào?" in captured["prompt"]
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [("Ông khởi nghĩa ở đâu và năm nào?", "Ngài khởi nghĩa tại đâu và khi nào?", True),
+     ("Tại sao chọn Nam Tây Nguyên làm hướng tấn công?", "Tại sao chọn Buôn Mê Thuột làm điểm huyệt?", False),
+     ("Tướng địch là ai?", "Trận Bạch Đằng diễn ra năm nào?", False)],
+)
+def test_same_question_compares_meaningful_words(a, b, same):
+    assert service._same_question(a, b) is same
+
+
+def test_chinese_characters_slipped_into_a_reply_are_removed(monkeypatch):
+    async def fake_retrieve(question, entity_ids, *args):
+        return "Tư liệu", ["Tư liệu"]
+
+    async def fake_stream(messages, temperature=None):
+        for piece in ["Đó là nơi", "将士 hồn linh", " còn phù hộ."]:
+            yield piece
+        yield {"prompt_tokens": 10, "completion_tokens": 5}
+
+    monkeypatch.setattr(service, "retrieve_history_context", fake_retrieve)
+    monkeypatch.setattr(service, "_call_llm_stream", fake_stream)
+
+    async def collect(question):
+        return "".join(c for c in [c async for c in service.generate_reply_stream(
+            _character(), None, question, [], skip_suggestions=True)] if isinstance(c, str))
+
+    assert asyncio.run(collect("Vì sao đọc thơ ở đền?")) == "Đó là nơi hồn linh còn phù hộ."
+    assert "将士" in asyncio.run(collect("Bản gốc chữ Hán của bài thơ là gì?"))

@@ -121,7 +121,10 @@ Người học đang trò chuyện với nhân vật lịch sử {name}.
 [CÂU TRẢ LỜI VỪA RỒI CỦA NHÂN VẬT]
 {reply}
 
-Đóng vai người học, hãy gợi ý {count} câu hỏi ngắn (dưới 12 từ) để hỏi tiếp nhân vật này.
+[CÁC CÂU NGƯỜI HỌC ĐÃ HỎI, KHÔNG GỢI Ý LẠI HAY GỢI Ý CÂU CÙNG Ý]
+{asked}
+
+Đóng vai người học, hãy gợi ý {count} câu hỏi ngắn (dưới 12 từ) để hỏi tiếp nhân vật này, mỗi câu về một ý khác nhau.
 - CHỈ gợi ý câu hỏi mà câu trả lời CÓ TRONG TƯ LIỆU ở trên. Ưu tiên sự kiện, nhân vật, địa danh, nguyên nhân và kết quả được nhắc tới.
 - KHÔNG hỏi về đời tư, sở thích, cảm xúc hay chi tiết mà tư liệu không nhắc tới, và không hỏi lại điều vừa được trả lời.
 - Hỏi trực tiếp nhân vật (dùng "ông", "bà" hoặc "ngài"), KHÔNG gọi tên nhân vật.
@@ -129,6 +132,7 @@ Người học đang trò chuyện với nhân vật lịch sử {name}.
 """
 
 _MAX_BACKGROUND_SOURCE_CHARS = 1500
+_MAX_ASKED_IN_SUGGESTIONS = 10
 
 
 def character_pronouns(character: CharacterData) -> tuple[str, str]:
@@ -251,10 +255,13 @@ def build_exam_follow_up_prompt(
     )
 
 
-def build_suggestion_prompt(character: CharacterData, rag_context: str, reply: str, count: int) -> str:
-    """Only the documents and the last reply are sent, not the whole conversation, to keep it cheap and fast."""
+def build_suggestion_prompt(
+    character: CharacterData, rag_context: str, reply: str, count: int, asked_questions: list[str] | None = None
+) -> str:
+    """The documents, the last reply and the learner's questions so far, not the whole conversation, to keep it cheap."""
     source = rag_context or character.background[:_MAX_BACKGROUND_SOURCE_CHARS]
-    return _SUGGESTION_TEMPLATE.format(name=character.name, source=source, reply=reply, count=count)
+    asked = "\n".join(f"- {q}" for q in (asked_questions or [])[-_MAX_ASKED_IN_SUGGESTIONS:]) or "(chưa có)"
+    return _SUGGESTION_TEMPLATE.format(name=character.name, source=source, reply=reply, count=count, asked=asked)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

@@ -408,6 +408,20 @@ def _drop_repeated_lines(text: str) -> str:
     return (guard.feed(text) + guard.finish()).rstrip()
 
 
+def _asked_questions(message_history: List[MessageHistoryItem], user_message: str) -> List[str]:
+    """What the learner has asked so far, the current question included."""
+    return [item.content for item in message_history if item.role.lower() == "user" and item.content] + [user_message]
+
+
+# Chinese characters the model sometimes slips into Vietnamese ("nơi将士 hồn linh"); kept when the Hán text is asked for
+_CJK_RE = re.compile(r"[一-鿿]+")
+_HAN_TEXT_RE = re.compile(r"chữ hán|hán tự|nguyên bản|nguyên văn chữ|bản gốc", re.IGNORECASE)
+
+
+def _keeps_han_text(user_message: str) -> bool:
+    return bool(_HAN_TEXT_RE.search(user_message) or _CJK_RE.search(user_message))
+
+
 def _previous_user_question(message_history: List[MessageHistoryItem]) -> str | None:
     for item in reversed(message_history):
         if item.role.lower() == "user" and (item.content or "").strip():
@@ -1023,6 +1037,9 @@ def _build_final_user_content(
 # Low enough that the character retells the documents instead of embellishing them, high enough to stay natural.
 _REPLY_TEMPERATURE = 0.3
 _SUGGESTION_CANDIDATES = 5
+# Words every question shares, left out when telling whether two questions ask the same thing
+_QUESTION_FILLER = {"ông", "ngài", "bà", "ta", "là", "gì", "nào", "có", "không", "của", "đã", "được", "và", "để", "thế",
+                    "sao", "vì", "tại", "ai", "bao", "nhiêu", "như"}
 _MAX_SUGGESTIONS = 3
 
 
@@ -1055,15 +1072,27 @@ async def _has_supporting_document(question: str, entity_ids: List[str]) -> bool
         return None
 
 
+def _same_question(a: str, b: str) -> bool:
+    """Most words of the shorter question appear in the other: "khởi nghĩa ở đâu, năm nào?" asked three ways."""
+    wa = {w for w in re.findall(r"\w+", a.lower()) if w not in _QUESTION_FILLER}
+    wb = {w for w in re.findall(r"\w+", b.lower()) if w not in _QUESTION_FILLER}
+    if not wa or not wb:
+        return False
+    return len(wa & wb) >= 0.7 * min(len(wa), len(wb))
+
+
 async def _generate_suggested_questions(
-    character: CharacterData, rag_context: str, reply: str, entity_ids: List[str]
+    character: CharacterData, rag_context: str, reply: str, entity_ids: List[str], asked_questions: List[str] | None = None
 ) -> tuple[List[str], int, int]:
     """
     Suggest questions the character can actually answer: the prompt asks for questions answered by the
     documents, then each candidate is checked against the documents and dropped when none supports it.
-    Suggestions are optional, so failing to generate them must never fail the reply itself.
+    Questions already asked in the conversation, and near copies of each other, are dropped too, or following
+    the suggestions goes round in circles. Suggestions are optional, so failing to generate them must never
+    fail the reply itself.
     """
-    prompt = build_suggestion_prompt(character, rag_context, reply, _SUGGESTION_CANDIDATES)
+    asked_questions = [q for q in (asked_questions or []) if q and q.strip()]
+    prompt = build_suggestion_prompt(character, rag_context, reply, _SUGGESTION_CANDIDATES, asked_questions)
     try:
         sq_text, prompt_tokens, completion_tokens = await _call_llm(
             [{"role": "user", "content": prompt}], expect_json=False
@@ -1076,7 +1105,11 @@ async def _generate_suggested_questions(
     for line in sq_text.strip().split("\n"):
         clean_line = re.sub(r"^[\-\*\•\—\–\+]\s*|^\d+[\.\)]\s*", "", line.strip()).strip()
         clean_line = clean_line.strip('"').strip("'")
-        if len(clean_line) > 5 and clean_line not in candidates:
+        if (
+            len(clean_line) > 5
+            and not any(_same_question(clean_line, c) for c in candidates)
+            and not any(_same_question(clean_line, q) for q in asked_questions)
+        ):
             candidates.append(clean_line)
     candidates = candidates[:_SUGGESTION_CANDIDATES]
 
@@ -1154,14 +1187,19 @@ async def generate_reply(
     response_text, prompt_tokens, completion_tokens = await _call_llm(
         messages, expect_json=False, temperature=_REPLY_TEMPERATURE
     )
-    response_text = _expand_and_clean_reply_images(_drop_repeated_lines(response_text), img_tag_map)
+    response_text = _drop_repeated_lines(response_text)
+    if not _keeps_han_text(user_message):
+        response_text = _CJK_RE.sub("", response_text)
+    response_text = _expand_and_clean_reply_images(response_text, img_tag_map)
     
     suggested_questions = []
     sq_pt = 0
     sq_ct = 0
     
     if not skip_suggestions:
-        suggested_questions, sq_pt, sq_ct = await _generate_suggested_questions(character, rag_context, response_text, entity_ids)
+        suggested_questions, sq_pt, sq_ct = await _generate_suggested_questions(
+            character, rag_context, response_text, entity_ids, _asked_questions(message_history, user_message)
+        )
 
     return response_text.strip(), suggested_questions, prompt_tokens + sq_pt, completion_tokens + sq_ct, quotes_used
 
@@ -1233,6 +1271,7 @@ async def generate_reply_stream(
     stream_gen = _call_llm_stream(messages, temperature=_REPLY_TEMPERATURE)
     # The stream is read to the end even after a repeating model is cut off, so its token usage still arrives
     repeat_guard = _RepeatedLineGuard()
+    keep_han = _keeps_han_text(user_message)
     async for chunk in stream_gen:
         if isinstance(chunk, dict):
             prompt_tokens = chunk.get("prompt_tokens", 0)
@@ -1241,6 +1280,8 @@ async def generate_reply_stream(
             if not full_message and not pending_buffer:
                 logger.info(f"Chat stream timing: rag={rag_seconds:.2f}s first_token={time.perf_counter() - started_at:.2f}s")
             chunk = repeat_guard.feed(chunk)
+            if not keep_han:
+                chunk = _CJK_RE.sub("", chunk)
             if not chunk:
                 continue
             pending_buffer += chunk
@@ -1262,7 +1303,8 @@ async def generate_reply_stream(
                     full_message += emit_part
                     yield emit_part
 
-    pending_buffer += repeat_guard.finish()
+    tail = repeat_guard.finish()
+    pending_buffer += tail if keep_han else _CJK_RE.sub("", tail)
     if repeat_guard.stopped:
         logger.warning("Streamed LLM reply kept repeating a line and was cut off.")
     if pending_buffer:
@@ -1281,7 +1323,9 @@ async def generate_reply_stream(
     sq_ct = 0
 
     if not skip_suggestions:
-        suggested_questions, sq_pt, sq_ct = await _generate_suggested_questions(character, rag_context, full_message, entity_ids)
+        suggested_questions, sq_pt, sq_ct = await _generate_suggested_questions(
+            character, rag_context, full_message, entity_ids, _asked_questions(message_history, user_message)
+        )
 
     yield {
         "suggestedQuestions": suggested_questions,
