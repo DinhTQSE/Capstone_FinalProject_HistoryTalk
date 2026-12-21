@@ -27,6 +27,10 @@ public interface HistoricalContextRepository extends JpaRepository<HistoricalCon
 
        boolean existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(String name, UUID contextId);
 
+       /** Held until the transaction ends, so two concurrent requests cannot both pass the global name check. */
+       @Query(value = "SELECT CAST(pg_advisory_xact_lock(hashtext('historical_context.global_name')) AS text)", nativeQuery = true)
+       String lockGlobalNames();
+
        Page<HistoricalContext> findByCreatedByUid(UUID uid, Pageable pageable);
 
        @Query(value = """

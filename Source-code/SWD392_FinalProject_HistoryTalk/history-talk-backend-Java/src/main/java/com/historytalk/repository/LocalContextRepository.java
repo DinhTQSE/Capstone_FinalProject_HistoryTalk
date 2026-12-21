@@ -61,6 +61,19 @@ public interface LocalContextRepository extends JpaRepository<HistoricalContext,
             @Param("search") String search,
             Pageable pageable);
 
+    /** A teacher's own live contexts of one scope, compared by name to refuse duplicates. */
+    @Query("""
+            SELECT hc FROM HistoricalContext hc
+            WHERE hc.school.id = :schoolId
+              AND hc.createdBy.uid = :creatorId
+              AND hc.contentScope = :scope
+              AND hc.deletedAt IS NULL
+            """)
+    List<HistoricalContext> findLiveByCreatorAndScope(
+            @Param("schoolId") UUID schoolId,
+            @Param("creatorId") UUID creatorId,
+            @Param("scope") ContentScope scope);
+
     // ── School Admin queries ───────────────────────────────────────────────────
 
     /**
