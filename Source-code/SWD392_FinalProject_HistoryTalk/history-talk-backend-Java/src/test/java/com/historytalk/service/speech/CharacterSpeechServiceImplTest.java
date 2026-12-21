@@ -117,7 +117,7 @@ class CharacterSpeechServiceImplTest {
     void voiceListHasEveryPresetAndOneDefault() {
         List<VoiceOptionResponse> voices = service.listVoices();
 
-        assertThat(voices).hasSize(25);
+        assertThat(voices).hasSize(24);
         assertThat(voices).filteredOn(VoiceOptionResponse::isDefault).extracting(VoiceOptionResponse::getId)
                 .containsExactly(CharacterVoices.DEFAULT_VOICE);
         assertThat(voices).filteredOn(v -> v.getGender().equals("FEMALE")).hasSize(11);

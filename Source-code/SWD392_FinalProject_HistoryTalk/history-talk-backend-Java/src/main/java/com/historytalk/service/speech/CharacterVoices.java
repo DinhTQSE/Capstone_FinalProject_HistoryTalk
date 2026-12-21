@@ -20,7 +20,6 @@ public final class CharacterVoices {
             new VoiceOption("Thiện Minh", "MALE", "NORTH", "Kể chuyện", true),
             new VoiceOption("Thiền Tâm Đức", "MALE", "NORTH", "Kể chuyện", true),
             new VoiceOption("Hải Đăng", "MALE", "NORTH", "Tự nhiên", true),
-            new VoiceOption("Adam bựa", "MALE", "NORTH", "Tự nhiên", true),
             new VoiceOption("Quang Sơn", "MALE", "CENTRAL", "Tự nhiên", true),
             new VoiceOption("Minh Đức", "MALE", "NORTH", "Tin tức", false),
             new VoiceOption("Phạm Tuyên", "MALE", "NORTH", "Tự nhiên", false),
