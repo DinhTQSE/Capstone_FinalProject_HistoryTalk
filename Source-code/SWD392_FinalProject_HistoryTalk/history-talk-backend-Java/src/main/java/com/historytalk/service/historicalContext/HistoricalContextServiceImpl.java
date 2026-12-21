@@ -22,6 +22,7 @@ import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.security.ContentAccessPolicy;
 import com.historytalk.service.payment.FeatureAccessService;
+import com.historytalk.utils.ContentNames;
 import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -112,7 +113,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         log.info("Creating historical context: {} by user: {}", request.getName(), userId);
         
         // Check for duplicate name among active global contexts only
-        if (contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNull(request.getName())) {
+        String name = ContentNames.clean(request.getName());
+        contextRepository.lockGlobalNames();
+        if (contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNull(name)) {
             throw new InvalidRequestException("Bối cảnh lịch sử đã tồn tại");
         }
 
@@ -125,7 +128,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         }
 
         HistoricalContext context = HistoricalContext.builder()
-                .name(request.getName())
+                .name(name)
                 .description(request.getDescription())
                 .era(request.getEra())
                 .category(request.getCategory())
@@ -170,15 +173,17 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         }
         
         // Check for duplicate name among active global contexts only (if name is being changed)
-        if (request.getName() != null && 
-            !request.getName().equalsIgnoreCase(context.getName()) &&
-            contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(request.getName(), UUID.fromString(contextId))) {
-            throw new InvalidRequestException("Bối cảnh lịch sử \"" + request.getName() + "\" đã tồn tại");
+        String name = ContentNames.clean(request.getName());
+        if (name != null && !ContentNames.same(name, context.getName())) {
+            contextRepository.lockGlobalNames();
+            if (contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(name, UUID.fromString(contextId))) {
+                throw new InvalidRequestException("Bối cảnh lịch sử \"" + name + "\" đã tồn tại");
+            }
         }
         
         // Update fields
-        if (request.getName() != null) {
-            context.setName(request.getName());
+        if (name != null) {
+            context.setName(name);
         }
         if (request.getDescription() != null) {
             context.setDescription(request.getDescription());
@@ -305,6 +310,13 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         HistoricalContext context = contextRepository.findById(uuid)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
+        if (context.getSchool() == null && context.getDeletedAt() != null) {
+            contextRepository.lockGlobalNames();
+            if (contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(
+                    ContentNames.clean(context.getName()), uuid)) {
+                throw new InvalidRequestException("Bối cảnh lịch sử \"" + context.getName() + "\" đã tồn tại");
+            }
+        }
         // Read before restoreById clears it: the cascade restore matches children on this exact value
         java.time.LocalDateTime deletedAt = context.getDeletedAt();
         int updated = contextRepository.restoreById(uuid);

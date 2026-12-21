@@ -114,6 +114,24 @@ class TrashServiceImplTest {
     }
 
     @Test
+    void restoreContexts_rejectsWhenActiveGlobalContextHasSameName() {
+        UUID contextId = UUID.randomUUID();
+        LocalDateTime deletedAt = LocalDateTime.now(ZoneOffset.UTC);
+        HistoricalContext context = HistoricalContext.builder()
+                .contextId(contextId).name("Trận Bạch Đằng").deletedAt(deletedAt).build();
+
+        when(contextRepository.findById(contextId)).thenReturn(Optional.of(context));
+        when(contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot("Trận Bạch Đằng", contextId))
+                .thenReturn(true);
+
+        BulkTrashActionResponse response = trashService.restoreContexts(List.of(contextId.toString()));
+
+        assertThat(response.getSucceeded()).isZero();
+        assertThat(response.getResults().get(0).getStatus()).isEqualTo("TITLE_CONFLICT");
+        assertThat(context.getDeletedAt()).isEqualTo(deletedAt);
+    }
+
+    @Test
     void restoreContexts_reportsQuizzesSkippedForDuplicateTitle() {
         UUID contextId = UUID.randomUUID();
         LocalDateTime deletedAt = LocalDateTime.of(2026, 11, 28, 10, 0, 0, 123_456_000);

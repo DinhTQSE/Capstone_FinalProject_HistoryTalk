@@ -113,6 +113,12 @@ public class TrashServiceImpl implements TrashService {
                     if (context.getDeletedAt() == null) {
                         return result(id, NOT_TRASHED, "Bối cảnh lịch sử không nằm trong thùng rác");
                     }
+                    contextRepository.lockGlobalNames();
+                    if (contextRepository.existsByNameIgnoreCaseAndSchoolIsNullAndDeletedAtIsNullAndContextIdNot(
+                            com.historytalk.utils.ContentNames.clean(context.getName()), id)) {
+                        return result(id, TITLE_CONFLICT, "Đã tồn tại bối cảnh lịch sử cùng tên '" + context.getName()
+                                + "'. Vui lòng đổi tên bối cảnh đang hoạt động rồi khôi phục lại.");
+                    }
                     java.time.LocalDateTime deletedAt = context.getDeletedAt();
                     context.setDeletedAt(null);
                     documentRepository.findByEntityIdAndEntityType(context.getContextId(), EntityType.CONTEXT)

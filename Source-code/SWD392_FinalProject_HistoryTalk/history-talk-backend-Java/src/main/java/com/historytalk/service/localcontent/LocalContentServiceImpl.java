@@ -19,6 +19,7 @@ import com.historytalk.entity.enums.EntityType;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
@@ -33,6 +34,7 @@ import com.historytalk.repository.school.SchoolRepository;
 import com.historytalk.security.UserPrincipal;
 import com.historytalk.service.chat.AiServiceClient;
 import com.historytalk.service.historicalContext.StoryScripts;
+import com.historytalk.utils.ContentNames;
 import com.historytalk.utils.SecurityUtils;
 import com.historytalk.service.character.CharacterPronouns;
 import com.historytalk.service.speech.CharacterVoices;
@@ -64,6 +66,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>Teacher can only create/edit/delete content belonging to their own school.</li>
  *   <li>Teacher can only edit content they personally created.</li>
+ *   <li>A teacher cannot have two CLASS_ONLY contexts of the same name in one class, nor two SCHOOL_WIDE ones.
+ *       One of each may share a name, and so may different teachers' contexts.</li>
  *   <li>SCHOOL_WIDE content is visible to all teachers of the same school (read only for others).</li>
  *   <li>School Admin can change status (DRAFT ↔ PUBLISHED ↔ INACTIVE) for any content in their school.</li>
  *   <li>Students see only PUBLISHED content (enforced at assignment layer).</li>
@@ -130,8 +134,12 @@ public class LocalContentServiceImpl implements LocalContentService {
 
         boolean publish = req.getIsPublished() != null ? req.getIsPublished() : true;
 
+        ContentScope scope = req.getContentScope() != null ? req.getContentScope() : ContentScope.CLASS_ONLY;
+        String name = ContentNames.clean(req.getName());
+        ensureContextNameFree(null, name, scope, parseClassIds(req.getClassIds()), false, teacher, school.getId());
+
         HistoricalContext ctx = HistoricalContext.builder()
-                .name(req.getName())
+                .name(name)
                 .description(req.getDescription())
                 .era(req.getEra())
                 .category(req.getCategory())
@@ -146,7 +154,7 @@ public class LocalContentServiceImpl implements LocalContentService {
                 .contentStatus(publish ? ContentStatus.ACTIVE : ContentStatus.DRAFT)
                 .approvedBy(publish ? teacher : null)
                 .school(school)
-                .contentScope(req.getContentScope() != null ? req.getContentScope() : ContentScope.CLASS_ONLY)
+                .contentScope(scope)
                 .latitude(req.getLatitude())
                 .longitude(req.getLongitude())
                 .createdBy(teacher)
@@ -167,8 +175,10 @@ public class LocalContentServiceImpl implements LocalContentService {
         User teacher = resolveUser(principal);
         HistoricalContext ctx = findLocalContextOwned(contextId, school.getId(), teacher.getUid());
 
+        ensureContextNameFreeAfterUpdate(ctx, req, teacher, school.getId());
+
         // Patch only non-null fields
-        if (StringUtils.hasText(req.getName()))        ctx.setName(req.getName());
+        if (StringUtils.hasText(req.getName()))        ctx.setName(ContentNames.clean(req.getName()));
         if (StringUtils.hasText(req.getDescription())) ctx.setDescription(req.getDescription());
         if (req.getEra() != null)                      ctx.setEra(req.getEra());
         if (req.getCategory() != null)                 ctx.setCategory(req.getCategory());
@@ -611,6 +621,7 @@ public class LocalContentServiceImpl implements LocalContentService {
         School school = resolveSchool(principal);
         User teacher = resolveUser(principal);
         HistoricalContext ctx = findLocalContextOwned(contextId, school.getId(), teacher.getUid());
+        ensurePublishedNameFree(ctx, teacher, school.getId());
 
         ctx.setIsPublished(true);
         ctx.setContentStatus(ContentStatus.ACTIVE);
@@ -642,6 +653,9 @@ public class LocalContentServiceImpl implements LocalContentService {
         User teacher = resolveUser(principal);
         HistoricalContext ctx = findLocalContextOwned(contextId, school.getId(), teacher.getUid());
 
+        if (req.getStatus() == ContentStatus.ACTIVE) {
+            ensurePublishedNameFree(ctx, teacher, school.getId());
+        }
         applyStatus(ctx, req.getStatus(), req.getNote(), teacher);
         ensureAssignedClassesKeepAccess(ctx);
         ctx = localContextRepo.save(ctx);
@@ -937,6 +951,77 @@ public class LocalContentServiceImpl implements LocalContentService {
                         .assignedBy(teacherId)
                         .build())
                 .forEach(classLocalContentRepo::save);
+    }
+
+    private Set<UUID> parseClassIds(List<String> classIds) {
+        return classIds == null ? Set.of() : classIds.stream().map(this::parseClassId).collect(Collectors.toSet());
+    }
+
+    private Set<UUID> contextClassIds(UUID contextId) {
+        return new HashSet<>(classLocalContentRepo.findClassIdsByEntityIdAndEntityType(contextId, EntityType.CONTEXT));
+    }
+
+    /**
+     * Refuses a context name its own teacher already uses in the same scope: another CLASS_ONLY context sharing a
+     * class, or another SCHOOL_WIDE one. The two scopes never conflict with each other. Drafts count too, unless {@code publishedOnly}. Other teachers' contexts
+     * never conflict. The teacher's row is locked so that two concurrent requests cannot both pass.
+     */
+    private void ensureContextNameFree(UUID selfId, String name, ContentScope scope, Set<UUID> classIds,
+                                       boolean publishedOnly, User teacher, UUID schoolId) {
+        if (scope == ContentScope.CLASS_ONLY && classIds.isEmpty()) {
+            return;
+        }
+        userRepository.findByIdForUpdate(teacher.getUid());
+        List<UUID> sameName = localContextRepo.findLiveByCreatorAndScope(schoolId, teacher.getUid(), scope).stream()
+                .filter(other -> !other.getContextId().equals(selfId))
+                .filter(other -> !publishedOnly || Boolean.TRUE.equals(other.getIsPublished()))
+                .filter(other -> ContentNames.same(other.getName(), name))
+                .map(HistoricalContext::getContextId)
+                .toList();
+        if (sameName.isEmpty()) {
+            return;
+        }
+        if (scope == ContentScope.SCHOOL_WIDE) {
+            throw new DataConflictException("Trùng tên: bạn đã có sự kiện lịch sử \"" + name
+                    + "\" ở phạm vi toàn trường nên chưa lưu hoặc chuyển được.");
+        }
+        classLocalContentRepo.findByEntityIdInAndEntityType(sameName, EntityType.CONTEXT).stream()
+                .map(ClassLocalContent::getClassId)
+                .filter(classIds::contains)
+                .findFirst()
+                .ifPresent(classId -> {
+                    String className = classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classId, schoolId)
+                            .map(classroom -> "lớp " + classroom.getClassName())
+                            .orElse("lớp đã chọn");
+                    throw new DataConflictException("Trùng tên: bạn đã có sự kiện lịch sử \"" + name + "\" cho " + className
+                            + " nên chưa lưu hoặc chuyển được.");
+                });
+    }
+
+    /** Only a new name, scope or class can create a duplicate, so older duplicates stay editable otherwise. */
+    private void ensureContextNameFreeAfterUpdate(HistoricalContext ctx, UpdateLocalContextRequest req, User teacher, UUID schoolId) {
+        String name = StringUtils.hasText(req.getName()) ? req.getName() : ctx.getName();
+        ContentScope scope = req.getContentScope() != null ? req.getContentScope() : ctx.getContentScope();
+        boolean renamed = !ContentNames.same(name, ctx.getName());
+        boolean publishing = Boolean.TRUE.equals(req.getIsPublished()) && !Boolean.TRUE.equals(ctx.getIsPublished());
+        if (!renamed && !publishing && req.getContentScope() == null && req.getClassIds() == null) {
+            return;
+        }
+        Set<UUID> current = contextClassIds(ctx.getContextId());
+        Set<UUID> classIds = req.getClassIds() != null ? parseClassIds(req.getClassIds()) : current;
+        if (renamed || scope != ctx.getContentScope() || !current.containsAll(classIds)) {
+            ensureContextNameFree(ctx.getContextId(), ContentNames.clean(name), scope, classIds, false, teacher, schoolId);
+        } else if (publishing) {
+            ensureContextNameFree(ctx.getContextId(), ContentNames.clean(name), scope, classIds, true, teacher, schoolId);
+        }
+    }
+
+    /** Publishing a duplicate made before names were checked would show students the same event twice. */
+    private void ensurePublishedNameFree(HistoricalContext ctx, User teacher, UUID schoolId) {
+        if (!Boolean.TRUE.equals(ctx.getIsPublished())) {
+            ensureContextNameFree(ctx.getContextId(), ctx.getName(), ctx.getContentScope(), contextClassIds(ctx.getContextId()),
+                    true, teacher, schoolId);
+        }
     }
 
     private UUID parseClassId(String classId) {
@@ -1654,6 +1739,8 @@ public class LocalContentServiceImpl implements LocalContentService {
         HistoricalContext ctx = localContextRepo.findTrashedByIdAndSchool(UUID.fromString(contextId), schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh trong thùng rác"));
         assertCreatedBy(ctx.getCreatedBy(), resolveUserId(principal));
+        ensureContextNameFree(ctx.getContextId(), ctx.getName(), ctx.getContentScope(), contextClassIds(ctx.getContextId()),
+                false, ctx.getCreatedBy(), schoolId);
         // Read before clearing it: the cascade restore matches children on this exact value
         LocalDateTime deletedAt = ctx.getDeletedAt();
         ctx.setDeletedAt(null);
