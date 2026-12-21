@@ -30,6 +30,7 @@ public interface MapPinService {
     /**
      * Delete a map pin (hard delete).
      * - Admin role: can delete any ADMIN pin on this context.
+     * - Teacher (school context): can only delete the ADMIN pins they created; ForbiddenException for a colleague's.
      * - User role: can only delete their own USER pin.
      * Throws ResourceNotFoundException on any mismatch (no info leakage).
      */

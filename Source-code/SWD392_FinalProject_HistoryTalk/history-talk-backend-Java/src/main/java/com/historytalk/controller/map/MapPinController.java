@@ -151,6 +151,7 @@ public class MapPinController {
             summary = "Delete a map pin",
             description = """
                     Admins can delete any ADMIN pin on this context.
+                    Teachers can only delete the pins they placed on their school's contexts (403 for a colleague's pin).
                     Users can only delete their own USER pins.
                     Returns 404 if the pin is not found or the caller is not the owner.
                     """)
