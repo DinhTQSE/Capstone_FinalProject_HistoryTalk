@@ -58,7 +58,7 @@ public class UpdateHistoricalContextRequest {
     private String videoUrl;
 
     /**
-     * Optional. Full battleMap object to persist. Pass null to explicitly clear the battle map.
+     * Optional. Full battleMap object to persist. Null or absent keeps the stored map; DELETE .../battle-map removes it.
      * If the field is absent from the JSON body, the existing value is preserved (null-check pattern).
      * Validated against the isBattleMap schema in service before saving.
      */

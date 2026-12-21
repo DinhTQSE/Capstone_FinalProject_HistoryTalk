@@ -78,7 +78,7 @@ public class UpdateLocalContextRequest {
     private Boolean isPublished;
 
     /**
-     * Optional. Full battleMap object to persist. Pass null to explicitly clear the battle map.
+     * Optional. Full battleMap object to persist. Null or absent keeps the stored map; DELETE .../battle-map removes it.
      */
     @JsonProperty("battleMap")
     private Object battleMap;

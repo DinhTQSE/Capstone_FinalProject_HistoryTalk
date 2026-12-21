@@ -22,6 +22,9 @@ public interface HistoricalContextService {
 
     HistoricalContextResponse updateContext(String contextId, UpdateHistoricalContextRequest request, String userId, String userRole);
 
+    /** Removes the battle map (lược đồ) of a global context; refused while an uncancelled map assignment uses it. */
+    HistoricalContextResponse deleteBattleMap(String contextId, String userRole);
+
     void deleteContext(String contextId, String userId, String userRole);
 
     void softDeleteContext(String contextId, String userId, String userRole);
