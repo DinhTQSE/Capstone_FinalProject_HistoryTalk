@@ -185,8 +185,26 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                 COUNT(CASE WHEN s.status = 'LATE_SUBMITTED' THEN 1 END) AS "lateSubmittedCount",
                 COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') THEN 1 END) AS "pendingCount",
                 COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') AND a.deadline < :now THEN 1 END) AS "overduePendingCount",
-                COUNT(CASE WHEN s.score IS NOT NULL THEN 1 END) AS "scoredCount",
-                AVG(CAST(s.score AS double precision)) AS "avgAssignmentScore"
+                COUNT(CASE
+                    WHEN (CASE
+                            WHEN a.assignment_type = 'QUIZ_TEST' THEN CAST(s.score AS double precision)
+                            WHEN a.assignment_type = 'AI_CHAT_ROLEPLAY' THEN
+                                CASE
+                                    WHEN s.status IN ('INVALIDATED', 'MISSED') THEN CAST(s.score AS double precision)
+                                    ELSE CAST(COALESCE(s.exam_score, s.score) AS double precision)
+                                END
+                            ELSE NULL
+                          END) IS NOT NULL THEN 1
+                END) AS "scoredCount",
+                AVG(CASE
+                    WHEN a.assignment_type = 'QUIZ_TEST' THEN CAST(s.score AS double precision)
+                    WHEN a.assignment_type = 'AI_CHAT_ROLEPLAY' THEN
+                        CASE
+                            WHEN s.status IN ('INVALIDATED', 'MISSED') THEN CAST(s.score AS double precision)
+                            ELSE CAST(COALESCE(s.exam_score, s.score) AS double precision)
+                        END
+                    ELSE NULL
+                END) AS "avgAssignmentScore"
             FROM assignment_submission s
             JOIN assignment a ON a.id = s.assignment_id
             WHERE a.classroom_id = :classroomId
@@ -206,7 +224,15 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                 COUNT(DISTINCT a.id) AS "totalAssignments",
                 COUNT(s.id) AS "totalSubmissions",
                 COUNT(CASE WHEN s.status IN ('SUBMITTED', 'LATE_SUBMITTED') THEN 1 END) AS "completedSubmissions",
-                AVG(CAST(s.score AS double precision)) AS "avgAssignmentScore"
+                AVG(CASE
+                    WHEN a.assignment_type = 'QUIZ_TEST' THEN CAST(s.score AS double precision)
+                    WHEN a.assignment_type = 'AI_CHAT_ROLEPLAY' THEN
+                        CASE
+                            WHEN s.status IN ('INVALIDATED', 'MISSED') THEN CAST(s.score AS double precision)
+                            ELSE CAST(COALESCE(s.exam_score, s.score) AS double precision)
+                        END
+                    ELSE NULL
+                END) AS "avgAssignmentScore"
             FROM assignment_submission s
             JOIN assignment a ON a.id = s.assignment_id
             WHERE a.classroom_id IN (:classroomIds)
@@ -261,7 +287,15 @@ public interface AssignmentSubmissionRepository extends JpaRepository<Assignment
                     COUNT(CASE WHEN s.status = 'SUBMITTED' THEN 1 END) AS on_time_assignments,
                     COUNT(CASE WHEN s.status = 'LATE_SUBMITTED' THEN 1 END) AS late_assignments,
                     COUNT(CASE WHEN s.status IN ('NOT_STARTED', 'IN_PROGRESS', 'MISSED') AND a.deadline < :now THEN 1 END) AS overdue_pending_assignments,
-                    AVG(CAST(s.score AS double precision)) AS avg_assignment_score
+                    AVG(CASE
+                        WHEN a.assignment_type = 'QUIZ_TEST' THEN CAST(s.score AS double precision)
+                        WHEN a.assignment_type = 'AI_CHAT_ROLEPLAY' THEN
+                            CASE
+                                WHEN s.status IN ('INVALIDATED', 'MISSED') THEN CAST(s.score AS double precision)
+                                ELSE CAST(COALESCE(s.exam_score, s.score) AS double precision)
+                            END
+                        ELSE NULL
+                    END) AS avg_assignment_score
                 FROM assignment_submission s
                 JOIN assignment a ON a.id = s.assignment_id
                 JOIN classroom c ON c.id = a.classroom_id
