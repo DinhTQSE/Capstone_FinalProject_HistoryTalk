@@ -17,7 +17,8 @@ import java.util.UUID;
 @Repository
 public interface MessageReportRepository extends JpaRepository<MessageReport, UUID> {
 
-    boolean existsByReporter_UidAndMessage_MessageId(UUID reporterUid, UUID messageId);
+    boolean existsByReporter_UidAndMessage_MessageIdAndStatusIn(
+            UUID reporterUid, UUID messageId, java.util.Collection<MessageReportStatus> statuses);
 
     /** Row lock so two admins (or a double click) cannot handle the same report twice. */
     @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)

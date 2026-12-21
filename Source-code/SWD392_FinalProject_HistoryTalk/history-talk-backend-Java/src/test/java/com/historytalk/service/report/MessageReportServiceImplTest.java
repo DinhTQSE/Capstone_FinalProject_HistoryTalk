@@ -12,6 +12,7 @@ import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.report.MessageReport;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.UserRepository;
@@ -31,6 +32,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -132,6 +135,34 @@ class MessageReportServiceImplTest {
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    void anAnswerCannotBeReportedAgainWhileTheEarlierReportIsOpen() {
+        User student = user(UserRole.SCHOOL_STUDENT, school);
+        Message answer = answerIn(student);
+        when(messageReportRepository.existsByReporter_UidAndMessage_MessageIdAndStatusIn(
+                eq(student.getUid()), eq(answer.getMessageId()), any())).thenReturn(true);
+
+        assertThrows(DataConflictException.class, () -> service.createReport(new UserPrincipal(student), reportOf(answer)));
+        verify(messageReportRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void anAnswerCanBeReportedAgainOnceTheEarlierReportIsClosed() {
+        User student = user(UserRole.SCHOOL_STUDENT, school);
+        Message answer = answerIn(student);
+        when(messageReportRepository.existsByReporter_UidAndMessage_MessageIdAndStatusIn(
+                eq(student.getUid()), eq(answer.getMessageId()),
+                argThat(statuses -> statuses.contains(MessageReportStatus.PENDING_SCHOOL)
+                        && statuses.contains(MessageReportStatus.PENDING_SYSTEM)
+                        && !statuses.contains(MessageReportStatus.RESOLVED)
+                        && !statuses.contains(MessageReportStatus.REJECTED)))).thenReturn(false);
+        when(messageReportRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+        MessageReportResponse report = service.createReport(new UserPrincipal(student), reportOf(answer));
+
+        assertEquals(MessageReportStatus.PENDING_SCHOOL, report.getStatus());
     }
 
     @Test

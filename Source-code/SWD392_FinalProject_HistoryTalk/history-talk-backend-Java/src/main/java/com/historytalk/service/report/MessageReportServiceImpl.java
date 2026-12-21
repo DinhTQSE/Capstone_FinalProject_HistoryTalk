@@ -41,6 +41,8 @@ public class MessageReportServiceImpl implements MessageReportService {
     private static final String RESOLVE = "RESOLVE";
     private static final String REJECT = "REJECT";
     private static final String ESCALATE = "ESCALATE";
+    private static final List<MessageReportStatus> OPEN = List.of(MessageReportStatus.PENDING_SCHOOL, MessageReportStatus.PENDING_SYSTEM);
+    private static final String STILL_OPEN = "Báo lỗi trước của bạn cho câu trả lời này vẫn đang chờ xử lý.";
 
     private final MessageReportRepository messageReportRepository;
     private final MessageRepository messageRepository;
@@ -73,7 +75,7 @@ public class MessageReportServiceImpl implements MessageReportService {
         try {
             report = messageReportRepository.saveAndFlush(report);
         } catch (DataIntegrityViolationException e) {
-            throw new DataConflictException("Bạn đã báo lỗi câu trả lời này rồi.");
+            throw new DataConflictException(STILL_OPEN);
         }
         log.info("Message report {} created by {} ({})", report.getId(), reporter.getUid(), report.getStatus());
         return toResponse(report);
@@ -163,8 +165,9 @@ public class MessageReportServiceImpl implements MessageReportService {
         if (!Boolean.TRUE.equals(message.getIsFromAi())) {
             throw new InvalidRequestException("Chỉ có thể báo lỗi câu trả lời của nhân vật.");
         }
-        if (messageReportRepository.existsByReporter_UidAndMessage_MessageId(reporter.getUid(), messageId)) {
-            throw new DataConflictException("Bạn đã báo lỗi câu trả lời này rồi.");
+        // A closed report does not block a new one: the fix may not have worked
+        if (messageReportRepository.existsByReporter_UidAndMessage_MessageIdAndStatusIn(reporter.getUid(), messageId, OPEN)) {
+            throw new DataConflictException(STILL_OPEN);
         }
 
         report.setMessage(message);
