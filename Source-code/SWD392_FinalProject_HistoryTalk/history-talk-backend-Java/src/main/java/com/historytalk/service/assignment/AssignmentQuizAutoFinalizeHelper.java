@@ -127,13 +127,9 @@ public class AssignmentQuizAutoFinalizeHelper {
     }
 
     private int resolveTimeLimitSeconds(Assignment assignment) {
-        if (assignment.getTimeLimitSeconds() != null) {
-            return assignment.getTimeLimitSeconds();
-        }
-        return Optional.ofNullable(assignment.getTargetId())
-                .flatMap(quizRepository::findById)
-                .map(Quiz::getTimeLimitSeconds)
-                .orElse(DEFAULT_QUIZ_TIME_LIMIT_SECONDS);
+        return assignment.getTimeLimitSeconds() != null
+                ? assignment.getTimeLimitSeconds()
+                : DEFAULT_QUIZ_TIME_LIMIT_SECONDS;
     }
 
     /** Closes a submission whose timed session is over; the caller saves it. */

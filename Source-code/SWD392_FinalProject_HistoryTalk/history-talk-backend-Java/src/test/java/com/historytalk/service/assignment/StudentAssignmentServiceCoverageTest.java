@@ -132,7 +132,7 @@ class StudentAssignmentServiceCoverageTest {
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1)).status(AssignmentStatus.ACTIVE).build();
         Assignment aQuiz = Assignment.builder().id(UUID.randomUUID()).classroom(classroom).title("Quiz")
                 .assignmentType(AssignmentType.QUIZ_TEST).targetId(quizId)
-                .status(AssignmentStatus.ACTIVE).build();
+                .timeLimitSeconds(900).status(AssignmentStatus.ACTIVE).build();
 
         AssignmentSubmission s1 = AssignmentSubmission.builder().id(UUID.randomUUID()).assignment(aCtx)
                 .student(student).status(SubmissionStatus.NOT_STARTED).build();
@@ -148,9 +148,7 @@ class StudentAssignmentServiceCoverageTest {
         when(characterRepository.findAllById(List.of(charId)))
                 .thenReturn(List.of(Character.builder().characterId(charId).name("Ngô Quyền").build()));
         when(quizRepository.findAllById(List.of(quizId)))
-                .thenReturn(List.of(Quiz.builder().quizId(quizId).title("Kiểm tra 15p").timeLimitSeconds(900).build()));
-        when(quizRepository.findById(quizId))
-                .thenReturn(Optional.of(Quiz.builder().quizId(quizId).title("Kiểm tra 15p").timeLimitSeconds(900).build()));
+                .thenReturn(List.of(Quiz.builder().quizId(quizId).title("Kiểm tra 15p").build()));
 
         PaginatedResponse<StudentAssignmentResponse> resp =
                 service.getMyAssignments(classroom.getId(), null, pageable, principal);

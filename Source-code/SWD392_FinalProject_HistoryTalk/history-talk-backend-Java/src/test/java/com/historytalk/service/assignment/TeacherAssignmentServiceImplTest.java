@@ -837,17 +837,18 @@ class TeacherAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("Tạo bài tập QUIZ_TEST: response tự đọc timeLimitSeconds từ bộ đề Quiz")
-    void testQuizAssignment_ReturnsTimeLimitSecondsFromQuiz() {
+    @DisplayName("Tạo bài tập QUIZ_TEST: dùng timeLimitSeconds của assignment, không phụ thuộc bộ đề và không chặn deadline ngắn")
+    void testQuizAssignment_UsesAssignmentTimeLimitAndAllowsShortDeadline() {
         UUID quizId = UUID.randomUUID();
-        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").isPublished(true).timeLimitSeconds(900).build();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").isPublished(true).timeLimitSeconds(1800).build();
 
         CreateAssignmentRequest validReq = CreateAssignmentRequest.builder()
                 .classId(classroomId)
-                .title("Kiểm tra 15 phút Chiến dịch Điện Biên Phủ")
+                .title("Kiểm tra 1 phút Chiến dịch Điện Biên Phủ")
                 .assignmentType(AssignmentType.QUIZ_TEST)
                 .targetId(quizId)
-                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(2))
+                .timeLimitSeconds(60)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusSeconds(120))
                 .build();
 
         when(classroomRepository.findByIdAndSchoolIdAndDeletedAtIsNull(classroomId, schoolId)).thenReturn(Optional.of(classroom));
@@ -861,7 +862,18 @@ class TeacherAssignmentServiceImplTest {
         when(classStudentRepository.findEnrolledStudentUids(classroomId)).thenReturn(List.of());
 
         TeacherAssignmentResponse created = teacherAssignmentService.createAssignment(validReq, teacherPrincipal);
-        assertEquals(900, created.getTimeLimitSeconds());
+        assertEquals(60, created.getTimeLimitSeconds());
+
+        // Bỏ trống timeLimitSeconds -> dùng mặc định 900s (không lấy 1800s từ quiz) và vẫn cho deadline cách 2 phút
+        CreateAssignmentRequest defaultReq = CreateAssignmentRequest.builder()
+                .classId(classroomId)
+                .title("Kiểm tra mặc định")
+                .assignmentType(AssignmentType.QUIZ_TEST)
+                .targetId(quizId)
+                .deadline(LocalDateTime.now(ZoneOffset.UTC).plusSeconds(120))
+                .build();
+        TeacherAssignmentResponse createdDefault = teacherAssignmentService.createAssignment(defaultReq, teacherPrincipal);
+        assertEquals(900, createdDefault.getTimeLimitSeconds());
     }
 
     @Test

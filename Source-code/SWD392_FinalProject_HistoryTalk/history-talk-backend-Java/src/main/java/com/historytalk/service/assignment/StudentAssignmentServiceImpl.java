@@ -353,19 +353,6 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
                     throw new InvalidRequestException("Phiên làm bài Quiz này chưa hoàn thành nộp bài");
                 }
 
-                Integer effectiveTimeLimit = assignment.getTimeLimitSeconds() != null
-                        ? assignment.getTimeLimitSeconds()
-                        : (quizSession.getQuiz() != null && quizSession.getQuiz().getTimeLimitSeconds() != null
-                                ? quizSession.getQuiz().getTimeLimitSeconds()
-                                : getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId()));
-                if (effectiveTimeLimit != null
-                        && (quizSession.getLimitedTime() == null
-                            || quizSession.getLimitedTime() > effectiveTimeLimit)) {
-                    throw new InvalidRequestException(
-                            "Phiên làm bài Quiz không tuân thủ giới hạn thời gian của bài tập ("
-                                    + Math.max(1, effectiveTimeLimit / 60) + " phút)");
-                }
-
                 float correctAnswers = quizSession.getScore() != null ? quizSession.getScore() : 0.0f;
                 List<Question> activeQuestions = questionRepository != null
                         ? questionRepository.findActiveByQuizId(quizSession.getQuiz().getQuizId())
@@ -775,24 +762,7 @@ public class StudentAssignmentServiceImpl implements StudentAssignmentService {
         if (assignment.getAssignmentType() != AssignmentType.QUIZ_TEST) {
             return null;
         }
-        if (assignment.getTimeLimitSeconds() != null) {
-            return assignment.getTimeLimitSeconds();
-        }
-        return getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
-    }
-
-    private Integer getQuizTimeLimitSafely(AssignmentType type, UUID targetId) {
-        if (type != AssignmentType.QUIZ_TEST || targetId == null || quizRepository == null) {
-            return null;
-        }
-        try {
-            return quizRepository.findById(targetId)
-                    .map(com.historytalk.entity.quiz.Quiz::getTimeLimitSeconds)
-                    .orElse(null);
-        } catch (Exception e) {
-            log.warn("Could not resolve quiz timeLimitSeconds for targetId={}: {}", targetId, e.getMessage());
-            return null;
-        }
+        return assignment.getTimeLimitSeconds();
     }
 
     private String getTargetTitleSafely(AssignmentType type, UUID targetId) {

@@ -1098,13 +1098,12 @@ class StudentAssignmentServiceImplTest {
     }
 
     @Test
-    @DisplayName("QUIZ_TEST có timeLimitSeconds: chặn nộp phiên Quiz không có limitedTime hoặc vượt giới hạn, chấp nhận phiên đúng hạn")
-    void testSubmitAssignment_QuizTest_EnforcesTimeLimitSeconds() {
+    @DisplayName("QUIZ_TEST: không chặn mismatch thời gian giữa phiên Quiz đã đóng và bài tập khi nộp bài")
+    void testSubmitAssignment_QuizTest_AcceptsCompletedSessionWithoutTimeLimitMismatch() {
         UUID quizId = UUID.randomUUID();
-        UUID badSessionId = UUID.randomUUID();
-        UUID goodSessionId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
 
-        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").timeLimitSeconds(900).build();
+        Quiz quiz = Quiz.builder().quizId(quizId).title("Kiểm tra 15 phút").timeLimitSeconds(60).build();
         Question q1 = Question.builder().questionId(UUID.randomUUID()).build();
         Question q2 = Question.builder().questionId(UUID.randomUUID()).build();
 
@@ -1112,6 +1111,7 @@ class StudentAssignmentServiceImplTest {
                 .id(assignmentId)
                 .assignmentType(AssignmentType.QUIZ_TEST)
                 .targetId(quizId)
+                .timeLimitSeconds(900)
                 .deadline(LocalDateTime.now(ZoneOffset.UTC).plusDays(1))
                 .status(AssignmentStatus.ACTIVE)
                 .build();
@@ -1122,8 +1122,8 @@ class StudentAssignmentServiceImplTest {
                 .status(SubmissionStatus.IN_PROGRESS)
                 .build();
 
-        QuizSession unlimitedSession = QuizSession.builder()
-                .sessionId(badSessionId)
+        QuizSession completedSession = QuizSession.builder()
+                .sessionId(sessionId)
                 .quiz(quiz)
                 .user(student)
                 .limitedTime(null)
@@ -1132,37 +1132,15 @@ class StudentAssignmentServiceImplTest {
                 .score(2.0f)
                 .build();
 
-        QuizSession timedSession = QuizSession.builder()
-                .sessionId(goodSessionId)
-                .quiz(quiz)
-                .user(student)
-                .limitedTime(900)
-                .startTime(LocalDateTime.now(ZoneOffset.UTC).minusMinutes(5))
-                .endTime(LocalDateTime.now(ZoneOffset.UTC))
-                .score(2.0f)
-                .build();
-
-        submission.setQuizSession(unlimitedSession);
+        submission.setQuizSession(completedSession);
         when(assignmentSubmissionRepository.findByAssignmentIdAndStudentUid(assignmentId, studentUid))
                 .thenReturn(Optional.of(submission));
-        when(quizSessionRepository.findBySessionId(badSessionId)).thenReturn(Optional.of(unlimitedSession));
-
-        // 1. Phiên không giới hạn thời gian -> bị chặn
-        InvalidRequestException ex = assertThrows(InvalidRequestException.class, () ->
-                studentAssignmentService.submitAssignment(
-                        assignmentId,
-                        SubmitAssignmentRequest.builder().quizSessionId(badSessionId).build(),
-                        studentPrincipal));
-        assertTrue(ex.getMessage().contains("giới hạn thời gian"));
-
-        // 2. Phiên có limitedTime = 900 <= 900 -> nộp thành công
-        submission.setQuizSession(timedSession);
-        when(quizSessionRepository.findBySessionId(goodSessionId)).thenReturn(Optional.of(timedSession));
+        when(quizSessionRepository.findBySessionId(sessionId)).thenReturn(Optional.of(completedSession));
         when(questionRepository.findActiveByQuizId(quizId)).thenReturn(List.of(q1, q2));
 
         StudentSubmissionResponse resp = studentAssignmentService.submitAssignment(
                 assignmentId,
-                SubmitAssignmentRequest.builder().quizSessionId(goodSessionId).build(),
+                SubmitAssignmentRequest.builder().quizSessionId(sessionId).build(),
                 studentPrincipal);
         assertEquals(SubmissionStatus.SUBMITTED, resp.getStatus());
         assertEquals(new BigDecimal("10.00"), resp.getScore());

@@ -111,14 +111,10 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
 
         Integer quizTimeLimitSeconds = null;
         if (request.getAssignmentType() == AssignmentType.QUIZ_TEST) {
-            Integer resolved = request.getTimeLimitSeconds() != null
+            int resolved = request.getTimeLimitSeconds() != null
                     ? request.getTimeLimitSeconds()
-                    : getQuizTimeLimitSafely(request.getAssignmentType(), request.getTargetId());
-            if (resolved == null) {
-                resolved = DEFAULT_QUIZ_TIME_LIMIT_SECONDS;
-            }
+                    : DEFAULT_QUIZ_TIME_LIMIT_SECONDS;
             validateQuizTimeLimitSeconds(resolved);
-            validateDeadlineFitsQuizTimeLimit(nowUtc, request.getDeadline(), resolved);
             quizTimeLimitSeconds = resolved;
         }
 
@@ -279,11 +275,7 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                     }
                 }
                 Integer quizTimeLimit = a.getAssignmentType() == AssignmentType.QUIZ_TEST
-                        ? (a.getTimeLimitSeconds() != null
-                                ? a.getTimeLimitSeconds()
-                                : (a.getTargetId() != null
-                                        ? Optional.ofNullable(quizEntityMap.get(a.getTargetId())).map(Quiz::getTimeLimitSeconds).orElse(null)
-                                        : null))
+                        ? a.getTimeLimitSeconds()
                         : null;
 
                 return TeacherAssignmentResponse.builder()
@@ -441,12 +433,6 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                 throw new InvalidRequestException("Hạn nộp mới phải ở tương lai");
             }
             validateDeadlineWithinSchoolYear(classroom, schoolId, newDeadline);
-            if (assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
-                Integer effectiveLimit = resolveEffectiveTimeLimit(assignment);
-                if (effectiveLimit != null) {
-                    validateDeadlineFitsQuizTimeLimit(nowUtc, newDeadline, effectiveLimit);
-                }
-            }
             assignment.setDeadline(newDeadline);
 
             if (newDeadline.isAfter(oldDeadline)) {
@@ -458,11 +444,6 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
                         assignmentSubmissionRepository.save(sub);
                     }
                 }
-            }
-        } else if (request.getTimeLimitSeconds() != null && assignment.getAssignmentType() == AssignmentType.QUIZ_TEST) {
-            Integer effectiveLimit = resolveEffectiveTimeLimit(assignment);
-            if (effectiveLimit != null && assignment.getDeadline() != null) {
-                validateDeadlineFitsQuizTimeLimit(nowUtc, assignment.getDeadline(), effectiveLimit);
             }
         }
 
@@ -867,35 +848,11 @@ public class TeacherAssignmentServiceImpl implements TeacherAssignmentService {
         }
     }
 
-    private void validateDeadlineFitsQuizTimeLimit(LocalDateTime nowUtc, LocalDateTime deadline, int timeLimitSeconds) {
-        long availableSeconds = Duration.between(nowUtc, deadline).getSeconds();
-        if (availableSeconds < timeLimitSeconds) {
-            int minutes = Math.max(1, (int) Math.ceil(timeLimitSeconds / 60.0));
-            throw new InvalidRequestException(
-                    "Hạn nộp bài phải cách thời điểm hiện tại ít nhất bằng thời gian làm bài (" + minutes + " phút)");
-        }
-    }
-
     private Integer resolveEffectiveTimeLimit(Assignment assignment) {
         if (assignment.getAssignmentType() != AssignmentType.QUIZ_TEST) {
             return null;
         }
-        if (assignment.getTimeLimitSeconds() != null) {
-            return assignment.getTimeLimitSeconds();
-        }
-        return getQuizTimeLimitSafely(assignment.getAssignmentType(), assignment.getTargetId());
-    }
-
-    private Integer getQuizTimeLimitSafely(AssignmentType type, UUID targetId) {
-        if (type != AssignmentType.QUIZ_TEST || targetId == null) {
-            return null;
-        }
-        try {
-            return quizRepository.findById(targetId).map(Quiz::getTimeLimitSeconds).orElse(null);
-        } catch (Exception e) {
-            log.warn("Could not resolve quiz timeLimitSeconds for id {}", targetId, e);
-            return null;
-        }
+        return assignment.getTimeLimitSeconds();
     }
 
     private boolean isContextBasedType(AssignmentType type) {
