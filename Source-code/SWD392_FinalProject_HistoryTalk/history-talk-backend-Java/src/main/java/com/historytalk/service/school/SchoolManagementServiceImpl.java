@@ -8,7 +8,9 @@ import com.historytalk.dto.school.SchoolAdminResponse;
 import com.historytalk.dto.school.SchoolResponse;
 import com.historytalk.dto.school.SchoolTokenQuotaResponse;
 import com.historytalk.dto.school.UpdateSchoolAdminRequest;
+import com.historytalk.dto.school.UpdateSchoolRequest;
 import com.historytalk.entity.enums.EnterprisePackage;
+import com.historytalk.entity.enums.SchoolStatus;
 import com.historytalk.entity.enums.UserRole;
 import com.historytalk.entity.school.School;
 import com.historytalk.entity.user.User;
@@ -125,7 +127,17 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
     public SchoolResponse createSchool(CreateSchoolRequest request) {
         String finalSchoolCode = resolveOrGenerateSchoolCode(request.getSchoolCode(), request.getName(), request.getAddress());
 
-        int totalQuota = resolvePackageTokens(request.getPackageType());
+        int totalQuota;
+        Integer baseCustomQuota = null;
+        if (request.getPackageType() == EnterprisePackage.ENTERPRISE_CUSTOM) {
+            if (request.getCustomTokenQuota() == null || request.getCustomTokenQuota() <= 0) {
+                throw new InvalidRequestException("Gói tùy chỉnh yêu cầu nhập quỹ token năm học lớn hơn 0");
+            }
+            totalQuota = request.getCustomTokenQuota();
+            baseCustomQuota = totalQuota;
+        } else {
+            totalQuota = resolvePackageTokens(request.getPackageType());
+        }
         java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
         int academicStartYear = today.getMonthValue() >= 6 ? today.getYear() : today.getYear() - 1;
 
@@ -144,18 +156,25 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
         java.time.LocalDate subEnd = hasEnd
                 ? request.getSubscriptionEndDate()
                 : java.time.LocalDate.of(academicStartYear + 1, 5, 31);
-        int defaultDailyQuota = request.getPackageType() != null ? request.getPackageType().getDefaultDailyQuota() : 5000;
-        int defaultDailyTeacherQuota = request.getPackageType() != null ? request.getPackageType().getDefaultDailyTeacherQuota() : 5000;
+        int defaultDailyQuota = request.getDefaultDailyStudentQuota() != null
+                ? request.getDefaultDailyStudentQuota()
+                : (request.getPackageType() != null ? request.getPackageType().getDefaultDailyQuota() : 5000);
+        int defaultDailyTeacherQuota = request.getDefaultDailyTeacherQuota() != null
+                ? request.getDefaultDailyTeacherQuota()
+                : (request.getPackageType() != null ? request.getPackageType().getDefaultDailyTeacherQuota() : 5000);
 
         School school = School.builder()
                 .name(request.getName().trim())
                 .schoolCode(finalSchoolCode)
-                .address(request.getAddress() != null ? request.getAddress().trim() : null)
+                .address(request.getAddress() != null && !request.getAddress().isBlank() ? request.getAddress().trim() : null)
                 .contactEmail(request.getContactEmail().trim().toLowerCase())
-                .contactPhone(request.getContactPhone() != null ? request.getContactPhone().trim() : null)
+                .contactPhone(request.getContactPhone() != null && !request.getContactPhone().isBlank() ? request.getContactPhone().trim() : null)
                 .packageType(request.getPackageType())
                 .totalSchoolTokenQuota(totalQuota)
                 .unallocatedTokenQuota(totalQuota)
+                .baseCustomTokenQuota(baseCustomQuota)
+                .maxStudents(request.getMaxStudents())
+                .maxTeachers(request.getMaxTeachers())
                 .subscriptionStartDate(subStart)
                 .subscriptionEndDate(subEnd)
                 .renewedForNextYear(false)
@@ -178,6 +197,38 @@ public class SchoolManagementServiceImpl implements SchoolManagementService {
         School school = schoolRepository.findById(schoolId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
         return mapToSchoolResponse(school);
+    }
+
+    @Override
+    @Transactional
+    public SchoolResponse updateSchool(UUID schoolId, UpdateSchoolRequest request) {
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
+        school.setName(request.getName().trim());
+        school.setAddress(request.getAddress() != null && !request.getAddress().isBlank()
+                ? request.getAddress().trim()
+                : null);
+        school.setContactEmail(request.getContactEmail().trim().toLowerCase());
+        school.setContactPhone(request.getContactPhone() != null && !request.getContactPhone().isBlank()
+                ? request.getContactPhone().trim()
+                : null);
+        School saved = schoolRepository.save(school);
+        log.info("Updated school info: {} ({})", saved.getName(), saved.getSchoolCode());
+        return mapToSchoolResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public SchoolResponse updateSchoolStatus(UUID schoolId, SchoolStatus status) {
+        if (status == null || status == SchoolStatus.EXPIRED) {
+            throw new InvalidRequestException("Chỉ có thể chuyển trạng thái trường sang ACTIVE, SUSPENDED hoặc INACTIVE");
+        }
+        School school = schoolRepository.findById(schoolId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học với ID: " + schoolId));
+        school.setStatus(status);
+        School saved = schoolRepository.save(school);
+        log.info("Updated school {} ({}) status to {}", saved.getName(), saved.getSchoolCode(), status);
+        return mapToSchoolResponse(saved);
     }
 
     @Override

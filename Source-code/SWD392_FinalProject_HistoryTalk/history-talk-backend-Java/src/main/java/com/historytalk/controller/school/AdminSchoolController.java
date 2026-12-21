@@ -10,6 +10,8 @@ import com.historytalk.dto.school.SchoolAdminResponse;
 import com.historytalk.dto.school.SchoolResponse;
 import com.historytalk.dto.school.UpdateSchoolAdminRequest;
 import com.historytalk.dto.school.UpdateSchoolAdminStatusRequest;
+import com.historytalk.dto.school.UpdateSchoolRequest;
+import com.historytalk.dto.school.UpdateSchoolStatusRequest;
 import com.historytalk.entity.enums.SchoolStatus;
 import com.historytalk.service.school.SchoolManagementService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -75,6 +77,26 @@ public class AdminSchoolController {
     public ResponseEntity<ApiResponse<SchoolResponse>> getSchoolById(@PathVariable UUID id) {
         SchoolResponse response = schoolManagementService.getSchoolById(id);
         return ResponseEntity.ok(ApiResponse.success(response, "Lấy chi tiết trường học thành công"));
+    }
+
+    @PutMapping("/schools/{id}")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    @Operation(summary = "Update school basic info (System Admin)")
+    public ResponseEntity<ApiResponse<SchoolResponse>> updateSchool(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateSchoolRequest request) {
+        SchoolResponse response = schoolManagementService.updateSchool(id, request);
+        return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật thông tin trường học thành công"));
+    }
+
+    @PatchMapping("/schools/{id}/status")
+    @PreAuthorize("hasRole('SYSTEM_ADMIN')")
+    @Operation(summary = "Update school operational status (ACTIVE / SUSPENDED / INACTIVE)")
+    public ResponseEntity<ApiResponse<SchoolResponse>> updateSchoolStatus(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateSchoolStatusRequest request) {
+        SchoolResponse response = schoolManagementService.updateSchoolStatus(id, request.getStatus());
+        return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật trạng thái trường học thành công"));
     }
 
     @PostMapping("/school-admins")

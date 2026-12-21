@@ -142,16 +142,26 @@ class SchoolManagementServiceCoverageTest {
 
     @Test
     void createSchool_acronymAndLocationFallbacksAndCustomOrNullPackage() {
-        // Null address + single-letter name + ENTERPRISE_CUSTOM
-        CreateSchoolRequest r1 = CreateSchoolRequest.builder()
+        // Null address + single-letter name + ENTERPRISE_CUSTOM requires customTokenQuota > 0
+        CreateSchoolRequest r1Invalid = CreateSchoolRequest.builder()
                 .name("A")
                 .address(null)
                 .contactEmail("a@e.vn")
                 .packageType(EnterprisePackage.ENTERPRISE_CUSTOM)
                 .build();
+        assertThatThrownBy(() -> service.createSchool(r1Invalid))
+                .isInstanceOf(InvalidRequestException.class);
+
+        CreateSchoolRequest r1 = CreateSchoolRequest.builder()
+                .name("A")
+                .address(null)
+                .contactEmail("a@e.vn")
+                .packageType(EnterprisePackage.ENTERPRISE_CUSTOM)
+                .customTokenQuota(25_000_000)
+                .build();
         SchoolResponse resp1 = service.createSchool(r1);
         assertThat(resp1.getSchoolCode()).isEqualTo("ASC");
-        assertThat(resp1.getTotalSchoolTokenQuota()).isEqualTo(0);
+        assertThat(resp1.getTotalSchoolTokenQuota()).isEqualTo(25_000_000);
 
         // Province alias in earlier segment (not last segment) + null packageType
         CreateSchoolRequest r2 = CreateSchoolRequest.builder()

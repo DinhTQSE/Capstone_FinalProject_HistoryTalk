@@ -119,6 +119,16 @@ public class ClassroomServiceImpl implements ClassroomService {
         if (!"ARCHIVED".equals(sourceClass.getStatus())) {
             throw new InvalidRequestException("Chỉ có thể lên lớp từ lớp đã lưu trữ (ARCHIVED)");
         }
+        if (request.getAcademicYear() == null
+                || (sourceClass.getAcademicYear() != null && request.getAcademicYear() <= sourceClass.getAcademicYear())) {
+            throw new InvalidRequestException(
+                    "Năm học của lớp mới phải lớn hơn năm học của lớp nguồn (" + sourceClass.getAcademicYear() + ")");
+        }
+        if (request.getGradeLevel() == null
+                || (sourceClass.getGradeLevel() != null && request.getGradeLevel() < sourceClass.getGradeLevel())) {
+            throw new InvalidRequestException(
+                    "Khối lớp mới không được thấp hơn khối lớp nguồn (Khối " + sourceClass.getGradeLevel() + ")");
+        }
 
         Classroom saved = createAndSaveClassroom(
                 schoolId,

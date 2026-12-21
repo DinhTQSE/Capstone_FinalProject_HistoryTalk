@@ -2,6 +2,8 @@ package com.historytalk.dto.school;
 
 import com.historytalk.entity.enums.EnterprisePackage;
 import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -47,4 +49,23 @@ public class CreateSchoolRequest {
     private LocalDate subscriptionStartDate;
 
     private LocalDate subscriptionEndDate;
+
+    @Min(value = 1, message = "Quỹ token tùy chỉnh phải lớn hơn 0")
+    private Integer customTokenQuota;
+
+    @Min(value = 1, message = "Số học sinh tối đa phải lớn hơn 0")
+    @Max(value = 50000, message = "Số học sinh tối đa không vượt quá 50.000")
+    private Integer maxStudents;
+
+    @Min(value = 1, message = "Số giáo viên tối đa phải lớn hơn 0")
+    @Max(value = 5000, message = "Số giáo viên tối đa không vượt quá 5.000")
+    private Integer maxTeachers;
+
+    @Min(value = 100, message = "Hạn mức ngày học sinh tối thiểu 100 token")
+    @Max(value = 1000000, message = "Hạn mức ngày học sinh tối đa 1.000.000 token")
+    private Integer defaultDailyStudentQuota;
+
+    @Min(value = 100, message = "Hạn mức ngày giáo viên tối thiểu 100 token")
+    @Max(value = 1000000, message = "Hạn mức ngày giáo viên tối đa 1.000.000 token")
+    private Integer defaultDailyTeacherQuota;
 }

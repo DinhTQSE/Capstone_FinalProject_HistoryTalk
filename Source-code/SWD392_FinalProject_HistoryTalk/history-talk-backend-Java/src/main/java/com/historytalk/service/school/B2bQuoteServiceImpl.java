@@ -4,6 +4,7 @@ import com.historytalk.dto.PaginatedResponse;
 import com.historytalk.dto.school.CreateSchoolAdminRequest;
 import com.historytalk.dto.school.SchoolAdminResponse;
 import com.historytalk.dto.school.SchoolResponse;
+import com.historytalk.dto.school.quote.ApproveB2bQuoteRequest;
 import com.historytalk.dto.school.quote.ApproveB2bQuoteResponse;
 import com.historytalk.dto.school.quote.B2bPlanCatalogResponse;
 import com.historytalk.dto.school.quote.B2bQuoteCalculationResponse;
@@ -433,6 +434,12 @@ public class B2bQuoteServiceImpl implements B2bQuoteService {
     @Override
     @Transactional
     public ApproveB2bQuoteResponse approveQuoteAndProvisionSchool(UUID quoteId, UUID adminUid) {
+        return approveQuoteAndProvisionSchool(quoteId, adminUid, null);
+    }
+
+    @Override
+    @Transactional
+    public ApproveB2bQuoteResponse approveQuoteAndProvisionSchool(UUID quoteId, UUID adminUid, ApproveB2bQuoteRequest request) {
         B2bQuoteRequest quote = quoteRequestRepository.findById(quoteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy yêu cầu báo giá B2B với ID: " + quoteId));
 
@@ -443,6 +450,7 @@ public class B2bQuoteServiceImpl implements B2bQuoteService {
             throw new InvalidRequestException("Không thể duyệt yêu cầu báo giá đã bị từ chối");
         }
 
+        int exactPool = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, quote.getTotalTokenPool() != null ? quote.getTotalTokenPool() : 1L));
         SchoolResponse createdSchool = schoolManagementService.createSchool(
                 com.historytalk.dto.school.CreateSchoolRequest.builder()
                         .name(quote.getSchoolName())
@@ -451,6 +459,11 @@ public class B2bQuoteServiceImpl implements B2bQuoteService {
                         .contactEmail(quote.getContactEmail())
                         .contactPhone(quote.getContactPhone())
                         .packageType(quote.getSelectedPackage())
+                        .customTokenQuota(quote.getSelectedPackage() == EnterprisePackage.ENTERPRISE_CUSTOM ? exactPool : null)
+                        .maxStudents(quote.getNumberOfStudents())
+                        .maxTeachers(quote.getNumberOfTeachers())
+                        .defaultDailyStudentQuota(quote.getStudentDailyTokenLimit())
+                        .defaultDailyTeacherQuota(quote.getTeacherDailyTokenLimit())
                         .subscriptionStartDate(quote.getSubscriptionStartDate())
                         .subscriptionEndDate(quote.getSubscriptionEndDate())
                         .localHistoryPolicyAccepted(true)
@@ -459,7 +472,6 @@ public class B2bQuoteServiceImpl implements B2bQuoteService {
         // Override the school's token pool, daily limits, and max student/teacher caps with the exact quote values
         School schoolEntity = schoolRepository.findById(createdSchool.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy trường học đã được khởi tạo"));
-        int exactPool = (int) Math.min(Integer.MAX_VALUE, quote.getTotalTokenPool());
         schoolEntity.setTotalSchoolTokenQuota(exactPool);
         schoolEntity.setUnallocatedTokenQuota(exactPool);
         schoolEntity.setBaseCustomTokenQuota(exactPool);
@@ -487,13 +499,23 @@ public class B2bQuoteServiceImpl implements B2bQuoteService {
         createdSchool.setSubscriptionStartDate(schoolEntity.getSubscriptionStartDate());
         createdSchool.setSubscriptionEndDate(schoolEntity.getSubscriptionEndDate());
 
-        String fullName = (quote.getLastName() + " " + quote.getFirstName()).trim();
+        String defaultFullName = (quote.getLastName() + " " + quote.getFirstName()).trim();
+        String adminFullName = (request != null && request.getAdminFullName() != null && !request.getAdminFullName().isBlank())
+                ? request.getAdminFullName().trim()
+                : defaultFullName;
+        String adminEmail = (request != null && request.getAdminEmail() != null && !request.getAdminEmail().isBlank())
+                ? request.getAdminEmail().trim().toLowerCase()
+                : quote.getContactEmail();
+        String adminPhone = (request != null && request.getAdminPhone() != null && !request.getAdminPhone().isBlank())
+                ? request.getAdminPhone().trim()
+                : quote.getContactPhone();
+
         SchoolAdminResponse schoolAdmin = schoolManagementService.createSchoolAdmin(
                 CreateSchoolAdminRequest.builder()
                         .schoolId(createdSchool.getId())
-                        .fullName(fullName)
-                        .email(quote.getContactEmail())
-                        .phoneNumber(quote.getContactPhone())
+                        .fullName(adminFullName)
+                        .email(adminEmail)
+                        .phoneNumber(adminPhone)
                         .build());
 
         quote.setStatus(B2bQuoteStatus.APPROVED);

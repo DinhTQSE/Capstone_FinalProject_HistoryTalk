@@ -1,6 +1,7 @@
 package com.historytalk.service.school;
 
 import com.historytalk.dto.PaginatedResponse;
+import com.historytalk.dto.school.quote.ApproveB2bQuoteRequest;
 import com.historytalk.dto.school.quote.ApproveB2bQuoteResponse;
 import com.historytalk.dto.school.quote.B2bPlanCatalogResponse;
 import com.historytalk.dto.school.quote.B2bQuoteCalculationResponse;
@@ -28,4 +29,6 @@ public interface B2bQuoteService {
     B2bQuoteResponse updateQuoteStatus(UUID quoteId, UpdateB2bQuoteStatusRequest request, UUID adminUid);
 
     ApproveB2bQuoteResponse approveQuoteAndProvisionSchool(UUID quoteId, UUID adminUid);
+
+    ApproveB2bQuoteResponse approveQuoteAndProvisionSchool(UUID quoteId, UUID adminUid, ApproveB2bQuoteRequest request);
 }

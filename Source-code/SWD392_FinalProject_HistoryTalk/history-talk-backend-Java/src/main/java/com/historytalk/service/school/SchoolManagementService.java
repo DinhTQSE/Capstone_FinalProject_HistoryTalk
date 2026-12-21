@@ -8,6 +8,8 @@ import com.historytalk.dto.school.SchoolAdminResponse;
 import com.historytalk.dto.school.SchoolResponse;
 import com.historytalk.dto.school.SchoolTokenQuotaResponse;
 import com.historytalk.dto.school.UpdateSchoolAdminRequest;
+import com.historytalk.dto.school.UpdateSchoolRequest;
+import com.historytalk.entity.enums.SchoolStatus;
 import org.springframework.data.domain.Pageable;
 
 import java.util.UUID;
@@ -17,6 +19,10 @@ public interface SchoolManagementService {
     SchoolResponse createSchool(CreateSchoolRequest request);
 
     SchoolResponse getSchoolById(UUID schoolId);
+
+    SchoolResponse updateSchool(UUID schoolId, UpdateSchoolRequest request);
+
+    SchoolResponse updateSchoolStatus(UUID schoolId, SchoolStatus status);
 
     /**
      * A School Admin accepts the local-history content policy for their school (asked on first sign-in).
