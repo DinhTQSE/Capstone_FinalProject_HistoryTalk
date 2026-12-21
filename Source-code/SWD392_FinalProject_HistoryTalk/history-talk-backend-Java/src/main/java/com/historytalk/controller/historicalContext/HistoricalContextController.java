@@ -129,6 +129,22 @@ public class HistoricalContextController {
         ));
     }
     
+    /**
+     * DELETE /v1/historical-contexts/{contextId}/battle-map
+     * Remove the battle map only; the context and its pins stay
+     */
+    @DeleteMapping("/{contextId}/battle-map")
+    @PreAuthorize("hasRole('CONTENT_ADMIN')")
+    @SecurityRequirement(name = "bearerAuth")
+    @Operation(summary = "Delete the battle map of a historical context",
+               description = "Removes the battle map (image, sides, symbols, phases); the context, its characters and map pins stay. " +
+                       "Refused while a map-memory assignment that is not cancelled uses it (Content Admin only).")
+    public ResponseEntity<ApiResponse<?>> deleteBattleMap(@PathVariable String contextId) {
+        log.info("DELETE /v1/historical-contexts/{}/battle-map", contextId);
+        var response = contextService.deleteBattleMap(contextId, SecurityUtils.getRoleName());
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã xóa lược đồ trận đánh"));
+    }
+
         /**
          * DELETE /v1/historical-contexts/{contextId}
          * Delete a historical context

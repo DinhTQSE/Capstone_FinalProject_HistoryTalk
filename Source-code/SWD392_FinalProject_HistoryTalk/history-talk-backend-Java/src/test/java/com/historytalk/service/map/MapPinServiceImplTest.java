@@ -8,6 +8,7 @@ import com.historytalk.dto.map.UpdateMapPinRequest;
 import com.historytalk.entity.historicalContext.HistoricalContext;
 import com.historytalk.entity.map.MapPin;
 import com.historytalk.entity.user.User;
+import com.historytalk.exception.ForbiddenException;
 import com.historytalk.exception.ResourceNotFoundException;
 import com.historytalk.repository.HistoricalContextRepository;
 import com.historytalk.repository.MapPinRepository;
@@ -263,6 +264,130 @@ class MapPinServiceImplTest {
                 pin.getPinId().toString(), callerUuid.toString(), "TEACHER"))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(mapPinRepository, never()).delete(any());
+    }
+
+    @Test
+    void deletePin_teacherOnColleaguesPin_throwsForbidden() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        HistoricalContext context = schoolContext(school);
+        MapPin pin = pin(context, UUID.randomUUID(), "ADMIN");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+
+        assertThatThrownBy(() -> mapPinService.deletePin(context.getContextId().toString(),
+                pin.getPinId().toString(), teacher.getUid().toString(), "TEACHER"))
+                .isInstanceOf(ForbiddenException.class);
+        verify(mapPinRepository, never()).delete(any());
+    }
+
+    @Test
+    void deletePin_teacherOnOwnOfficialPin_deletes() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        HistoricalContext context = schoolContext(school);
+        MapPin pin = pin(context, teacher.getUid(), "ADMIN");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+
+        mapPinService.deletePin(context.getContextId().toString(), pin.getPinId().toString(),
+                teacher.getUid().toString(), "TEACHER");
+
+        verify(mapPinRepository).delete(pin);
+    }
+
+    @Test
+    void deletePin_contentAdminOnAnotherAdminsPin_deletes() {
+        HistoricalContext context = context(true, null);
+        MapPin pin = pin(context, UUID.randomUUID(), "ADMIN");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+
+        mapPinService.deletePin(context.getContextId().toString(), pin.getPinId().toString(),
+                UUID.randomUUID().toString(), "CONTENT_ADMIN");
+
+        verify(mapPinRepository).delete(pin);
+    }
+
+    @Test
+    void createPin_teacherOnColleaguesContext_throwsForbidden() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        HistoricalContext context = schoolContext(school);
+        context.setCreatedBy(User.builder().uid(UUID.randomUUID()).build());
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+
+        assertThatThrownBy(() -> mapPinService.createPin(context.getContextId().toString(),
+                createRequest(), teacher.getUid().toString(), "TEACHER"))
+                .isInstanceOf(ForbiddenException.class);
+        verify(mapPinRepository, never()).save(any());
+    }
+
+    @Test
+    void createPin_teacherOnOwnContext_createsOfficialPin() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        HistoricalContext context = schoolContext(school);
+        context.setCreatedBy(teacher);
+        when(contextRepository.findById(context.getContextId())).thenReturn(Optional.of(context));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+        when(mapPinRepository.save(any(MapPin.class))).thenAnswer(inv -> {
+            MapPin saved = inv.getArgument(0);
+            saved.setPinId(UUID.randomUUID());
+            return saved;
+        });
+
+        MapPinResponse response = mapPinService.createPin(context.getContextId().toString(),
+                createRequest(), teacher.getUid().toString(), "TEACHER");
+
+        assertThat(response.getPinOwnerType()).isEqualTo("ADMIN");
+    }
+
+    @Test
+    void updatePin_teacherOnColleaguesContext_throwsForbidden() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        User colleague = User.builder().uid(UUID.randomUUID()).school(school).build();
+        HistoricalContext context = schoolContext(school);
+        context.setCreatedBy(colleague);
+        MapPin pin = pin(context, colleague.getUid(), "ADMIN");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+        UpdateMapPinRequest request = new UpdateMapPinRequest();
+        request.setLatitude(10.0);
+
+        assertThatThrownBy(() -> mapPinService.updatePin(context.getContextId().toString(),
+                pin.getPinId().toString(), request, teacher.getUid().toString(), "TEACHER"))
+                .isInstanceOf(ForbiddenException.class);
+        verify(mapPinRepository, never()).save(any());
+    }
+
+    @Test
+    void updatePin_teacherOnOwnContext_movesPin() {
+        School school = School.builder().id(UUID.randomUUID()).build();
+        User teacher = User.builder().uid(UUID.randomUUID()).school(school).build();
+        HistoricalContext context = schoolContext(school);
+        context.setCreatedBy(teacher);
+        MapPin pin = pin(context, teacher.getUid(), "ADMIN");
+        when(mapPinRepository.findByPinIdAndDeletedAtIsNull(pin.getPinId())).thenReturn(Optional.of(pin));
+        when(userRepository.findById(teacher.getUid())).thenReturn(Optional.of(teacher));
+        when(mapPinRepository.save(any(MapPin.class))).thenAnswer(inv -> inv.getArgument(0));
+        UpdateMapPinRequest request = new UpdateMapPinRequest();
+        request.setLatitude(10.0);
+
+        MapPinResponse response = mapPinService.updatePin(context.getContextId().toString(),
+                pin.getPinId().toString(), request, teacher.getUid().toString(), "TEACHER");
+
+        assertThat(response.getLatitude()).isEqualTo(10.0);
+    }
+
+    private HistoricalContext schoolContext(School school) {
+        return HistoricalContext.builder()
+                .contextId(UUID.randomUUID())
+                .isPublished(true)
+                .school(school)
+                .contentScope(ContentScope.SCHOOL_WIDE)
+                .build();
     }
 
     private CreateMapPinRequest createRequest() {

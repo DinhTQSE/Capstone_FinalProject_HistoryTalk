@@ -52,6 +52,9 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         private final com.historytalk.service.chat.AiServiceClient aiServiceClient;
         private final ContextCascadeRestorer contextCascadeRestorer;
         private final FeatureAccessService featureAccessService;
+
+        @org.springframework.beans.factory.annotation.Autowired(required = false)
+        private com.historytalk.repository.assignment.AssignmentRepository assignmentRepository;
     
     /**
      * Get all historical contexts with pagination and search
@@ -218,13 +221,7 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         if (request.getIsPublished() != null) {
             context.setIsPublished(request.getIsPublished());
         }
-        // battleMap: use a special sentinel check — only update when the key is
-        // explicitly present in the request (non-absent). Since Jackson maps
-        // absent JSON keys to null, we treat null as "do not change" here.
-        // To explicitly clear the battle map, the client sends {"battleMap": null}
-        // but because Jackson cannot distinguish absent from null for Object fields,
-        // we instead always apply the value when battleMap is provided.
-        // For now: if request supplies battleMap (even null), write it.
+        // battleMap: null (or an absent key) keeps the stored map; deleteBattleMap removes it.
         if (request.getBattleMap() != null) {
             context.setBattleMap(serializeBattleMap(request.getBattleMap()));
         }
@@ -238,6 +235,30 @@ public class HistoricalContextServiceImpl implements HistoricalContextService {
         return mapToResponse(updatedContext);
     }
     
+    @Override
+    @Transactional
+    public HistoricalContextResponse deleteBattleMap(String contextId, String userRole) {
+        HistoricalContext context = contextRepository.findById(UUID.fromString(contextId))
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bối cảnh lịch sử với ID: " + contextId));
+        if (!isStaffOrAdmin(userRole)) {
+            throw new InvalidRequestException("Bạn không có quyền cập nhật bối cảnh lịch sử này");
+        }
+        if (context.getSchool() != null) {
+            throw new ForbiddenException("Không thể chỉnh sửa bối cảnh nội bộ của trường qua endpoint hệ thống");
+        }
+        // Closed (ARCHIVED) assignments count too: students still compare their drawing with this map
+        if (assignmentRepository != null && assignmentRepository.existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
+                com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY, context.getContextId(),
+                com.historytalk.entity.enums.AssignmentStatus.CANCELLED)) {
+            throw new InvalidRequestException(
+                    "Không thể xóa lược đồ vì đang có bài tập thử thách trí nhớ bản đồ dùng nó (kể cả bài đã đóng). Bạn vẫn có thể soạn lược đồ mới thay thế.");
+        }
+        context.setBattleMap(null);
+        HistoricalContext saved = contextRepository.save(context);
+        log.info("Battle map of historical context {} deleted", contextId);
+        return mapToResponse(saved);
+    }
+
         /**
          * Delete a historical context (only creator or admin)
          */

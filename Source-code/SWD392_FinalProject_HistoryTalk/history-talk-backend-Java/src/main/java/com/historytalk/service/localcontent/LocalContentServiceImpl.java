@@ -239,6 +239,24 @@ public class LocalContentServiceImpl implements LocalContentService {
         return mapContextToResponse(ctx);
     }
 
+    @Override
+    @Transactional
+    public LocalContentResponse deleteLocalBattleMap(String contextId, UserPrincipal principal) {
+        School school = resolveSchool(principal);
+        User teacher = resolveUser(principal);
+        HistoricalContext ctx = findLocalContextOwned(contextId, school.getId(), teacher.getUid());
+
+        // Closed (ARCHIVED) assignments count too: students still compare their drawing with this map
+        ensureNotReferencedByAssignment(
+                com.historytalk.entity.enums.AssignmentType.BATTLE_MAP_MEMORY,
+                ctx.getContextId(),
+                "Không thể xóa lược đồ vì đang có bài tập thử thách trí nhớ bản đồ dùng nó (kể cả bài đã đóng). Bạn vẫn có thể soạn lược đồ mới thay thế.");
+        ctx.setBattleMap(null);
+        ctx = localContextRepo.save(ctx);
+        log.info("Teacher {} deleted the battle map of local context {}", teacher.getUid(), ctx.getContextId());
+        return mapContextToResponse(ctx);
+    }
+
     /**
      * A published local story must only show what its students can see: the context itself must be published, and
      * every narrator / speaker must be a published local character linked to the context whose scope covers the

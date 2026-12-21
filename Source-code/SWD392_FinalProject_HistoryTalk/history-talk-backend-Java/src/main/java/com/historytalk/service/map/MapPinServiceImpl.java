@@ -103,7 +103,8 @@ public class MapPinServiceImpl implements MapPinService {
         String pinOwnerType;
 
         if (canManageOfficialPins(role, callerId, context)) {
-            // Admin or school teacher/admin creates an educational ADMIN pin.
+            // Admin, or the teacher who wrote the school context, creates an educational ADMIN pin.
+            assertTeacherOwnsContext(context, callerId, role, "Bạn chỉ có thể ghim vị trí cho sự kiện do mình tạo");
             pinOwnerType = PIN_OWNER_ADMIN;
         } else if (isRegularUserRole(role)) {
             // Regular user creates a personal USER study pin.
@@ -158,6 +159,11 @@ public class MapPinServiceImpl implements MapPinService {
             if (!PIN_OWNER_ADMIN.equals(pin.getPinOwnerType())) {
                 throw new ResourceNotFoundException("Không tìm thấy map pin với ID: " + pinId);
             }
+            // Teachers of a school share its contexts, but not the right to delete each other's pins
+            if ("TEACHER".equalsIgnoreCase(role)
+                    && !pin.getCreatedBy().getUid().toString().equals(callerId)) {
+                throw new ForbiddenException("Bạn chỉ có thể xóa ghim do mình tạo");
+            }
         } else {
             assertContextOpenToLearners(pin.getHistoricalContext(), contextId, role);
             // Regular users can only delete their own USER pins
@@ -201,6 +207,8 @@ public class MapPinServiceImpl implements MapPinService {
             if (!PIN_OWNER_ADMIN.equals(pin.getPinOwnerType())) {
                 throw new ResourceNotFoundException("Không tìm thấy map pin với ID: " + pinId);
             }
+            assertTeacherOwnsContext(pin.getHistoricalContext(), callerId, role,
+                    "Bạn chỉ có thể sửa ghim của sự kiện do mình tạo");
         } else {
             assertContextOpenToLearners(pin.getHistoricalContext(), contextId, role);
             // Regular users can only update their own USER pins
@@ -349,6 +357,14 @@ public class MapPinServiceImpl implements MapPinService {
     private boolean canManageOfficialPins(String role, String callerId, HistoricalContext context) {
         return "CONTENT_ADMIN".equalsIgnoreCase(role)
                 || ("TEACHER".equalsIgnoreCase(role) && isEducationalManager(role, callerId, context));
+    }
+
+    /** Teachers read their colleagues' school-wide contexts but only place and change pins on their own, like its battle map. */
+    private void assertTeacherOwnsContext(HistoricalContext context, String callerId, String role, String message) {
+        if ("TEACHER".equalsIgnoreCase(role)
+                && (context.getCreatedBy() == null || !context.getCreatedBy().getUid().toString().equals(callerId))) {
+            throw new ForbiddenException(message);
+        }
     }
 
     private boolean isEducationalManager(String role, String callerId, HistoricalContext context) {

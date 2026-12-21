@@ -370,6 +370,42 @@ class LocalContentServiceCoverageTest {
     }
 
     @Test
+    void deleteLocalBattleMap_clearsOnlyTheMap_andIsRefusedWhileAssigned() {
+        UUID ctxId = UUID.randomUUID();
+        HistoricalContext ctx = newLocalContext(ctxId, teacher, ContentScope.CLASS_ONLY, true);
+        String name = ctx.getName();
+        ctx.setBattleMap("{\"version\":1}");
+        when(localContextRepo.findByIdAndSchool(ctxId, school.getId())).thenReturn(Optional.of(ctx));
+
+        when(assignmentRepository.existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
+                AssignmentType.BATTLE_MAP_MEMORY, ctxId, AssignmentStatus.CANCELLED)).thenReturn(true);
+        assertThatThrownBy(() -> service.deleteLocalBattleMap(ctxId.toString(), teacherPrincipal))
+                .isInstanceOf(InvalidRequestException.class);
+        assertThat(ctx.getBattleMap()).isNotNull();
+
+        when(assignmentRepository.existsByAssignmentTypeAndTargetIdAndStatusNotAndDeletedAtIsNull(
+                AssignmentType.BATTLE_MAP_MEMORY, ctxId, AssignmentStatus.CANCELLED)).thenReturn(false);
+        when(localContextRepo.save(any(HistoricalContext.class))).thenAnswer(inv -> inv.getArgument(0));
+        LocalContentResponse response = service.deleteLocalBattleMap(ctxId.toString(), teacherPrincipal);
+        assertThat(ctx.getBattleMap()).isNull();
+        assertThat(response.getBattleMap()).isNull();
+        assertThat(response.getName()).isEqualTo(name);
+    }
+
+    @Test
+    void deleteLocalBattleMap_refusedForAColleaguesContext() {
+        UUID ctxId = UUID.randomUUID();
+        User colleague = User.builder().uid(UUID.randomUUID()).userName("gv2").build();
+        HistoricalContext ctx = newLocalContext(ctxId, colleague, ContentScope.SCHOOL_WIDE, true);
+        ctx.setBattleMap("{\"version\":1}");
+        when(localContextRepo.findByIdAndSchool(ctxId, school.getId())).thenReturn(Optional.of(ctx));
+
+        assertThatThrownBy(() -> service.deleteLocalBattleMap(ctxId.toString(), teacherPrincipal))
+                .isInstanceOf(com.historytalk.exception.ForbiddenException.class);
+        assertThat(ctx.getBattleMap()).isNotNull();
+    }
+
+    @Test
     void updateLocalContext_patchesAllFields_andChecksAssignmentGuards() {
         UUID ctxId = UUID.randomUUID();
         HistoricalContext ctx = newLocalContext(ctxId, teacher, ContentScope.CLASS_ONLY, true);

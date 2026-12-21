@@ -112,6 +112,19 @@ public class TeacherLocalContentController {
         return ResponseEntity.ok(ApiResponse.success(response, "Cập nhật bối cảnh địa phương thành công"));
     }
 
+    @DeleteMapping("/contexts/{contextId}/battle-map")
+    @Operation(
+            summary = "Xóa lược đồ trận đánh của bối cảnh địa phương",
+            description = "Chỉ Teacher là tác giả mới được xóa; bối cảnh, nhân vật và ghim bản đồ vẫn giữ. " +
+                    "Bị từ chối khi còn bài tập BATTLE_MAP_MEMORY chưa hủy (kể cả bài đã đóng) dùng lược đồ này.")
+    public ResponseEntity<ApiResponse<LocalContentResponse>> deleteLocalBattleMap(
+            @PathVariable String contextId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        LocalContentResponse response = localContentService.deleteLocalBattleMap(contextId, principal);
+        return ResponseEntity.ok(ApiResponse.success(response, "Đã xóa lược đồ trận đánh"));
+    }
+
     @DeleteMapping("/contexts/{contextId}")
     @Operation(summary = "Xóa mềm bối cảnh địa phương (soft-delete)")
     public ResponseEntity<ApiResponse<Void>> deleteLocalContext(

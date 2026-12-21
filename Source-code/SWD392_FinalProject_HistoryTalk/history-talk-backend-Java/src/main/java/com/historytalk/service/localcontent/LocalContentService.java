@@ -21,6 +21,9 @@ public interface LocalContentService {
 
     LocalContentResponse updateLocalContext(String contextId, UpdateLocalContextRequest request, UserPrincipal principal);
 
+    /** Removes the battle map (lược đồ) of the teacher's own context; refused while an uncancelled map assignment uses it. */
+    LocalContentResponse deleteLocalBattleMap(String contextId, UserPrincipal principal);
+
     void deleteLocalContext(String contextId, UserPrincipal principal);
 
     LocalContentResponse getLocalContextById(String contextId, UserPrincipal principal);
