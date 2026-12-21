@@ -13,10 +13,12 @@ import com.historytalk.entity.user.User;
 import com.historytalk.exception.DataConflictException;
 import com.historytalk.exception.InvalidRequestException;
 import com.historytalk.exception.ResourceNotFoundException;
+import com.historytalk.exception.UnauthorizedException;
 import com.historytalk.repository.MessageRepository;
 import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.report.MessageReportRepository;
 import com.historytalk.security.UserPrincipal;
+import com.historytalk.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -46,7 +48,8 @@ public class MessageReportServiceImpl implements MessageReportService {
 
     @Override
     @Transactional
-    public MessageReportResponse createReport(UserPrincipal principal, CreateMessageReportRequest request) {
+    public MessageReportResponse createReport(UserPrincipal userPrincipal, CreateMessageReportRequest request) {
+        UserPrincipal principal = resolvePrincipal(userPrincipal);
         User reporter = userRepository.findById(UUID.fromString(principal.getUid()))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy tài khoản người dùng"));
 
@@ -78,7 +81,8 @@ public class MessageReportServiceImpl implements MessageReportService {
 
     @Override
     @Transactional(readOnly = true)
-    public PaginatedResponse<MessageReportResponse> getMyReports(UserPrincipal principal, Pageable pageable) {
+    public PaginatedResponse<MessageReportResponse> getMyReports(UserPrincipal userPrincipal, Pageable pageable) {
+        UserPrincipal principal = resolvePrincipal(userPrincipal);
         return toPage(messageReportRepository.findByReporter_UidOrderByCreatedAtDesc(
                 UUID.fromString(principal.getUid()), pageable));
     }
@@ -87,12 +91,14 @@ public class MessageReportServiceImpl implements MessageReportService {
     @Transactional(readOnly = true)
     public PaginatedResponse<MessageReportResponse> getSchoolReports(
             UserPrincipal principal, MessageReportStatus status, Pageable pageable) {
-        return toPage(messageReportRepository.findBySchoolIdAndStatus(requireSchool(principal), status, pageable));
+        return toPage(messageReportRepository.findBySchoolIdAndStatus(
+                requireSchool(resolvePrincipal(principal)), status, pageable));
     }
 
     @Override
     @Transactional
-    public MessageReportResponse reviewAsSchoolAdmin(UserPrincipal principal, UUID reportId, ReviewMessageReportRequest request) {
+    public MessageReportResponse reviewAsSchoolAdmin(UserPrincipal userPrincipal, UUID reportId, ReviewMessageReportRequest request) {
+        UserPrincipal principal = resolvePrincipal(userPrincipal);
         UUID schoolId = requireSchool(principal);
         MessageReport report = lockReport(reportId);
         if (report.getSchool() == null || !schoolId.equals(report.getSchool().getId())) {
@@ -127,7 +133,8 @@ public class MessageReportServiceImpl implements MessageReportService {
 
     @Override
     @Transactional
-    public MessageReportResponse reviewAsSystemAdmin(UserPrincipal principal, UUID reportId, ReviewMessageReportRequest request) {
+    public MessageReportResponse reviewAsSystemAdmin(UserPrincipal userPrincipal, UUID reportId, ReviewMessageReportRequest request) {
+        UserPrincipal principal = resolvePrincipal(userPrincipal);
         MessageReport report = lockReport(reportId);
         // A school's report the school admin has not escalated is still the school's to handle
         if (report.getStatus() != MessageReportStatus.PENDING_SYSTEM) {
@@ -179,6 +186,20 @@ public class MessageReportServiceImpl implements MessageReportService {
             }
         }
         return question;
+    }
+
+    /** The JWT filter stores its own principal type, so @AuthenticationPrincipal UserPrincipal arrives null. */
+    private UserPrincipal resolvePrincipal(UserPrincipal principal) {
+        if (principal != null) {
+            return principal;
+        }
+        String userId = SecurityUtils.getUserId();
+        if (userId == null) {
+            throw new UnauthorizedException("Vui lòng đăng nhập để thực hiện thao tác");
+        }
+        User user = userRepository.findById(UUID.fromString(userId))
+                .orElseThrow(() -> new UnauthorizedException("Không tìm thấy thông tin tài khoản người dùng"));
+        return new UserPrincipal(user);
     }
 
     private MessageReport lockReport(UUID reportId) {

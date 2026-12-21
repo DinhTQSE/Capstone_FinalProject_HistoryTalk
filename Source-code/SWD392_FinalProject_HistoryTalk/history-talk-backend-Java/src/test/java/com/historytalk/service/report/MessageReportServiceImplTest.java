@@ -116,6 +116,25 @@ class MessageReportServiceImplTest {
     }
 
     @Test
+    void theReporterIsTakenFromTheSecurityContextWhenNoUserPrincipalIsInjected() {
+        // The JWT filter stores its own principal type, so the controller receives a null UserPrincipal
+        User customer = user(UserRole.CUSTOMER, null);
+        Message answer = answerIn(customer);
+        when(messageReportRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        customer.getUid().toString(), null, List.of()));
+        try {
+            MessageReportResponse report = service.createReport(null, reportOf(answer));
+
+            assertEquals(MessageReportStatus.PENDING_SYSTEM, report.getStatus());
+            assertEquals(customer.getUid(), report.getReporterId());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     void nobodyCanReportAnAnswerFromSomeoneElsesChat() {
         User student = user(UserRole.SCHOOL_STUDENT, school);
         User other = new User();
