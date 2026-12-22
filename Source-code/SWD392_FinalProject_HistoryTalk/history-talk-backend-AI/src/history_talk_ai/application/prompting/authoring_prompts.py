@@ -22,7 +22,7 @@ MẪU JSON
 {{"title": "...", "startId": "s1", "steps": [BƯỚC, ...]}}
 Mỗi BƯỚC là một trong bốn loại:
 - {{"id": "s1", "type": "line", "speaker": "narrator hoặc id nhân vật", "text": "...", "expression": "neutral|happy|serious|sad|angry|surprised", "background": "id cảnh nền hoặc null", "sceneQuery": "từ khoá tiếng Anh tìm tranh cho cảnh, hoặc null", "sources": ["..."], "next": "id bước sau"}}
-- {{"id": "s2", "type": "choice", "speaker": "...", "prompt": "câu hỏi lựa chọn", "options": [{{"label": "...", "next": "..."}}, {{"label": "...", "next": "..."}}]}}
+- {{"id": "s2", "type": "choice", "speaker": "...", "prompt": "lời mời chọn hướng đi tiếp", "options": [{{"label": "...", "next": "..."}}, {{"label": "...", "next": "..."}}]}}
 - {{"id": "s3", "type": "quiz", "speaker": "...", "question": "...", "answers": ["...", "...", "..."], "correctIndex": 0, "explanation": "...", "sources": ["..."], "next": "...", "wrongNext": "id bước giải thích lại hoặc null"}}
 - {{"id": "s9", "type": "end", "title": "...", "summary": "..."}}
 """
@@ -42,8 +42,15 @@ CẢNH NỀN ĐƯỢC DÙNG ("background" chỉ được là một trong các id
 _STORY_FULL = """\
 YÊU CẦU KỊCH BẢN
 - Thời lượng đọc khoảng {target_minutes} phút (~{line_count} bước "line").
-- Có đúng {choice_count} bước "choice" (2 lựa chọn). Các nhánh của một lựa chọn phải gặp lại nhau
-  trước khi kết thúc; mỗi nhánh dài 2–3 bước.
+- Có đúng {choice_count} bước "choice" (2–3 lựa chọn). "choice" là chỗ RẼ NHÁNH, KHÔNG phải câu đố:
+  không có lựa chọn đúng hay sai (kiểm tra kiến thức là việc của "quiz"). Dùng một trong hai kiểu:
+  (a) người học chọn muốn nghe tiếp điều gì, ví dụ hỏi muốn nghe kể thêm điều gì, với các lựa chọn
+      như cách chuẩn bị trận đánh, những người cùng chiến đấu, địa thế nơi giao chiến;
+  (b) người học đứng trước một quyết định có thật của nhân vật, mỗi nhánh kể một góc nhìn hay một việc
+      khác nhau liên quan tới quyết định ấy.
+  Mỗi nhánh kể nội dung KHÁC nhau lấy từ TÀI LIỆU, không lặp ý nhánh khác. Trong nhánh KHÔNG khen chê
+  lựa chọn ("Đúng vậy", "Sai rồi", "Diệt sạch ư?") và không bác bỏ điều người học đã chọn.
+  Các nhánh phải gặp lại nhau trước khi kết thúc; mỗi nhánh dài 2–3 bước.
 - Có đúng {quiz_count} bước "quiz" hỏi về điều VỪA được kể ở các bước trước. 3 đáp án, 1 đáp án đúng,
   các đáp án sai phải hợp lý (không vô lý). "wrongNext" trỏ tới 1 bước "line" giải thích lại,
   bước đó có "next" trỏ về cùng bước với "next" của quiz.

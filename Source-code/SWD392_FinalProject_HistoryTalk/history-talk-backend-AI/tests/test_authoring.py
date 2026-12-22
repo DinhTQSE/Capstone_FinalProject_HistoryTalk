@@ -400,3 +400,15 @@ def test_context_without_documents_answers_422(monkeypatch):
 
     assert response.status_code == 422
     assert response.json()["detail"] == "Bối cảnh chưa có tài liệu tham khảo."
+
+
+def test_a_story_choice_is_asked_for_as_a_branch_not_a_question_with_a_right_answer():
+    from history_talk_ai.application.prompting.authoring_prompts import build_story_prompts
+
+    _, user = build_story_prompts(
+        "full", {"name": "Trận Bạch Đằng"}, None, [], [{"id": "river-dawn", "name": "Sông"}], FULL_OPTIONS, "tài liệu"
+    )
+
+    assert "RẼ NHÁNH, KHÔNG phải câu đố" in user
+    assert "không có lựa chọn đúng hay sai" in user
+    assert '"Đúng vậy"' in user
