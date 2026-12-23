@@ -78,7 +78,7 @@ public class UserAvatarServiceImpl implements UserAvatarService {
         }
 
         // Generate storage path
-        String storagePath = generateAvatarStoragePath(targetUserId, file.getOriginalFilename());
+        String storagePath = generateAvatarStoragePath(targetUserId, file.getOriginalFilename(), contentType);
 
         try {
             // Upload file using DirectBinaryUploadStrategy
@@ -172,8 +172,29 @@ public class UserAvatarServiceImpl implements UserAvatarService {
         }
     }
 
-    private String generateAvatarStoragePath(UUID userId, String fileName) {
-        return "users/%s/avatar/%s".formatted(userId, fileName);
+    private String generateAvatarStoragePath(UUID userId, String fileName, String contentType) {
+        String ext = extractSafeExtension(fileName, contentType);
+        return "users/%s/avatar/%s%s".formatted(userId, UUID.randomUUID(), ext);
+    }
+
+    private String extractSafeExtension(String fileName, String contentType) {
+        if (fileName != null) {
+            int dotIndex = fileName.lastIndexOf('.');
+            if (dotIndex >= 0 && dotIndex < fileName.length() - 1) {
+                String candidate = fileName.substring(dotIndex + 1).toLowerCase(Locale.ROOT);
+                if (candidate.matches("[a-z0-9]{1,5}")) {
+                    return "." + candidate;
+                }
+            }
+        }
+        if (contentType != null) {
+            String normalized = contentType.toLowerCase(Locale.ROOT);
+            if (normalized.contains("png")) return ".png";
+            if (normalized.contains("webp")) return ".webp";
+            if (normalized.contains("gif")) return ".gif";
+            if (normalized.contains("jpeg") || normalized.contains("jpg")) return ".jpg";
+        }
+        return ".jpg";
     }
 
     private boolean isAdmin(String userRole) {

@@ -25,10 +25,12 @@ import com.historytalk.repository.UserRepository;
 import com.historytalk.repository.dashboard.DashboardTokenSummaryProjection;
 import com.historytalk.repository.payment.UserTierRepository;
 import com.historytalk.service.authentication.RefreshTokenService;
+import com.historytalk.service.document.SupabaseDocumentStorageService;
 import com.historytalk.service.payment.FeatureAccessService;
 import com.historytalk.service.gamification.TierServiceImpl;
 import com.historytalk.service.school.token.DailyTokenAllowanceService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -47,7 +49,10 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class UserServiceImpl implements UserService {
+
+    private static final long AVATAR_VIEW_URL_EXPIRES_IN_SECONDS = 3600;
 
     private final UserRepository userRepository;
     private final RefreshTokenService refreshTokenService;
@@ -59,6 +64,7 @@ public class UserServiceImpl implements UserService {
     private final MessageRepository messageRepository;
     private final DailyTokenAllowanceService dailyTokenAllowanceService;
     private final FeatureAccessService featureAccessService;
+    private final SupabaseDocumentStorageService supabaseDocumentStorageService;
 
     @Override
     @Transactional
@@ -83,7 +89,9 @@ public class UserServiceImpl implements UserService {
         // reset without clearing yesterday's usage and bonus.
         if (user.getSchool() != null && (user.getRole() == UserRole.TEACHER || user.getRole() == UserRole.SCHOOL_STUDENT)) {
             dailyTokenAllowanceService.refreshDailyAllowance(user);
-            return userMapper.toProfileResponse(user, activeTier, subEndTime, features);
+            UserProfileResponse response = userMapper.toProfileResponse(user, activeTier, subEndTime, features);
+            response.setAvatarUrl(resolveAvatarUrl(response.getAvatarUrl()));
+            return response;
         }
 
         // Daily token top-up from the highest currently active tier only
@@ -102,7 +110,28 @@ public class UserServiceImpl implements UserService {
             user = userRepository.save(user);
         }
 
-        return userMapper.toProfileResponse(user, activeTier, subEndTime, features);
+        UserProfileResponse response = userMapper.toProfileResponse(user, activeTier, subEndTime, features);
+        response.setAvatarUrl(resolveAvatarUrl(response.getAvatarUrl()));
+        return response;
+    }
+
+    private String resolveAvatarUrl(String avatarUrl) {
+        if (avatarUrl == null || avatarUrl.isBlank()) {
+            return avatarUrl;
+        }
+        String trimmed = avatarUrl.trim();
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            return trimmed;
+        }
+        if (supabaseDocumentStorageService == null) {
+            return trimmed;
+        }
+        try {
+            return supabaseDocumentStorageService.createSignedUrl(trimmed, AVATAR_VIEW_URL_EXPIRES_IN_SECONDS);
+        } catch (Exception ex) {
+            log.warn("Failed to sign avatar URL for path {}: {}", trimmed, ex.getMessage());
+            return trimmed;
+        }
     }
 
     @Override

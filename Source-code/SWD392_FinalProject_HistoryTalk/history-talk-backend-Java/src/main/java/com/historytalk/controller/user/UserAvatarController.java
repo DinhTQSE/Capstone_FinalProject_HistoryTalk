@@ -36,8 +36,8 @@ public class UserAvatarController {
             @PathVariable String userId,
             @Parameter(description = "Avatar image binary file", required = true, content = @Content(mediaType = MediaType.APPLICATION_OCTET_STREAM_VALUE))
             @RequestPart("file") MultipartFile file,
-            @Parameter(description = "Media type (must be IMAGE_2D)", required = true, schema = @Schema(allowableValues = {"IMAGE_2D"}))
-            @RequestParam("mediaType") String mediaType,
+            @Parameter(description = "Media type (must be IMAGE_2D)", required = false, schema = @Schema(allowableValues = {"IMAGE_2D"}, defaultValue = "IMAGE_2D"))
+            @RequestParam(value = "mediaType", defaultValue = "IMAGE_2D") String mediaType,
             @Parameter(description = "Image width (optional)")
             @RequestParam(value = "width", required = false) Integer width,
             @Parameter(description = "Image height (optional)")
