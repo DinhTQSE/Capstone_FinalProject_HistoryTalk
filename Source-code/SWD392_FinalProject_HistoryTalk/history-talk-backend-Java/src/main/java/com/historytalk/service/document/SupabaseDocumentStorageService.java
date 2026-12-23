@@ -211,6 +211,8 @@ public class SupabaseDocumentStorageService {
             String signedUrl = response.signedUrl();
             if (signedUrl.startsWith("/storage/v1/")) {
                 signedUrl = supabaseUrl + signedUrl;
+            } else if (signedUrl.startsWith("/object/")) {
+                signedUrl = supabaseUrl + "/storage/v1" + signedUrl;
             } else if (signedUrl.startsWith("/")) {
                 signedUrl = supabaseUrl + signedUrl;
             }
