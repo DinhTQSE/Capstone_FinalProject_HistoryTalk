@@ -15,7 +15,7 @@ class Background(BaseModel):
 
 class StoryOptions(BaseModel):
     gradeLevel: str = "THCS"
-    targetMinutes: int = Field(3, ge=2, le=6)
+    targetMinutes: int = Field(3, ge=1, le=6)
     choiceCount: int = Field(1, ge=0, le=3)
     quizCount: int = Field(1, ge=0, le=3)
     tone: Optional[str] = Field(None, max_length=200)

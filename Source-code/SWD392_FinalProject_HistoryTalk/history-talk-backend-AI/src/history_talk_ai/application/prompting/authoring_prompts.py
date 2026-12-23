@@ -41,7 +41,8 @@ CẢNH NỀN ĐƯỢC DÙNG ("background" chỉ được là một trong các id
 
 _STORY_FULL = """\
 YÊU CẦU KỊCH BẢN
-- Thời lượng đọc khoảng {target_minutes} phút (~{line_count} bước "line").
+- Thời lượng đọc khoảng {target_minutes} phút (~{line_count} bước "line"). Nếu GHI CHÚ CỦA NGƯỜI SOẠN nêu độ dài
+  hay số lời thoại khác thì làm ĐÚNG theo ghi chú (ví dụ "10 lời thoại" là đúng 10 bước "line", tính cả các nhánh).
 - Có đúng {choice_count} bước "choice" (2–3 lựa chọn). "choice" là chỗ RẼ NHÁNH, KHÔNG phải câu đố:
   không có lựa chọn đúng hay sai (kiểm tra kiến thức là việc của "quiz"). Dùng một trong hai kiểu:
   (a) người học chọn muốn nghe tiếp điều gì, ví dụ hỏi muốn nghe kể thêm điều gì, với các lựa chọn
@@ -90,7 +91,8 @@ Trả về JSON có "steps" gồm đúng 1 bước này và "startId" là id c�
 """
 
 _STORY_TAIL = """\
-GHI CHÚ CỦA NGƯỜI SOẠN (nếu có, ưu tiên làm theo nhưng không được trái tài liệu):
+GHI CHÚ CỦA NGƯỜI SOẠN (nếu có: ưu tiên hơn các yêu cầu về độ dài, giọng kể và nội dung cần nhấn mạnh ở trên;
+số bước "choice" và "quiz" vẫn giữ như yêu cầu; không được trái tài liệu):
 {notes}
 
 TÀI LIỆU:

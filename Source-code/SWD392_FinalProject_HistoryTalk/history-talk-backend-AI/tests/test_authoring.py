@@ -412,3 +412,16 @@ def test_a_story_choice_is_asked_for_as_a_branch_not_a_question_with_a_right_ans
     assert "RẼ NHÁNH, KHÔNG phải câu đố" in user
     assert "không có lựa chọn đúng hay sai" in user
     assert '"Đúng vậy"' in user
+
+
+def test_a_note_about_length_overrides_the_picked_duration():
+    from history_talk_ai.application.prompting.authoring_prompts import build_story_prompts
+
+    _, user = build_story_prompts(
+        "full", {"name": "Trận Bạch Đằng"}, None, [], [{"id": "river-dawn", "name": "Sông"}],
+        {**FULL_OPTIONS, "targetMinutes": 1, "notes": "Chỉ 10 lời thoại"}, "tài liệu",
+    )
+
+    assert "khoảng 1 phút (~12 bước" in user
+    assert "làm ĐÚNG theo ghi chú" in user
+    assert "Chỉ 10 lời thoại" in user
